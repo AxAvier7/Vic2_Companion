@@ -6,7 +6,9 @@ license = "MIT OR BSD-3-Clause"
 
 [lib]
 name = "vic2_companion_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# Desktop-only build: a plain rlib avoids GNU ld's "export ordinal too large"
+# error when building the cdylib (which Tauri only needs for mobile targets).
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

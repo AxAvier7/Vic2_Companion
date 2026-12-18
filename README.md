@@ -89,6 +89,15 @@ npm run tauri dev
 npm run tauri build
 ```
 
+### Notas para Windows con toolchain GNU
+
+- Añade `C:\Strawberry\c\bin` al `PATH` para que `x86_64-w64-mingw32-gcc` esté
+  disponible.
+- `src-tauri` se compila solo como `rlib`: incluir `cdylib` (necesario únicamente
+  para móviles) hace que el linker de MinGW falle con
+  `export ordinal too large` en escritorio.
+- Con MSVC este ajuste no es necesario, pero el resultado es el mismo.
+
 ## Licencias y atribuciones
 
 El código original de VickyWarAnalyzer-plus-Mods es MIT (© Tõnis Kasekamp) y
