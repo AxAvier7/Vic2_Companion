@@ -1,0 +1,22 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Node / Tauri
+node_modules/
+ui/dist/
+ui/.vite/
+src-tauri/target/
+src-tauri/gen/
+
+# Local artifacts & saves (never commit real saves)
+fixtures/*.v2
+baseline/
+*.log
+*.tmp
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
