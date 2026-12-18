@@ -25,14 +25,30 @@ ui/               frontend Svelte + TypeScript
 baseline/         (ignorado por git) salidas de referencia de las apps Java
 ```
 
-## Estado actual (Fase 0/1)
+## Estado actual (Fase 1 completa)
 
 - [x] Tokenizer Rust zero-copy con soporte de comentarios, cadenas y cp1252.
 - [x] Extracción de metadatos (`date`, `player`, `start_date`) y guerras
       (`active_war` / `previous_war`) con modelo serializable a JSON.
-- [x] Scaffold de app Tauri 2 + Svelte 5 con vista de Resumen, Guerras y detalle.
-- [ ] Paridad verificada contra la salida de VickyWarAnalyzer (en curso).
-- [ ] Localización, mods y banderas compartidas (TGA/PNG) — Fase 1.
+- [x] Paridad verificada contra VickyWarAnalyzer: 10/10 guerras en `autosave.v2`
+      y 285/285 en un save GFM (`Hungary1868_03_14.v2`), sin diferencias de
+      fechas, CB, batallas, bajas ni objetivos (Rust además decodifica bien los
+      nombres acentuados que Java mostraba mal).
+- [x] Resolución de mods (puerto de `ModFinder`): rutas del usuario, detección
+      automática del mod del save (incluidas iniciales como `DoD` →
+      `Divergences of Darkness`), carpeta del juego inferida desde
+      `<juego>/mod/<mod>`.
+- [x] Localización de países (puerto de `Localisation` + `GovernmentReader`):
+      nombres por gobierno (`TAG_government`), prioridad de mods y CSV en
+      UTF-8/cp1252.
+- [x] Banderas de mods/juego (puerto de `ModFlags` + `TgaReader`): índice por
+      carpeta, variantes por gobierno, decodificación TGA → PNG sin
+      dependencias; fallback a las 219 banderas vanilla incluidas en la UI.
+- [x] Módulo de guerras en la UI: resumen, buscador/filtro/orden, tabla con
+      nombres y banderas localizados, detalle con participantes, objetivos de
+      guerra, bajas por bando (tierra/naval) y batallas con líderes y unidades.
+- [x] Ajustes persistentes (carpeta del juego y mods) con diagnóstico de la
+      última carga.
 - [ ] Módulo de economía y mercado — Fase 2.
 - [ ] Historial/watcher y exportación — Fase 4.
 - [ ] Empaquetado release y medición de tamaño — Fase 5.
@@ -54,16 +70,23 @@ cargo test -p vic2-core
 cargo run -p vic2-cli -- summary "ruta\al\save.v2"
 cargo run -p vic2-cli -- wars-json "ruta\al\save.v2" --output wars.json
 
+# Contexto enriquecido (nombres, gobierno, mods, banderas) con un mod GFM
+cargo run -p vic2-cli -- context-json "ruta\Hungary1868_03_14.v2" `
+    --mod "D:\...\mod\GFM" --output context.json
+
+# Exportar una bandera (convierte TGA a PNG)
+cargo run -p vic2-cli -- flag HUN --mod "D:\...\mod\GFM" --output HUN.png
+
 # Interfaz (desde ui/)
 cd ui
 npm install
 npm run dev
 npm run build
 
-# App de escritorio (desde src-tauri/, requiere tauri-cli)
-cd src-tauri
-cargo tauri dev
-cargo tauri build
+# App de escritorio (Tauri CLI instalada como devDependency en ui/)
+cd ui
+npm run tauri dev
+npm run tauri build
 ```
 
 ## Licencias y atribuciones

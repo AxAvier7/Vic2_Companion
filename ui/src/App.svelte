@@ -1,45 +1,91 @@
 <script lang="ts">
-  import type { SaveMetadata, War, WarReport } from "./lib/types";
-  import { flagUrl, invoke, isTauri } from "./lib/brief";
+  import { onMount } from "svelte";
+  import type { GameConfig, WarContext } from "./lib/types";
+  import { invoke, isTauri } from "./lib/brief";
+  import { resetFlagCache } from "./lib/flags.svelte";
+  import { persistSettings, settings } from "./lib/settings.svelte";
+  import Flag from "./components/Flag.svelte";
+  import OverviewTab from "./components/OverviewTab.svelte";
+  import SettingsTab from "./components/SettingsTab.svelte";
+  import WarsTab from "./components/WarsTab.svelte";
 
   type Tab = "overview" | "wars" | "economy" | "settings";
+
+  const LAST_SAVE_KEY = "vic2-companion.lastSave";
 
   let tab: Tab = $state("overview");
   let savePath = $state("");
   let loading = $state(false);
   let error = $state("");
   let info = $state("");
-  let metadata: SaveMetadata | null = $state(null);
-  let wars: War[] = $state([]);
-  let selectedWar: War | null = $state(null);
+  let context: WarContext | null = $state(null);
   let elapsedMs = $state(0);
+  let version = $state("");
 
-  const activeWars = $derived(wars.filter((w) => w.active).length);
-  const totalBattles = $derived(wars.reduce((n, w) => n + w.battles.length, 0));
-  const totalLosses = $derived(
-    wars.reduce((n, w) => n + w.battles.reduce((m, b) => m + b.total_losses, 0), 0),
-  );
+  // Persist settings and the last used save path.
+  $effect(() => {
+    // Read the reactive fields so the effect reruns on any change.
+    void settings.gameDir;
+    void settings.modPaths;
+    persistSettings();
+  });
+
+  onMount(() => {
+    try {
+      savePath = localStorage.getItem(LAST_SAVE_KEY) ?? "";
+    } catch {
+      // ignore storage errors
+    }
+    if (isTauri()) {
+      invoke<string>("app_version")
+        .then((v) => (version = v))
+        .catch(() => {});
+    }
+  });
+
+  function currentConfig(): GameConfig {
+    return {
+      gameDir: settings.gameDir.trim(),
+      modPaths: settings.modPaths.map((p) => p.trim()).filter(Boolean),
+    };
+  }
 
   async function loadSave() {
     error = "";
     info = "";
-    if (!savePath.trim()) {
+    const path = savePath.trim();
+    if (!path) {
       error = "Introduce la ruta de un archivo .v2";
       return;
     }
     loading = true;
     try {
       if (!isTauri()) {
-        error = "Backend Tauri no disponible: ejecuta la app con `npm run tauri dev` dentro de src-tauri.";
+        error =
+          "Backend Tauri no disponible: ejecuta la app con `npm run tauri dev` o abre el ejecutable.";
         return;
       }
-      const report = await invoke<WarReport>("load_save", { path: savePath.trim() });
-      metadata = report.metadata;
-      wars = report.wars;
-      selectedWar = null;
-      info = `Cargado: ${wars.length} guerras`;
+      const started = performance.now();
+      resetFlagCache();
+      const loaded = await invoke<WarContext>("load_save", {
+        path,
+        config: currentConfig(),
+      });
+      context = loaded;
+      elapsedMs = performance.now() - started;
+      try {
+        localStorage.setItem(LAST_SAVE_KEY, path);
+      } catch {
+        // ignore storage errors
+      }
+      const modLabel =
+        loaded.mods.length > 0 ? ` · mods: ${loaded.mods.join(", ")}` : "";
+      info = `Cargado: ${loaded.wars.length} guerras · ${
+        Object.keys(loaded.countries).length
+      } países en ${Math.round(elapsedMs)} ms${modLabel}`;
     } catch (e) {
       error = String(e);
+      context = null;
     } finally {
       loading = false;
     }
@@ -52,7 +98,10 @@
         open({ multiple: false, filters: [{ name: "Victoria II Save", extensions: ["v2"] }] }),
       )
       .then((p) => {
-        if (typeof p === "string") savePath = p;
+        if (typeof p === "string") {
+          savePath = p;
+          void loadSave();
+        }
       })
       .catch(() => {});
   }
@@ -63,12 +112,19 @@
     <div class="brand">
       <span class="brand-mark">V2</span>
       <div>
-        <h1>Victoria II Companion</h1>
+        <h1>Victoria II Companion {#if version}<small class="muted">v{version}</small>{/if}</h1>
         <p class="muted">Guerras + economía en un solo lugar</p>
       </div>
     </div>
     <div class="loader">
-      <input type="text" bind:value={savePath} placeholder="Ruta al savegame (.v2)" />
+      <input
+        type="search"
+        bind:value={savePath}
+        placeholder="Ruta al savegame (.v2)"
+        onkeydown={(e) => {
+          if (e.key === "Enter") void loadSave();
+        }}
+      />
       <button onclick={pickFile} title="Elegir archivo">…</button>
       <button class="primary" onclick={loadSave} disabled={loading}>
         {loading ? "Leyendo…" : "Leer save"}
@@ -88,125 +144,36 @@
     <button class:active={tab === "wars"} onclick={() => (tab = "wars")}>Guerras</button>
     <button class:active={tab === "economy"} onclick={() => (tab = "economy")}>Economía</button>
     <button class:active={tab === "settings"} onclick={() => (tab = "settings")}>Ajustes</button>
+    {#if context}
+      <span class="context-hint muted">
+        <Flag tag={context.metadata.player} />
+        {context.metadata.date}
+      </span>
+    {/if}
   </nav>
 
   <section class="content">
     {#if tab === "overview"}
-      {#if metadata}
-        <div class="cards">
-          <div class="card">
-            <span class="muted">Fecha actual</span>
-            <strong>{metadata.date}</strong>
-          </div>
-          <div class="card">
-            <span class="muted">Inicio</span>
-            <strong>{metadata.start_date}</strong>
-          </div>
-          <div class="card">
-            <span class="muted">País jugador</span>
-            <strong class="with-flag">
-              <img src={flagUrl(metadata.player)} alt="" />
-              {metadata.player}
-            </strong>
-          </div>
-          <div class="card">
-            <span class="muted">Guerras (activas)</span>
-            <strong>{wars.length} ({activeWars})</strong>
-          </div>
-          <div class="card">
-            <span class="muted">Batallas</span>
-            <strong>{totalBattles}</strong>
-          </div>
-          <div class="card">
-            <span class="muted">Bajas en batalla</span>
-            <strong>{totalLosses.toLocaleString("es-ES")}</strong>
-          </div>
-        </div>
+      {#if context}
+        <OverviewTab {context} onOpenWars={() => (tab = "wars")} />
       {:else}
         <div class="empty">
           <h2>Sin savegame cargado</h2>
-          <p class="muted">Selecciona un archivo de Victoria II y pulsa «Leer save».</p>
+          <p class="muted">
+            Selecciona un archivo de Victoria II (.v2) y pulsa «Leer save». Si juegas con un mod,
+            configura su carpeta en «Ajustes» para ver nombres y banderas correctos.
+          </p>
         </div>
       {/if}
     {:else if tab === "wars"}
-      <div class="split">
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Guerra</th>
-                <th>Atacante</th>
-                <th>Defensor</th>
-                <th>CB</th>
-                <th>Inicio</th>
-                <th>Fin</th>
-                <th class="num">Batallas</th>
-              </tr>
-            </thead>
-            <tbody>
-              {#each wars as war}
-                <tr
-                  class:selected={selectedWar === war}
-                  onclick={() => (selectedWar = war)}
-                >
-                  <td>
-                    <span class="badge" class:active={war.active}>{war.active ? "Activa" : "Pasada"}</span>
-                    {war.name}
-                  </td>
-                  <td>
-                    <span class="tag"><img src={flagUrl(war.original_attacker)} alt="" />{war.original_attacker}</span>
-                  </td>
-                  <td>
-                    <span class="tag"><img src={flagUrl(war.original_defender)} alt="" />{war.original_defender}</span>
-                  </td>
-                  <td>{war.casus_belli}</td>
-                  <td>{war.start_date}</td>
-                  <td>{war.end_date || "—"}</td>
-                  <td class="num">{war.battles.length}</td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-          {#if wars.length === 0}
-            <p class="muted pad">Carga un savegame para ver sus guerras.</p>
-          {/if}
+      {#if context}
+        <WarsTab {context} />
+      {:else}
+        <div class="empty">
+          <h2>Guerras</h2>
+          <p class="muted">Carga un savegame para ver sus guerras, batallas y objetivos.</p>
         </div>
-        {#if selectedWar}
-          <aside class="detail">
-            <h2>{selectedWar.name}</h2>
-            <p class="muted">
-              {selectedWar.original_attacker} vs {selectedWar.original_defender}
-              · {selectedWar.start_date} → {selectedWar.end_date || "en curso"}
-            </p>
-            <h3>Participantes</h3>
-            <ul class="participants">
-              {#each selectedWar.joined_countries as c}
-                <li>
-                  <span class="tag"><img src={flagUrl(c.tag)} alt="" />{c.tag}</span>
-                  <span class="muted">{c.side === "attacker" ? "Atacante" : "Defensor"}</span>
-                  <span class="muted">{c.start_date} → {c.end_date || "…"}</span>
-                </li>
-              {/each}
-            </ul>
-            <h3>Batallas ({selectedWar.battles.length})</h3>
-            {#each selectedWar.battles as b}
-              <div class="battle">
-                <div>
-                  <strong>{b.name}</strong>
-                  <span class="muted"> · {b.date} · {b.battle_type === "naval" ? "Naval" : "Terrestre"}</span>
-                </div>
-                <div class="muted">
-                  {b.attacker.country} ({b.attacker.losses.toLocaleString("es-ES")}) vs
-                  {b.defender.country} ({b.defender.losses.toLocaleString("es-ES")})
-                  · total {b.total_losses.toLocaleString("es-ES")}
-                </div>
-              </div>
-            {:else}
-              <p class="muted">Sin batallas registradas.</p>
-            {/each}
-          </aside>
-        {/if}
-      </div>
+      {/if}
     {:else if tab === "economy"}
       <div class="empty">
         <h2>Economía</h2>
@@ -215,10 +182,7 @@
         </p>
       </div>
     {:else}
-      <div class="empty">
-        <h2>Ajustes</h2>
-        <p class="muted">Detección del juego, mods y localización se unificarán en la Fase 1.</p>
-      </div>
+      <SettingsTab {context} />
     {/if}
   </section>
 </main>
@@ -257,14 +221,14 @@
     font-size: 1.15rem;
     margin: 0;
   }
+  h1 small {
+    font-size: 0.68rem;
+    font-weight: 400;
+    margin-left: 0.25rem;
+  }
   h2 {
     margin: 0 0 0.4rem;
     font-size: 1.1rem;
-  }
-  h3 {
-    margin: 1rem 0 0.4rem;
-    font-size: 0.9rem;
-    color: var(--accent-2);
   }
   .brand p {
     margin: 0;
@@ -294,6 +258,7 @@
   }
   nav {
     display: flex;
+    align-items: center;
     gap: 0.25rem;
     border-bottom: 1px solid var(--border);
   }
@@ -309,33 +274,18 @@
     color: var(--text);
     border-bottom-color: var(--accent);
   }
+  .context-hint {
+    margin-left: auto;
+    font-size: 0.78rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
   .content {
     flex: 1;
     min-height: 0;
     overflow: auto;
     padding-bottom: 1rem;
-  }
-  .cards {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-    gap: 0.6rem;
-  }
-  .card {
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 0.7rem 0.8rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.3rem;
-  }
-  .card strong {
-    font-size: 1.1rem;
-  }
-  .with-flag {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
   }
   .empty {
     display: grid;
@@ -343,86 +293,6 @@
     text-align: center;
     height: 60%;
     gap: 0.3rem;
-  }
-  .pad {
-    padding: 0.8rem;
-  }
-  .split {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0.8rem;
-  }
-  .split:has(.detail) {
-    grid-template-columns: minmax(0, 1.3fr) minmax(320px, 0.9fr);
-  }
-  .table-wrap {
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    overflow: auto;
-    max-height: calc(100vh - 220px);
-  }
-  tr {
-    cursor: pointer;
-  }
-  tr.selected {
-    background: rgba(201, 162, 39, 0.14);
-  }
-  .badge {
-    display: inline-block;
-    font-size: 0.68rem;
-    padding: 0.05rem 0.35rem;
-    border-radius: 4px;
-    margin-right: 0.35rem;
-    background: var(--panel-2);
-    color: var(--muted);
-  }
-  .badge.active {
-    background: rgba(210, 106, 92, 0.25);
-    color: #ffb4a8;
-  }
-  img {
-    width: 20px;
-    height: 13px;
-    object-fit: cover;
-    border-radius: 2px;
-    vertical-align: middle;
-  }
-  .tag {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-  }
-  .detail {
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 0.8rem 0.9rem;
-    max-height: calc(100vh - 220px);
-    overflow: auto;
-  }
-  .detail p {
-    margin: 0;
-    font-size: 0.82rem;
-  }
-  .participants {
-    list-style: none;
-    padding: 0;
-    margin: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.3rem;
-    font-size: 0.82rem;
-  }
-  .participants li {
-    display: grid;
-    grid-template-columns: 90px 80px 1fr;
-    gap: 0.4rem;
-    align-items: center;
-  }
-  .battle {
-    border-top: 1px solid var(--border);
-    padding: 0.45rem 0;
-    font-size: 0.82rem;
+    padding: 0 1rem;
   }
 </style>

@@ -46,13 +46,69 @@ button.primary {
   font-weight: 600;
 }
 
-input[type="text"] {
+input[type="text"],
+input[type="search"],
+select {
   font: inherit;
   color: inherit;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 0.45rem 0.6rem;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+button.secondary {
+  padding: 0.4rem 0.65rem;
+  font-size: 0.82rem;
+}
+
+button.danger:hover {
+  border-color: var(--danger);
+  color: #ffb4a8;
+}
+
+tr.selected {
+  background: rgba(201, 162, 39, 0.14);
+}
+
+.badge {
+  display: inline-block;
+  font-size: 0.68rem;
+  padding: 0.05rem 0.35rem;
+  border-radius: 4px;
+  margin-right: 0.35rem;
+  background: var(--panel-2);
+  color: var(--muted);
+}
+
+.badge.active {
+  background: rgba(210, 106, 92, 0.25);
+  color: #ffb4a8;
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.flag {
+  width: 21px;
+  height: 14px;
+  object-fit: cover;
+  border-radius: 2px;
+  vertical-align: middle;
+  flex-shrink: 0;
+  display: inline-block;
+}
+
+.pad {
+  padding: 0.8rem;
 }
 
 table {

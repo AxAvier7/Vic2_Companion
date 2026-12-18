@@ -68,6 +68,28 @@ export interface WarReport {
   wars: War[];
 }
 
+export interface CountryInfo {
+  tag: string;
+  name: string;
+  government: string;
+  /** True when a mod or game folder provides a flag file for this tag. */
+  has_flag: boolean;
+}
+
+export interface WarContext {
+  metadata: SaveMetadata;
+  wars: War[];
+  countries: Record<string, CountryInfo>;
+  mods: string[];
+  save_mod: string | null;
+}
+
+/** Paths used by the backend to resolve mods, localisation and flags. */
+export interface GameConfig {
+  gameDir: string;
+  modPaths: string[];
+}
+
 export interface SaveSummary {
   metadata: SaveMetadata;
   wars: number;

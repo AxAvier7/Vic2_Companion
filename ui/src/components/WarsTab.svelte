@@ -1,0 +1,624 @@
+<script lang="ts">
+  import type { Battle, BattleSide, War, WarContext, WarGoal } from "../lib/types";
+  import { countryName, formatNumber, prettyId, warLosses, warSideOf } from "../lib/format";
+  import Flag from "./Flag.svelte";
+
+  let { context }: { context: WarContext } = $props();
+
+  let query = $state("");
+  let status = $state<"all" | "active" | "past">("all");
+  let sortBy = $state<"date_desc" | "date_asc" | "losses" | "battles" | "name">("date_desc");
+  let selectedWar: War | null = $state(null);
+  let selectedBattle: Battle | null = $state(null);
+
+  // Reset selection when another save game is loaded.
+  $effect(() => {
+    void context;
+    selectedWar = null;
+    selectedBattle = null;
+  });
+
+  function totalLosses(war: War): number {
+    return war.battles.reduce((n, b) => n + b.total_losses, 0);
+  }
+
+  const filtered = $derived.by(() => {
+    const q = query.trim().toLowerCase();
+    const list = context.wars.filter((w) => {
+      if (status === "active" && !w.active) return false;
+      if (status === "past" && w.active) return false;
+      if (!q) return true;
+      const haystack = [
+        w.name,
+        w.casus_belli,
+        w.original_attacker,
+        w.original_defender,
+        countryName(context, w.original_attacker),
+        countryName(context, w.original_defender),
+        ...w.joined_countries.map((c) => `${c.tag} ${countryName(context, c.tag)}`),
+      ]
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+
+    const comparators: Record<string, (a: War, b: War) => number> = {
+      date_desc: (a, b) =>
+        (b.start_date || "").localeCompare(a.start_date || "", undefined, { numeric: true }),
+      date_asc: (a, b) =>
+        (a.start_date || "").localeCompare(b.start_date || "", undefined, { numeric: true }),
+      losses: (a, b) => totalLosses(b) - totalLosses(a),
+      battles: (a, b) => b.battles.length - a.battles.length,
+      name: (a, b) => a.name.localeCompare(b.name, "es"),
+    };
+    return [...list].sort(comparators[sortBy]);
+  });
+
+  function selectWar(war: War) {
+    selectedWar = war;
+    selectedBattle = null;
+  }
+
+  const losses = $derived(selectedWar ? warLosses(selectedWar) : null);
+
+  const participants = $derived.by(() => {
+    if (!selectedWar) return { attackers: [], defenders: [] };
+    return {
+      attackers: selectedWar.joined_countries.filter((c) => c.side === "attacker"),
+      defenders: selectedWar.joined_countries.filter((c) => c.side === "defender"),
+    };
+  });
+
+  const wargoals = $derived.by(() => {
+    const w = selectedWar;
+    if (!w) return { original: null as WarGoal | null, list: [] as WarGoal[] };
+    const orig = w.original_wargoal;
+    const hasOrig =
+      !!orig.casus_belli ||
+      !!orig.actor ||
+      !!orig.receiver ||
+      !!orig.country ||
+      orig.state_province_id !== 0;
+    return { original: hasOrig ? orig : null, list: w.war_goals };
+  });
+
+  function unitsOf(side: BattleSide) {
+    return side.units.filter((u) => u.count > 0).sort((a, b) => b.count - a.count);
+  }
+
+  function troopCount(side: BattleSide): number {
+    return side.units.reduce((n, u) => n + Math.max(0, u.count), 0);
+  }
+
+  function sideLabelForTag(war: War, tag: string): string {
+    const side = warSideOf(war, tag);
+    return side === "attacker" ? "Atacante" : side === "defender" ? "Defensor" : "—";
+  }
+</script>
+
+<div class="wars">
+  <div class="toolbar">
+    <input
+      type="search"
+      placeholder="Buscar guerra, país, CB…"
+      bind:value={query}
+      aria-label="Buscar guerras"
+    />
+    <div class="segmented" role="group" aria-label="Filtrar por estado">
+      <button class:active={status === "all"} onclick={() => (status = "all")}>Todas</button>
+      <button class:active={status === "active"} onclick={() => (status = "active")}>Activas</button>
+      <button class:active={status === "past"} onclick={() => (status = "past")}>Pasadas</button>
+    </div>
+    <select bind:value={sortBy} aria-label="Ordenar">
+      <option value="date_desc">Inicio más reciente</option>
+      <option value="date_asc">Inicio más antiguo</option>
+      <option value="losses">Más bajas</option>
+      <option value="battles">Más batallas</option>
+      <option value="name">Nombre (A-Z)</option>
+    </select>
+    <span class="muted count">{filtered.length} de {context.wars.length}</span>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Guerra</th>
+          <th>Atacante</th>
+          <th>Defensor</th>
+          <th>CB</th>
+          <th>Inicio</th>
+          <th>Fin</th>
+          <th class="num">Batallas</th>
+          <th class="num">Bajas</th>
+        </tr>
+      </thead>
+      <tbody>
+        {#each filtered as war}
+          <tr class:selected={selectedWar === war} onclick={() => selectWar(war)}>
+            <td>
+              <span class="badge" class:active={war.active}>
+                {war.active ? "Activa" : "Pasada"}
+              </span>
+              {war.name}
+            </td>
+            <td>
+              <span class="tag" title={war.original_attacker}>
+                <Flag tag={war.original_attacker} />
+                {countryName(context, war.original_attacker)}
+              </span>
+            </td>
+            <td>
+              <span class="tag" title={war.original_defender}>
+                <Flag tag={war.original_defender} />
+                {countryName(context, war.original_defender)}
+              </span>
+            </td>
+            <td title={war.casus_belli}>{prettyId(war.casus_belli)}</td>
+            <td>{war.start_date || "—"}</td>
+            <td>{war.end_date || "—"}</td>
+            <td class="num">{war.battles.length}</td>
+            <td class="num">{formatNumber(totalLosses(war))}</td>
+          </tr>
+        {:else}
+          <tr>
+            <td colspan="8" class="muted pad">Ninguna guerra coincide con el filtro.</td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  </div>
+
+  {#if selectedWar}
+    {@const war = selectedWar}
+    <section class="detail">
+      <div class="detail-head">
+        <div>
+          <h2>{war.name}</h2>
+          <p class="muted">
+            <span class="tag">
+              <Flag tag={war.original_attacker} />
+              {countryName(context, war.original_attacker)}
+            </span>
+            <span class="arrow">vs</span>
+            <span class="tag">
+              <Flag tag={war.original_defender} />
+              {countryName(context, war.original_defender)}
+            </span>
+          </p>
+        </div>
+        <div class="head-meta">
+          <span class="badge" class:active={war.active}>{war.active ? "Activa" : "Pasada"}</span>
+          <span>{war.start_date || "—"} → {war.end_date || (war.active ? "en curso" : "—")}</span>
+        </div>
+      </div>
+
+      {#if losses}
+        <div class="stat-row">
+          <div class="stat">
+            <span class="muted">Bajas atacante (tierra)</span>
+            <strong>{formatNumber(losses.attackerLand)}</strong>
+          </div>
+          <div class="stat">
+            <span class="muted">Bajas atacante (naval)</span>
+            <strong>{formatNumber(losses.attackerNaval)}</strong>
+          </div>
+          <div class="stat">
+            <span class="muted">Bajas defensor (tierra)</span>
+            <strong>{formatNumber(losses.defenderLand)}</strong>
+          </div>
+          <div class="stat">
+            <span class="muted">Bajas defensor (naval)</span>
+            <strong>{formatNumber(losses.defenderNaval)}</strong>
+          </div>
+          <div class="stat accent">
+            <span class="muted">Total batallas</span>
+            <strong>{formatNumber(losses.total)}</strong>
+          </div>
+        </div>
+      {/if}
+
+      <div class="detail-grid">
+        <div>
+          <h3>Participantes</h3>
+          <div class="sides">
+            <div>
+              <h4>Atacantes ({participants.attackers.length})</h4>
+              <ul class="participants">
+                {#each participants.attackers as c}
+                  <li>
+                    <span class="tag">
+                      <Flag tag={c.tag} />
+                      {countryName(context, c.tag)}
+                    </span>
+                    <span class="muted">{c.start_date} → {c.end_date || "…"}</span>
+                  </li>
+                {:else}
+                  <li class="muted">Sin datos</li>
+                {/each}
+              </ul>
+            </div>
+            <div>
+              <h4>Defensores ({participants.defenders.length})</h4>
+              <ul class="participants">
+                {#each participants.defenders as c}
+                  <li>
+                    <span class="tag">
+                      <Flag tag={c.tag} />
+                      {countryName(context, c.tag)}
+                    </span>
+                    <span class="muted">{c.start_date} → {c.end_date || "…"}</span>
+                  </li>
+                {:else}
+                  <li class="muted">Sin datos</li>
+                {/each}
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <h3>Objetivos de guerra</h3>
+          {#if wargoals.original}
+            <div class="goal original">
+              <div class="goal-head">
+                <strong>{prettyId(wargoals.original.casus_belli)}</strong>
+                <span class="muted">CB original</span>
+              </div>
+              <div class="muted goal-line">
+                {countryName(context, wargoals.original.actor)} → {countryName(
+                  context,
+                  wargoals.original.receiver,
+                )}
+                {#if wargoals.original.state_province_id}
+                  · provincia {wargoals.original.state_province_id}
+                {/if}
+              </div>
+            </div>
+          {/if}
+          {#each wargoals.list as goal}
+            <div class="goal">
+              <div class="goal-head">
+                <strong title={goal.casus_belli}>{prettyId(goal.casus_belli)}</strong>
+                {#if goal.fulfilled}<span class="fulfilled">Cumplido</span>{/if}
+                {#if goal.date}<span class="muted">{goal.date}</span>{/if}
+              </div>
+              <div class="muted goal-line">
+                {countryName(context, goal.actor)} → {countryName(context, goal.receiver)}
+                {#if goal.state_province_id}· provincia {goal.state_province_id}{/if}
+                {#if goal.country}· {countryName(context, goal.country)}{/if}
+                {#if goal.score || goal.change}
+                  · puntuación {goal.score.toFixed(1)} ({goal.change >= 0 ? "+" : ""}{
+                    goal.change.toFixed(1)
+                  })
+                {/if}
+              </div>
+            </div>
+          {:else}
+            {#if !wargoals.original}
+              <p class="muted">Sin objetivos de guerra registrados.</p>
+            {/if}
+          {/each}
+        </div>
+      </div>
+
+      <h3>Batallas ({war.battles.length})</h3>
+      {#if war.battles.length > 0}
+        <div class="battle-table">
+          <table>
+            <thead>
+              <tr>
+                <th>Fecha</th>
+                <th>Batalla</th>
+                <th>Tipo</th>
+                <th>Resultado</th>
+                <th>Atacante</th>
+                <th>Defensor</th>
+                <th class="num">Bajas totales</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each war.battles as battle}
+                <tr
+                  class:selected={selectedBattle === battle}
+                  onclick={() => (selectedBattle = battle)}
+                >
+                  <td>{battle.date || "—"}</td>
+                  <td>{battle.name || "(sin nombre)"}</td>
+                  <td>{battle.battle_type === "naval" ? "Naval" : "Terrestre"}</td>
+                  <td>
+                    {battle.result === "yes"
+                      ? "Victoria atacante"
+                      : battle.result === "no"
+                        ? "Victoria defensor"
+                        : "—"}
+                  </td>
+                  <td>
+                    <span class="tag" title={battle.attacker.country}>
+                      <Flag tag={battle.attacker.country} />
+                      {countryName(context, battle.attacker.country)}
+                      ({formatNumber(battle.attacker.losses)})
+                    </span>
+                  </td>
+                  <td>
+                    <span class="tag" title={battle.defender.country}>
+                      <Flag tag={battle.defender.country} />
+                      {countryName(context, battle.defender.country)}
+                      ({formatNumber(battle.defender.losses)})
+                    </span>
+                  </td>
+                  <td class="num">{formatNumber(battle.total_losses)}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+        {#if selectedBattle}
+          {@const b = selectedBattle}
+          <div class="battle-detail">
+            <div class="battle-detail-head">
+              <strong>{b.name || "(sin nombre)"}</strong>
+              <span class="muted">
+                {b.date} · {b.battle_type === "naval" ? "Naval" : "Terrestre"} · provincia
+                {b.location}
+              </span>
+            </div>
+            <div class="battle-sides">
+              {#each [{ role: "Atacante en batalla", side: b.attacker, warRole: sideLabelForTag(war, b.attacker.country) }, { role: "Defensor en batalla", side: b.defender, warRole: sideLabelForTag(war, b.defender.country) }] as entry}
+                <div class="battle-side">
+                  <h4>
+                    <Flag tag={entry.side.country} />
+                    {countryName(context, entry.side.country)}
+                    <span class="muted">({entry.warRole} en la guerra)</span>
+                  </h4>
+                  <p class="muted">
+                    Líder: {entry.side.leader || "—"} · Tropas: {formatNumber(
+                      troopCount(entry.side),
+                    )} · Bajas: {formatNumber(entry.side.losses)}
+                  </p>
+                  <ul class="units">
+                    {#each unitsOf(entry.side) as unit}
+                      <li>
+                        <span>{prettyId(unit.unit_type)}</span>
+                        <span class="muted">{formatNumber(unit.count)}</span>
+                      </li>
+                    {:else}
+                      <li class="muted">Sin unidades registradas</li>
+                    {/each}
+                  </ul>
+                </div>
+              {/each}
+            </div>
+          </div>
+        {/if}
+      {:else}
+        <p class="muted">Sin batallas registradas.</p>
+      {/if}
+    </section>
+  {/if}
+</div>
+
+<style>
+  .wars {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+  }
+  .toolbar {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .toolbar input[type="search"] {
+    flex: 1;
+    min-width: 200px;
+    max-width: 420px;
+  }
+  .segmented {
+    display: inline-flex;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .segmented button {
+    border: none;
+    border-radius: 0;
+    background: var(--panel);
+    padding: 0.35rem 0.65rem;
+    font-size: 0.8rem;
+  }
+  .segmented button.active {
+    background: var(--accent);
+    color: #1a1600;
+  }
+  .toolbar select {
+    width: auto;
+  }
+  .count {
+    font-size: 0.8rem;
+    margin-left: auto;
+  }
+  .table-wrap {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: auto;
+    max-height: 38vh;
+  }
+  .detail {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0.8rem 0.9rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+  .detail-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+  .detail-head h2 {
+    margin: 0 0 0.25rem;
+  }
+  .detail-head p {
+    margin: 0;
+    font-size: 0.85rem;
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+  }
+  .arrow {
+    color: var(--muted);
+  }
+  .head-meta {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.85rem;
+  }
+  .stat-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 0.5rem;
+    margin: 0.35rem 0 0.2rem;
+  }
+  .stat {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0.45rem 0.6rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+  .stat strong {
+    font-size: 1rem;
+  }
+  .stat.accent {
+    border-color: var(--accent);
+  }
+  .detail-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 1rem;
+  }
+  .sides {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.75rem;
+  }
+  h4 {
+    margin: 0 0 0.35rem;
+    font-size: 0.82rem;
+    color: var(--text);
+  }
+  .participants {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    font-size: 0.82rem;
+  }
+  .participants li {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+  }
+  .participants .muted {
+    font-size: 0.74rem;
+  }
+  .goal {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0.4rem 0.55rem;
+    margin-bottom: 0.4rem;
+    font-size: 0.82rem;
+  }
+  .goal.original {
+    border-color: var(--accent);
+  }
+  .goal-head {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  .goal-line {
+    font-size: 0.76rem;
+    margin-top: 0.15rem;
+  }
+  .fulfilled {
+    font-size: 0.68rem;
+    background: rgba(112, 186, 120, 0.2);
+    color: #9fe0a8;
+    padding: 0.05rem 0.35rem;
+    border-radius: 4px;
+  }
+  .battle-table {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: auto;
+    max-height: 34vh;
+  }
+  .battle-table table {
+    font-size: 0.8rem;
+  }
+  .battle-detail {
+    margin-top: 0.55rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0.6rem 0.7rem;
+    background: var(--panel-2);
+  }
+  .battle-detail-head {
+    display: flex;
+    gap: 0.6rem;
+    align-items: baseline;
+    flex-wrap: wrap;
+    margin-bottom: 0.5rem;
+    font-size: 0.85rem;
+  }
+  .battle-sides {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 0.8rem;
+  }
+  .battle-side {
+    font-size: 0.8rem;
+  }
+  .battle-side h4 {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+  }
+  .battle-side h4 .muted {
+    font-weight: 400;
+    font-size: 0.74rem;
+  }
+  .battle-side p {
+    margin: 0 0 0.35rem;
+  }
+  .units {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 0.15rem 0.6rem;
+  }
+  .units li {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.4rem;
+    border-bottom: 1px dashed var(--border);
+    padding: 0.1rem 0;
+  }
+</style>
