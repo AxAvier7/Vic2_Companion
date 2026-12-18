@@ -8,7 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",
-    "tauri": "tauri"
+    "tauri": "cd ../src-tauri && ..\\ui\\node_modules\\.bin\\tauri.cmd"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.2.0",

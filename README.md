@@ -83,10 +83,11 @@ npm install
 npm run dev
 npm run build
 
-# App de escritorio (Tauri CLI instalada como devDependency en ui/)
+# App de escritorio (Tauri CLI instalada como devDependency en ui/;
+# el script entra en src-tauri, donde vive tauri.conf.json)
 cd ui
 npm run tauri dev
-npm run tauri build
+npm run tauri build -- --no-bundle   # ejecutable release sin instalador
 ```
 
 ### Notas para Windows con toolchain GNU
