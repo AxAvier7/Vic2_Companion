@@ -46,6 +46,11 @@ El ejecutable resultante queda en `src-tauri\target\release\vic2-companion.exe`
 rutas locales para que el `.exe` no incruste tu nombre de usuario ni rutas
 `C:\Users\...`; usa este método para distribuir el binario.
 
+El script también crea `vic2-companion-v<versión>-windows-x64.zip` junto al
+`.exe` versionado, e imprime el SHA-256 de ambos. **Distribuye el ZIP**: la
+toolchain GNU necesita `WebView2Loader.dll` en la misma carpeta que el
+ejecutable. El `.exe` suelto falla en equipos sin ese DLL.
+
 ### Alternativa manual (UI + binario)
 
 ```powershell

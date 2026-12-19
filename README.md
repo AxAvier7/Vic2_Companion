@@ -130,6 +130,9 @@ baseline/         (ignorado por git) salidas de referencia de las apps Java
   `vic2-companion.exe` de ~4,3 MiB con perfil release optimizado (`strip`,
   `lto`, `opt-level = "s"`, `panic = "abort"`) y compilación con remapeo de
   rutas (`scripts/build-release.ps1`) para no incluir rutas ni usuario locales.
+  El script también genera `vic2-companion-v<versión>-windows-x64.zip` con el
+  ejecutable y `WebView2Loader.dll`: la toolchain GNU enlaza ese DLL
+  dinámicamente y el `.exe` suelto no arranca si no está junto a él.
 
 ### Desviaciones deliberadas respecto a `vic2_economy_analyzer`
 
