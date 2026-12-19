@@ -26,6 +26,7 @@
     SnapshotWar,
   } from "../lib/types";
   import Flag from "./Flag.svelte";
+  import ProductIcon from "./ProductIcon.svelte";
 
   let { refreshKey = 0 }: { refreshKey?: number } = $props();
 
@@ -585,6 +586,7 @@
                 <tr>
                   <td>
                     <span class="tag" title={p.name}>
+                      <ProductIcon name={p.name} color="#8a93a3" />
                       <span>{p.displayName}</span>
                       <small class="muted">{categoryLabel(p.category)}</small>
                     </span>

@@ -10,6 +10,7 @@
   } from "./lib/types";
   import { invoke, isTauri } from "./lib/brief";
   import { resetFlagCache } from "./lib/flags.svelte";
+  import { resetProductIconCache } from "./lib/productIcons.svelte";
   import { persistSettings, settings } from "./lib/settings.svelte";
   import { noteWatcherEvent, refreshWatcher, startWatcher } from "./lib/watcher.svelte";
   import EconomyTab from "./components/EconomyTab.svelte";
@@ -175,9 +176,11 @@
       });
       // A newer save was requested while this one was loading: ignore it.
       if (saveReq !== saveRequest) return;
-      // The backend flag provider is now the one for this save. Reset after
-      // the invoke so old tags do not refetch flags from the previous mods.
+      // The backend flag and product icon providers are now the ones for this
+      // save. Reset after the invoke so old tags/goods do not refetch from the
+      // previous mods.
       resetFlagCache();
+      resetProductIconCache();
       context = loaded;
       elapsedMs = performance.now() - started;
       try {

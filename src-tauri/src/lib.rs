@@ -12,8 +12,8 @@ use tauri::{AppHandle, Emitter, Manager};
 use vic2_core::{
     analyze_economy_with, analyze_wars_with, compare_snapshots, export_analysis,
     export_comparison, export_snapshot_json, read_governments_from_path, unix_ms_now, ExportKind,
-    FlagProvider, GameConfig, HistoryExportKind, HistoryStore, RecordOutcome,
-    SnapshotComparison, SnapshotSummary, WarContext,
+    FlagProvider, GameConfig, HistoryExportKind, HistoryStore, ProductIconProvider,
+    RecordOutcome, SnapshotComparison, SnapshotSummary, WarContext,
 };
 
 /// State that survives between Tauri commands. The flag index is expensive to
@@ -36,6 +36,14 @@ impl Default for FlagState {
             governments: HashMap::new(),
         }
     }
+}
+
+/// Product icon provider for the active save/mod resolution. Like flags, it
+/// is cached and replaced atomically when a newer save/economy load arrives.
+#[derive(Default)]
+struct IconState {
+    seq: u64,
+    provider: Option<ProductIconProvider>,
 }
 
 /// Last analysed contexts, used by snapshot recording and export commands
@@ -87,6 +95,7 @@ impl WatcherRuntime {
 #[derive(Default)]
 struct AppState {
     flags: Mutex<FlagState>,
+    icons: Mutex<IconState>,
     request_seq: AtomicU64,
     analysis: Mutex<AnalysisCache>,
     watcher: Mutex<Option<WatcherRuntime>>,
@@ -111,6 +120,15 @@ impl AppState {
                 guard.seq = seq;
                 guard.provider = Some(provider);
                 guard.governments = governments;
+            }
+        }
+    }
+
+    fn install_icons(&self, seq: u64, provider: ProductIconProvider) {
+        if let Ok(mut guard) = self.icons.lock() {
+            if seq > guard.seq {
+                guard.seq = seq;
+                guard.provider = Some(provider);
             }
         }
     }
@@ -176,8 +194,10 @@ fn load_save(
     let (context, resolution) = analyze_wars_with(Path::new(&path), &config)
         .map_err(|e| format!("No se pudo abrir el save: {e}"))?;
     let provider = FlagProvider::new(&resolution.mods, resolution.game_dir.as_deref());
+    let icons = ProductIconProvider::new(&resolution.mods, resolution.game_dir.as_deref());
     let governments = read_governments_from_path(Path::new(&path)).unwrap_or_default();
     state.install_flags(seq, provider, governments);
+    state.install_icons(seq, icons);
     state.install_war(seq, &path, context.clone());
     eprintln!(
         "Loaded {} ({} wars, {} countries, mods: {:?}) in {:.1} ms",
@@ -211,9 +231,12 @@ async fn load_economy(
     .await
     .map_err(|e| format!("El análisis de economía falló: {e}"))?
     .map_err(|e| format!("No se pudo analizar la economía: {e}"))?;
-    // Keep flags available even if this command is invoked without `load_save`.
+    // Keep flags and product icons available even if this command is invoked
+    // without `load_save`.
     let provider = FlagProvider::new(&resolution.mods, resolution.game_dir.as_deref());
+    let icons = ProductIconProvider::new(&resolution.mods, resolution.game_dir.as_deref());
     state.install_flags(seq, provider, governments);
+    state.install_icons(seq, icons);
     state.install_economy(seq, &path, context.clone());
     eprintln!(
         "Economy: {} countries, {} products, {} goods in {:.1} ms",
@@ -242,6 +265,15 @@ fn get_flag(tag: String, state: tauri::State<'_, AppState>) -> Option<String> {
     provider
         .load_for_government(&tag, government)
         .map(|image| image.data_url())
+}
+
+/// Returns the icon of a product as a `data:` URL (sprite sheet extracted
+/// from the active mods/game). `None` lets the UI keep the colour swatch.
+#[tauri::command]
+fn get_product_icon(name: String, state: tauri::State<'_, AppState>) -> Option<String> {
+    let guard = state.icons.lock().ok()?;
+    let provider = guard.provider.as_ref()?;
+    provider.load_icon(&name).map(|image| image.data_url())
 }
 
 #[tauri::command]
@@ -719,6 +751,7 @@ pub fn run() {
             load_save,
             load_economy,
             get_flag,
+            get_product_icon,
             app_version,
             record_snapshot,
             history_list,

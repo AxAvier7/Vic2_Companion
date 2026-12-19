@@ -5,12 +5,12 @@ use vic2_core::{
     analyze_economy, analyze_economy_with, analyze_wars, analyze_wars_with, compare_snapshots,
     export_analysis, export_comparison, export_snapshot_json, resolve_mods,
     with_utf8_bom, ExportKind, FlagProvider, GameConfig, HistoryExportKind, HistoryStore,
-    SaveFile,
+    ProductIconProvider, SaveFile,
 };
 
 fn print_usage() {
     eprintln!(
-        "Usage:\n  vic2-cli summary <save.v2>\n  vic2-cli wars-json <save.v2> [--output file]\n  vic2-cli context-json <save.v2> [--game-dir dir] [--mod path]... [--output file]\n  vic2-cli economy-json <save.v2> [--game-dir dir] [--mod path]... [--output file]\n  vic2-cli flag <TAG> [--government name] [--game-dir dir] [--mod path]... [--output file.png]\n  vic2-cli export <save.v2> --kind <kind> [--game-dir dir] [--mod path]... [--output file]\n      kinds: wars-json, wars-csv, battles-csv, countries-csv, economy-json,\n             economy-summary-csv, economy-countries-csv, economy-products-csv\n  vic2-cli history-record <save.v2> --data-dir <dir> [--game-dir dir] [--mod path]... [--no-economy] [--output file]\n  vic2-cli history-list --data-dir <dir> [--output file]\n  vic2-cli history-compare <from-id> <to-id> --data-dir <dir> [--kind <kind>] [--output file]\n      kinds: comparison-json, comparison-summary-csv, comparison-countries-csv,\n             comparison-products-csv, comparison-wars-csv\n  vic2-cli history-export <id> --data-dir <dir> [--kind snapshot-json] [--output file]\n  vic2-cli history-delete <id> --data-dir <dir>"
+        "Usage:\n  vic2-cli summary <save.v2>\n  vic2-cli wars-json <save.v2> [--output file]\n  vic2-cli context-json <save.v2> [--game-dir dir] [--mod path]... [--output file]\n  vic2-cli economy-json <save.v2> [--game-dir dir] [--mod path]... [--output file]\n  vic2-cli flag <TAG> [--government name] [--game-dir dir] [--mod path]... [--output file.png]\n  vic2-cli product-icon <good> [--game-dir dir] [--mod path]... [--output file.png]\n  vic2-cli export <save.v2> --kind <kind> [--game-dir dir] [--mod path]... [--output file]\n      kinds: wars-json, wars-csv, battles-csv, countries-csv, economy-json,\n             economy-summary-csv, economy-countries-csv, economy-products-csv\n  vic2-cli history-record <save.v2> --data-dir <dir> [--game-dir dir] [--mod path]... [--no-economy] [--output file]\n  vic2-cli history-list --data-dir <dir> [--output file]\n  vic2-cli history-compare <from-id> <to-id> --data-dir <dir> [--kind <kind>] [--output file]\n      kinds: comparison-json, comparison-summary-csv, comparison-countries-csv,\n             comparison-products-csv, comparison-wars-csv\n  vic2-cli history-export <id> --data-dir <dir> [--kind snapshot-json] [--output file]\n  vic2-cli history-delete <id> --data-dir <dir>"
     );
 }
 
@@ -28,6 +28,7 @@ fn main() -> ExitCode {
         "context-json" => run_context_json(&rest),
         "economy-json" => run_economy_json(&rest),
         "flag" => run_flag(&rest),
+        "product-icon" => run_product_icon(&rest),
         "export" => run_export(&rest),
         "history-record" => run_history_record(&rest),
         "history-list" => run_history_list(&rest),
@@ -268,6 +269,37 @@ fn run_flag(args: &[String]) -> ExitCode {
     };
     let Some(image) = image else {
         eprintln!("No flag found for {tag} (mods: {:?})", resolution.mod_names());
+        return ExitCode::from(1);
+    };
+    if let Some(out) = opts.output.as_deref() {
+        if let Err(e) = std::fs::write(out, &image.bytes) {
+            eprintln!("Could not write {out}: {e}");
+            return ExitCode::from(1);
+        }
+        println!("Wrote {out} ({}, {} bytes)", image.mime, image.bytes.len());
+    } else {
+        println!("{}", image.data_url());
+    }
+    ExitCode::SUCCESS
+}
+
+fn run_product_icon(args: &[String]) -> ExitCode {
+    let opts = parse_options(args);
+    let Some(good) = opts.positional.first() else {
+        eprintln!("Missing product name");
+        return ExitCode::from(2);
+    };
+    let game_dir = opts.config.game_dir_path();
+    let mods = opts.config.mod_path_bufs();
+    // Mod resolution only needs a save path for vanilla/mod-name detection.
+    let placeholder_save = PathBuf::new();
+    let resolution = resolve_mods(game_dir.as_deref(), &mods, &placeholder_save);
+    let provider = ProductIconProvider::new(&resolution.mods, resolution.game_dir.as_deref());
+    let Some(image) = provider.load_icon(good) else {
+        eprintln!(
+            "No icon found for {good} (mods: {:?})",
+            resolution.mod_names()
+        );
         return ExitCode::from(1);
     };
     if let Some(out) = opts.output.as_deref() {

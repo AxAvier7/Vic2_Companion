@@ -52,6 +52,15 @@ baseline/         (ignorado por git) salidas de referencia de las apps Java
       decodificación TGA → PNG sin dependencias y fallback si el archivo de
       mayor prioridad está corrupto; en la UI se muestran en guerras, economía y
       gráficas con recarga correcta al cambiar de save/mods.
+- [x] Iconos de productos desde las hojas de sprites del juego/mods
+      (`GFX_resources` en `interface/core.gfx` → DDS 32/16 bits, DXT1/3/5 o TGA):
+      cada mod resuelve sus propios bienes con su `common/goods.txt` y su hoja,
+      respetando prioridad mod1 → mod2 → juego; así los productos exclusivos de
+      un mod muestran su icono real y, si una capa no tiene hoja propia, no se
+      reutiliza una posición incorrecta de otra hoja (se busca el bien por
+      nombre en capas inferiores). En la UI aparecen en Economía (resumen,
+      países, productos y detalle) e Historial, con recarga al cambiar de save y
+      swatch de color como fallback si no hay icono.
 - [x] Módulo de guerras en la UI: resumen, buscador/filtro/orden, tabla con
       nombres y banderas localizados, detalle con participantes, objetivos de
       guerra (incluidas banderas de objetivos), bajas por bando (tierra/naval)
@@ -213,6 +222,12 @@ cargo run -p vic2-cli -- context-json "ruta\Hungary1868_03_14.v2" `
 # de common/governments.txt (aquí GFM: democracy -> republic)
 cargo run -p vic2-cli -- flag ARG --government democracy `
     --mod "D:\...\mod\GFM" --output ARG.png
+
+# Exportar el icono de un producto desde la hoja del juego o de un mod
+cargo run -p vic2-cli -- product-icon sugar `
+    --mod "D:\...\mod\GFM" --output sugar.png
+cargo run -p vic2-cli -- product-icon computers `
+    --mod "D:\...\mod\NWO" --output computers.png
 
 # Exportar análisis actual a JSON/CSV (kinds: wars-json, wars-csv,
 # battles-csv, countries-csv, economy-json, economy-summary-csv,

@@ -21,6 +21,7 @@
   import EcoBarChart from "./EcoBarChart.svelte";
   import ExportMenu from "./ExportMenu.svelte";
   import Flag from "./Flag.svelte";
+  import ProductIcon from "./ProductIcon.svelte";
 
   let { economy, elapsedMs = 0 }: { economy: EconomyContext; elapsedMs?: number } = $props();
 
@@ -558,7 +559,7 @@
             >
               <div class="bar-label">
                 <span class="tag">
-                  <span class="swatch" style={`background:${productColor(p)}`}></span>
+                  <ProductIcon name={p.name} color={productColor(p)} />
                   <span>{p.displayName}</span>
                 </span>
                 <span class="muted">
@@ -585,7 +586,7 @@
             >
               <div class="bar-label">
                 <span class="tag">
-                  <span class="swatch" style={`background:${productColor(product)}`}></span>
+                  <ProductIcon name={product.name} color={productColor(product)} />
                   <span>{product.displayName}</span>
                 </span>
                 <span class="muted">{formatMoney(value)}</span>
@@ -802,7 +803,7 @@
                 <div class="bar-row static">
                   <div class="bar-label">
                     <span class="tag">
-                      <span class="swatch" style={`background:${r.color}`}></span>
+                      <ProductIcon name={r.key} color={r.color} />
                       <span>{r.display}</span>
                     </span>
                     <span class="muted">{formatMoney(r.gdpPounds)}</span>
@@ -848,7 +849,7 @@
                 >
                   <td>
                     <span class="tag">
-                      <span class="swatch" style={`background:${r.color}`}></span>
+                      <ProductIcon name={r.key} color={r.color} />
                       <span>{r.display}</span>
                     </span>
                   </td>
@@ -951,7 +952,7 @@
             >
               <td>
                 <span class="tag">
-                  <span class="swatch" style={`background:${productColor(p)}`}></span>
+                  <ProductIcon name={p.name} color={productColor(p)} />
                   <span>{p.displayName}</span>
                   {#if p.displayName.toLowerCase() !== p.name}
                     <small class="muted code">{p.name}</small>
@@ -987,7 +988,7 @@
         <div class="detail-head">
           <div>
             <h2 class="with-flag">
-              <span class="swatch big" style={`background:${productColor(p)}`}></span>
+              <ProductIcon name={p.name} color={productColor(p)} big />
               <span>{p.displayName}</span>
               <span class="badge">{categoryLabel(p.category)}</span>
               <span class:up={p.trend === "UP"} class:down={p.trend === "DOWN"} class="trend">
@@ -1315,18 +1316,6 @@
   }
   .bar.alt span {
     background: linear-gradient(90deg, var(--accent-2), #a9d3ef);
-  }
-  .swatch {
-    width: 11px;
-    height: 11px;
-    border-radius: 2px;
-    border: 1px solid rgba(255, 255, 255, 0.25);
-    display: inline-block;
-    flex-shrink: 0;
-  }
-  .swatch.big {
-    width: 16px;
-    height: 16px;
   }
   .toolbar {
     display: flex;

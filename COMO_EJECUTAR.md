@@ -84,7 +84,8 @@ watcher solo funcionan en la app Tauri.
    - Pega la ruta de un `.v2` o elige el archivo con `…` y pulsa **Leer save**.
    - Se muestran primero las guerras y después la economía en segundo plano.
 3. **Resumen / Guerras / Economía**
-   - Explora guerras, países, productos y gráficas.
+   - Explora guerras, países, productos y gráficas. Los productos muestran el
+     icono de la hoja del mod/juego (con swatch de color si faltara).
    - Usa **Exportar** para JSON/CSV y **PNG** en la gráfica Top 10 países.
 4. **Historial**
    - Cada análisis se guarda como snapshot (si está activado).
@@ -117,6 +118,10 @@ npm run build
 ## 6. CLI de validación (crates/vic2-cli)
 
 ```powershell
+# Exportar el icono de un producto (PNG desde la hoja del mod/juego)
+cargo run -p vic2-cli -- product-icon precious_goods `
+    --mod "D:\...\mod\Divergences of Darkness" --output precious_goods.png
+
 # Exportar análisis actual (kinds: wars-json, wars-csv, battles-csv,
 # countries-csv, economy-json, economy-summary-csv, economy-countries-csv,
 # economy-products-csv)

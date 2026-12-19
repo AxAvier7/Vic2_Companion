@@ -5,6 +5,7 @@
 
 pub mod config;
 pub mod context;
+pub mod dds;
 pub mod economy;
 pub mod export;
 pub mod flags;
@@ -13,6 +14,7 @@ pub mod lexer;
 pub mod localisation;
 pub mod model;
 pub mod mods;
+pub mod product_icons;
 pub mod save;
 pub mod tga;
 pub mod value;
@@ -42,4 +44,5 @@ pub use history::{
 pub use localisation::read_governments_from_path;
 pub use model::*;
 pub use mods::{resolve_mods, ModResolution};
+pub use product_icons::{IconImage, ProductIconProvider};
 pub use save::{SaveData, SaveFile};
