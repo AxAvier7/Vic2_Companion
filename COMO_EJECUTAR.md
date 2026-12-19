@@ -1,0 +1,142 @@
+# Cómo ejecutar Victoria II Companion (estado actual, Fases 1–4)
+
+Guía breve para compilar, arrancar y probar la app con lo implementado hasta la Fase 4 (guerras, economía, multi-mod/banderas, historial, comparación, watcher y exportación).
+
+## 1. Requisitos
+
+- Windows 10/11 con WebView2.
+- Rust estable (toolchain GNU/MSVC). En este proyecto se usó GNU:
+  `stable-x86_64-pc-windows-gnu`.
+- Node.js 20+ y npm.
+- Si usas la toolchain GNU: añade `C:\Strawberry\c\bin` al `PATH` para tener
+  `x86_64-w64-mingw32-gcc`.
+- Tauri CLI ya está como `devDependency` en `ui/`; no hace falta instalarla global.
+
+```powershell
+$env:Path="$env:USERPROFILE\.cargo\bin;C:\Strawberry\c\bin;$env:Path"
+cd ui
+npm install
+cd ..
+```
+
+## 2. Arranque rápido (binario release ya compilado)
+
+```powershell
+.\src-tauri\target\release\vic2-companion.exe
+```
+
+## 3. Compilar y ejecutar
+
+### Desarrollo (recarga de UI y backend Tauri)
+
+```powershell
+cd ui
+npm run tauri dev
+```
+
+### Release
+
+```powershell
+$env:Path="$env:USERPROFILE\.cargo\bin;C:\Strawberry\c\bin;$env:Path"
+cd ui
+npm run tauri build -- --no-bundle
+```
+
+El ejecutable resultante queda en `src-tauri\target\release\vic2-companion.exe`
+(la UI se compila antes automáticamente en `ui\dist`).
+
+### Alternativa manual (UI + binario)
+
+```powershell
+cd ui
+npm run build
+cd ..
+$env:Path="$env:USERPROFILE\.cargo\bin;C:\Strawberry\c\bin;$env:Path"
+cargo build --release --manifest-path src-tauri\Cargo.toml --features custom-protocol
+.\src-tauri\target\release\vic2-companion.exe
+```
+
+> **Importante:** no uses `cargo build --release` a secas. Sin la feature
+> `custom-protocol` Tauri compila la app en modo desarrollo y el `.exe` intenta
+> abrir `http://localhost:1420` (`ERR_CONNECTION_REFUSED`). Usa
+> `npm run tauri build -- --no-bundle` o añade `--features custom-protocol`.
+> `tauri dev` no necesita ese flag porque ahí sí debe cargar el servidor Vite.
+
+### Solo frontend en navegador (sin backend)
+
+```powershell
+cd ui
+npm run dev
+```
+
+Sirve para revisar el aspecto, pero historial, exportación, diálogo nativo y
+watcher solo funcionan en la app Tauri.
+
+## 4. Primeros pasos en la app
+
+1. **Ajustes**
+   - Indica la carpeta de Victoria II (opcional si los mods están en `<juego>\mod`).
+   - Añade una o varias carpetas de mods; **el orden es la prioridad** (arriba gana).
+   - Configura historial/vigilancia: carpeta de saves, intervalo (1/2/5 s),
+     auto-inicio, recarga automática y autoguardado de snapshots.
+2. **Leer save**
+   - Pega la ruta de un `.v2` o elige el archivo con `…` y pulsa **Leer save**.
+   - Se muestran primero las guerras y después la economía en segundo plano.
+3. **Resumen / Guerras / Economía**
+   - Explora guerras, países, productos y gráficas.
+   - Usa **Exportar** para JSON/CSV y **PNG** en la gráfica Top 10 países.
+4. **Historial**
+   - Cada análisis se guarda como snapshot (si está activado).
+   - Selecciona **Desde** y **Hasta**, pulsa **Comparar** y revisa KPIs,
+     países, productos y guerras.
+   - Exporta la comparativa a JSON/CSV o elimina snapshots.
+   - Datos en: `%APPDATA%\com.vic2companion.app\history`.
+5. **Watcher**
+   - En Ajustes pulsa **Iniciar vigilancia** sobre la carpeta de saves.
+   - Al guardar la partida, espera a que el `.v2` esté estable y avisa;
+     recarga solo si la recarga automática está activada.
+
+## 5. Comprobaciones y pruebas
+
+```powershell
+$env:Path="$env:USERPROFILE\.cargo\bin;C:\Strawberry\c\bin;$env:Path"
+
+# Núcleo + CLI
+cargo test --workspace
+
+# Backend Tauri
+cargo test --manifest-path src-tauri\Cargo.toml
+
+# Frontend
+cd ui
+npm run check
+npm run build
+```
+
+## 6. CLI de validación (crates/vic2-cli)
+
+```powershell
+# Exportar análisis actual (kinds: wars-json, wars-csv, battles-csv,
+# countries-csv, economy-json, economy-summary-csv, economy-countries-csv,
+# economy-products-csv)
+cargo run -p vic2-cli -- export "ruta\autosave.v2" --kind economy-countries-csv `
+    --game-dir "D:\...\Victoria.II.v3.04.Incl.All.DLCs" --output paises.csv
+
+# Grabar y listar snapshots
+cargo run -p vic2-cli -- history-record "ruta\Hungary1868_03_14.v2" `
+    --game-dir "D:\...\Victoria.II.v3.04.Incl.All.DLCs" `
+    --mod "D:\...\mod\GFM" --data-dir C:\temp\vic2-history
+cargo run -p vic2-cli -- history-list --data-dir C:\temp\vic2-history
+
+# Comparar dos snapshots (ids devueltos por history-list)
+cargo run -p vic2-cli -- history-compare s1700000000000 s1700001000000 `
+    --data-dir C:\temp\vic2-history --kind comparison-summary-csv `
+    --output comparativa.csv
+
+# Exportar snapshot o borrarlo
+cargo run -p vic2-cli -- history-export s1700000000000 `
+    --data-dir C:\temp\vic2-history --output snapshot.json
+cargo run -p vic2-cli -- history-delete s1700000000000 --data-dir C:\temp\vic2-history
+```
+
+Más detalle en `README.md`.

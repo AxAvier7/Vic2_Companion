@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::localisation::load_government_flag_types;
+
 const EXTENSIONS: &[&str] = &["tga", "png", "gif", "jpg", "jpeg", "bmp"];
 const VARIANTS: &[&str] = &[
     "default",
@@ -24,6 +26,9 @@ const VARIANTS: &[&str] = &[
 #[derive(Debug, Clone)]
 pub struct FlagProvider {
     indexes: Vec<HashMap<String, PathBuf>>,
+    /// `government name -> flagType` from each mod/game `common/governments.txt`.
+    /// Systems like GFM use it to pick `TAG_republic`, `TAG_monarchy`, etc.
+    government_flag_types: HashMap<String, Option<String>>,
 }
 
 impl FlagProvider {
@@ -41,15 +46,31 @@ impl FlagProvider {
                 indexes.push(index_folder(&folder));
             }
         }
-        Self { indexes }
+        let government_flag_types = load_government_flag_types(mods, game_dir);
+        Self {
+            indexes,
+            government_flag_types,
+        }
     }
 
-    /// Finds the best flag file for a tag across mods first, then the game.
+    /// Flag-type suffix configured for a government (for example `republic`
+    /// for GFM's `democracy`). `None` means the plain `TAG` flag is used.
+    pub fn flag_type_for_government(&self, government: &str) -> Option<&str> {
+        let key = government.trim().to_ascii_lowercase();
+        if key.is_empty() {
+            return None;
+        }
+        self.government_flag_types
+            .get(&key)
+            .and_then(|value| value.as_deref())
+    }
+
+    /// Finds the best default (government-agnostic) flag file for a tag.
     pub fn find(&self, tag: &str) -> Option<PathBuf> {
         self.find_all(tag).into_iter().next()
     }
 
-    /// Every candidate flag file for a tag, in search order (mods first).
+    /// Every candidate default flag file for a tag, in search order (mods first).
     pub fn find_all(&self, tag: &str) -> Vec<PathBuf> {
         let tag = tag.trim();
         if !is_country_tag(tag) {
@@ -67,11 +88,60 @@ impl FlagProvider {
         found
     }
 
-    /// Loads the flag of a tag, decoding TGA files to PNG so any webview can
-    /// display them. If the first candidate cannot be decoded, later ones are
-    /// tried (same behaviour as `ModFlags.getFlag`).
+    /// Every candidate flag file for a tag under a government, in search order:
+    /// first the government-specific variant (`TAG_<flagType>`) across mods and
+    /// game, then the plain `TAG` fallback across mods and game.
+    pub fn find_all_for_government(&self, tag: &str, government: &str) -> Vec<PathBuf> {
+        let tag = tag.trim();
+        if !is_country_tag(tag) {
+            return Vec::new();
+        }
+        let key = tag.to_ascii_uppercase();
+        let mut found = Vec::new();
+        if let Some(flag_type) = self.flag_type_for_government(government) {
+            let suffix = flag_type.trim().to_ascii_uppercase();
+            if !suffix.is_empty() {
+                let base = format!("{key}_{suffix}");
+                for index in &self.indexes {
+                    if let Some(path) = find_exact(index, &base) {
+                        if !found.contains(&path) {
+                            found.push(path);
+                        }
+                    }
+                }
+            }
+        }
+        for index in &self.indexes {
+            if let Some(path) = find_exact(index, &key) {
+                if !found.contains(&path) {
+                    found.push(path);
+                }
+            }
+        }
+        found
+    }
+
+    /// Best flag file for a tag when its current government is known.
+    pub fn find_for_government(&self, tag: &str, government: &str) -> Option<PathBuf> {
+        self.find_all_for_government(tag, government)
+            .into_iter()
+            .next()
+    }
+
+    /// Loads the default flag of a tag, decoding TGA files to PNG so any
+    /// webview can display them. If the first candidate cannot be decoded,
+    /// later ones are tried (same behaviour as `ModFlags.getFlag`).
     pub fn load(&self, tag: &str) -> Option<FlagImage> {
         self.find_all(tag)
+            .iter()
+            .find_map(|path| load_image(path))
+    }
+
+    /// Loads the flag of a tag for its current government, picking the
+    /// government variant first and falling back to the plain tag flag (and
+    /// to lower-priority files if a candidate cannot be decoded).
+    pub fn load_for_government(&self, tag: &str, government: &str) -> Option<FlagImage> {
+        self.find_all_for_government(tag, government)
             .iter()
             .find_map(|path| load_image(path))
     }
@@ -184,6 +254,16 @@ fn has_flag_extension(path: &Path) -> bool {
             EXTENSIONS.iter().any(|known| *known == ext)
         })
         .unwrap_or(false)
+}
+
+fn find_exact(index: &HashMap<String, PathBuf>, base: &str) -> Option<PathBuf> {
+    for ext in EXTENSIONS {
+        let key = format!("{base}.{}", ext.to_ascii_uppercase());
+        if let Some(p) = index.get(&key) {
+            return Some(p.clone());
+        }
+    }
+    None
 }
 
 fn find_in_index(index: &HashMap<String, PathBuf>, tag: &str) -> Option<PathBuf> {
@@ -335,6 +415,94 @@ mod tests {
         assert_eq!(provider.load("BAD").unwrap().bytes, b"good-png".to_vec());
         // Non-image files are ignored completely.
         assert!(provider.find("ZZZ").is_none());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn chooses_government_flag_type_and_falls_back_to_plain_flag() {
+        let tmp = std::env::temp_dir().join(format!(
+            "vic2_flags_government_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        let mod_a = tmp.join("ModA");
+        let game = tmp.join("Game");
+        for dir in [
+            mod_a.join("common"),
+            mod_a.join("gfx").join("flags"),
+            game.join("common"),
+            game.join("gfx").join("flags"),
+        ] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        // A mod government definition wins over the base game one. A block
+        // without flagType means the plain TAG flag must be used.
+        fs::write(
+            mod_a.join("common").join("governments.txt"),
+            r#"
+            democracy = { flagType = republic }
+            theocracy = { election = no }
+            "#,
+        )
+        .unwrap();
+        fs::write(
+            game.join("common").join("governments.txt"),
+            r#"
+            democracy = { flagType = monarchy }
+            hms_government = { flagType = monarchy }
+            "#,
+        )
+        .unwrap();
+        fs::write(mod_a.join("gfx").join("flags").join("ARG.png"), b"arg-plain").unwrap();
+        fs::write(
+            mod_a.join("gfx").join("flags").join("ARG_republic.png"),
+            b"arg-republic",
+        )
+        .unwrap();
+        fs::write(mod_a.join("gfx").join("flags").join("ARG_monarchy.png"), b"arg-monarchy")
+            .unwrap();
+        fs::write(game.join("gfx").join("flags").join("ENG.png"), b"eng-plain").unwrap();
+        fs::write(
+            game.join("gfx").join("flags").join("ENG_monarchy.png"),
+            b"eng-monarchy",
+        )
+        .unwrap();
+
+        let provider = FlagProvider::new(&[mod_a], Some(&game));
+        assert_eq!(provider.flag_type_for_government("democracy"), Some("republic"));
+        assert_eq!(provider.flag_type_for_government("hms_government"), Some("monarchy"));
+        assert_eq!(provider.flag_type_for_government("theocracy"), None);
+        // Government variant beats the plain flag; GFM's Argentina is a democracy.
+        assert_eq!(
+            provider.load_for_government("ARG", "democracy").unwrap().bytes,
+            b"arg-republic".to_vec()
+        );
+        assert_eq!(
+            provider.find_for_government("ARG", "democracy")
+                .unwrap()
+                .file_name()
+                .unwrap(),
+            "ARG_republic.png"
+        );
+        // Game government and flag still resolve when the mod does not define them.
+        assert_eq!(
+            provider.load_for_government("ENG", "hms_government").unwrap().bytes,
+            b"eng-monarchy".to_vec()
+        );
+        // No flagType or no matching variant file: fall back to the plain flag.
+        assert_eq!(
+            provider.load_for_government("ARG", "theocracy").unwrap().bytes,
+            b"arg-plain".to_vec()
+        );
+        assert_eq!(
+            provider.load_for_government("ENG", "democracy").unwrap().bytes,
+            b"eng-plain".to_vec()
+        );
+        // Unknown government also falls back to the plain flag.
+        assert_eq!(
+            provider.load_for_government("ARG", "nonexistent").unwrap().bytes,
+            b"arg-plain".to_vec()
+        );
         let _ = fs::remove_dir_all(&tmp);
     }
 }

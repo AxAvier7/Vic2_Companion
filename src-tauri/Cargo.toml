@@ -13,6 +13,12 @@ crate-type = ["rlib"]
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+[features]
+# Embed `ui/dist` via the custom protocol in production. The Tauri CLI enables
+# this for `tauri build`; it is required when building directly with Cargo,
+# otherwise the app tries to load `devUrl` (http://localhost:1420).
+custom-protocol = ["tauri/custom-protocol"]
+
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"

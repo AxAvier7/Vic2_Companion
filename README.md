@@ -143,9 +143,14 @@ baseline/         (ignorado por git) salidas de referencia de las apps Java
   `save games` (nombre, `user_dir` del `.mod` o iniciales) y se añade con sus
   dependencias declaradas en el `.mod`. Los saves vanilla no aplican mods
   automáticos.
-- Las banderas se indexan para todos los mods activos y el juego (variantes por
-  gobierno incluidas); si un archivo no se puede decodificar se prueba el
-  siguiente candidato y, por último, `/flags/TAG.png` empaquetado.
+- Las banderas se indexan para todos los mods activos y el juego. La bandera
+  mostrada sigue la forma de gobierno real del país en el save: se lee
+  `common/governments.txt` de los mods y del juego para obtener su `flagType`
+  (`republic`, `monarchy`, `communist`, `fascist`, `slot1`…) y se elige
+  `TAG_<flagType>` (por ejemplo `ARG_republic` para una democracia en GFM o
+  `ENG_monarchy` para el Reino Unido); si esa variante no existe, se usa
+  `TAG`. Si un archivo no se puede decodificar se prueba el siguiente
+  candidato y, por último, `/flags/TAG.png` empaquetado.
 - Al cambiar de save se invalidan las cachés de banderas y las cargas
   asíncronas obsoletas (secuencia en backend y época en frontend), de modo que
   una economía lenta de un save anterior no pisa las banderas del nuevo.
@@ -201,8 +206,10 @@ cargo run -p vic2-cli -- context-json "ruta\Hungary1868_03_14.v2" `
     --mod "D:\...\mod\GFM" --mod "D:\...\mod\GFM More Cultures" `
     --output context-mods.json
 
-# Exportar una bandera (convierte TGA a PNG)
-cargo run -p vic2-cli -- flag HUN --mod "D:\...\mod\GFM" --output HUN.png
+# Exportar una bandera (convierte TGA a PNG); --government usa el flagType
+# de common/governments.txt (aquí GFM: democracy -> republic)
+cargo run -p vic2-cli -- flag ARG --government democracy `
+    --mod "D:\...\mod\GFM" --output ARG.png
 
 # Exportar análisis actual a JSON/CSV (kinds: wars-json, wars-csv,
 # battles-csv, countries-csv, economy-json, economy-summary-csv,
@@ -237,6 +244,10 @@ cd ui
 npm run tauri dev
 npm run tauri build -- --no-bundle   # ejecutable release sin instalador
 ```
+
+El build directo con Cargo requiere la feature `custom-protocol`
+(`cargo build --release --manifest-path src-tauri\Cargo.toml --features custom-protocol`);
+sin ella Tauri usa `devUrl` y el ejecutable intenta abrir `http://localhost:1420`.
 
 ### Notas para Windows con toolchain GNU
 

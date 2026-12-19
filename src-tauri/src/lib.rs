@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -10,9 +11,9 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use vic2_core::{
     analyze_economy_with, analyze_wars_with, compare_snapshots, export_analysis,
-    export_comparison, export_snapshot_json, unix_ms_now, ExportKind, FlagProvider,
-    GameConfig, HistoryExportKind, HistoryStore, RecordOutcome, SnapshotComparison,
-    SnapshotSummary, WarContext,
+    export_comparison, export_snapshot_json, read_governments_from_path, unix_ms_now, ExportKind,
+    FlagProvider, GameConfig, HistoryExportKind, HistoryStore, RecordOutcome,
+    SnapshotComparison, SnapshotSummary, WarContext,
 };
 
 /// State that survives between Tauri commands. The flag index is expensive to
@@ -22,6 +23,9 @@ use vic2_core::{
 struct FlagState {
     seq: u64,
     provider: Option<FlagProvider>,
+    /// tag -> government of the currently loaded save. Together with the
+    /// provider's `common/governments.txt` mapping this picks `TAG_<flagType>`.
+    governments: HashMap<String, String>,
 }
 
 impl Default for FlagState {
@@ -29,6 +33,7 @@ impl Default for FlagState {
         Self {
             seq: 0,
             provider: None,
+            governments: HashMap::new(),
         }
     }
 }
@@ -95,11 +100,17 @@ impl AppState {
         self.request_seq.fetch_add(1, Ordering::SeqCst) + 1
     }
 
-    fn install_flags(&self, seq: u64, provider: FlagProvider) {
+    fn install_flags(
+        &self,
+        seq: u64,
+        provider: FlagProvider,
+        governments: HashMap<String, String>,
+    ) {
         if let Ok(mut guard) = self.flags.lock() {
             if seq > guard.seq {
                 guard.seq = seq;
                 guard.provider = Some(provider);
+                guard.governments = governments;
             }
         }
     }
@@ -165,7 +176,8 @@ fn load_save(
     let (context, resolution) = analyze_wars_with(Path::new(&path), &config)
         .map_err(|e| format!("No se pudo abrir el save: {e}"))?;
     let provider = FlagProvider::new(&resolution.mods, resolution.game_dir.as_deref());
-    state.install_flags(seq, provider);
+    let governments = read_governments_from_path(Path::new(&path)).unwrap_or_default();
+    state.install_flags(seq, provider, governments);
     state.install_war(seq, &path, context.clone());
     eprintln!(
         "Loaded {} ({} wars, {} countries, mods: {:?}) in {:.1} ms",
@@ -191,15 +203,17 @@ async fn load_economy(
     let config = config.unwrap_or_default();
     // Parsing a 50 MB save takes a while; do it off the UI thread.
     let task_path = path.clone();
-    let (context, resolution) = tauri::async_runtime::spawn_blocking(move || {
-        analyze_economy_with(Path::new(&task_path), &config)
+    let (context, resolution, governments) = tauri::async_runtime::spawn_blocking(move || {
+        let (context, resolution) = analyze_economy_with(Path::new(&task_path), &config)?;
+        let governments = read_governments_from_path(Path::new(&task_path)).unwrap_or_default();
+        Ok::<_, std::io::Error>((context, resolution, governments))
     })
     .await
     .map_err(|e| format!("El análisis de economía falló: {e}"))?
     .map_err(|e| format!("No se pudo analizar la economía: {e}"))?;
     // Keep flags available even if this command is invoked without `load_save`.
     let provider = FlagProvider::new(&resolution.mods, resolution.game_dir.as_deref());
-    state.install_flags(seq, provider);
+    state.install_flags(seq, provider, governments);
     state.install_economy(seq, &path, context.clone());
     eprintln!(
         "Economy: {} countries, {} products, {} goods in {:.1} ms",
@@ -212,13 +226,22 @@ async fn load_economy(
 }
 
 /// Returns the flag for a country tag as a `data:` URL (mod flags win over
-/// base game flags; TGA files are converted to PNG on the fly). `None` lets
-/// the frontend fall back to the bundled vanilla flags.
+/// base game flags; the government of the loaded save selects the variant,
+/// e.g. `ARG_republic`; TGA files are converted to PNG on the fly). `None`
+/// lets the frontend fall back to the bundled vanilla flags.
 #[tauri::command]
 fn get_flag(tag: String, state: tauri::State<'_, AppState>) -> Option<String> {
     let guard = state.flags.lock().ok()?;
     let provider = guard.provider.as_ref()?;
-    provider.load(&tag).map(|image| image.data_url())
+    let key = tag.trim().to_ascii_uppercase();
+    let government = guard
+        .governments
+        .get(&key)
+        .map(String::as_str)
+        .unwrap_or("");
+    provider
+        .load_for_government(&tag, government)
+        .map(|image| image.data_url())
 }
 
 #[tauri::command]

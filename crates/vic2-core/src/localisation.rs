@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::lexer::decode_scalar;
+use crate::lexer::{decode_scalar, Lexer, Token};
 
 /// Reads the government of every country from raw save bytes.
 /// Mirrors `GovernmentReader`: country blocks start at column 0 with `TAG=`,
@@ -44,6 +44,101 @@ pub fn read_governments(save_bytes: &[u8]) -> HashMap<String, String> {
         }
     }
     governments
+}
+
+/// Reads the government of every country directly from a save file on disk.
+/// Useful for the Tauri backend, which needs the complete tag -> government
+/// map to resolve the right flag variant for every country shown in the UI.
+pub fn read_governments_from_path(path: &Path) -> std::io::Result<HashMap<String, String>> {
+    let bytes = fs::read(path)?;
+    Ok(read_governments(&bytes))
+}
+
+/// Loads `government name -> flagType` from every mod and the base game
+/// (`common/governments.txt`). The first mod defining a government wins; the
+/// game fills the remaining names. Governments without `flagType` map to
+/// `None`, which means the plain `TAG` flag is used.
+pub fn load_government_flag_types(
+    mods: &[PathBuf],
+    game_dir: Option<&Path>,
+) -> HashMap<String, Option<String>> {
+    let mut result = HashMap::new();
+    for m in mods {
+        merge_government_file(&m.join("common").join("governments.txt"), &mut result);
+    }
+    if let Some(game) = game_dir {
+        merge_government_file(&game.join("common").join("governments.txt"), &mut result);
+    }
+    result
+}
+
+fn merge_government_file(path: &Path, result: &mut HashMap<String, Option<String>>) {
+    let Ok(bytes) = fs::read(path) else {
+        return;
+    };
+    for (name, flag_type) in parse_government_flag_types(&bytes) {
+        result.entry(name).or_insert(flag_type);
+    }
+}
+
+fn parse_government_flag_types(data: &[u8]) -> Vec<(String, Option<String>)> {
+    let mut lexer = Lexer::new(data);
+    let mut tokens = Vec::new();
+    loop {
+        let token = lexer.next_token();
+        let is_eof = token == Token::Eof;
+        tokens.push(token);
+        if is_eof {
+            break;
+        }
+    }
+
+    let mut result = Vec::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        let Token::Word(name) = tokens[i] else {
+            i += 1;
+            continue;
+        };
+        if tokens.get(i + 1) != Some(&Token::Eq) || tokens.get(i + 2) != Some(&Token::LBrace) {
+            i += 1;
+            continue;
+        }
+        let name = decode_scalar(name).trim().to_ascii_lowercase();
+        i += 3;
+        let mut depth = 1usize;
+        let mut flag_type = None;
+        while i < tokens.len() && depth > 0 {
+            match tokens[i] {
+                Token::LBrace => {
+                    depth += 1;
+                    i += 1;
+                }
+                Token::RBrace => {
+                    depth -= 1;
+                    i += 1;
+                }
+                Token::Word(word)
+                    if depth == 1 && word.eq_ignore_ascii_case(b"flagType") =>
+                {
+                    if tokens.get(i + 1) == Some(&Token::Eq) {
+                        if let Some(Token::Word(value)) = tokens.get(i + 2) {
+                            flag_type =
+                                Some(decode_scalar(value).trim().to_ascii_lowercase());
+                            i += 3;
+                            continue;
+                        }
+                    }
+                    i += 1;
+                }
+                _ => i += 1,
+            }
+        }
+        if !name.is_empty() {
+            result.push((name, flag_type));
+        }
+    }
+    result
 }
 
 fn is_country_block_tag(bytes: &[u8]) -> bool {

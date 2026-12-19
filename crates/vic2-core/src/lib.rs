@@ -39,6 +39,7 @@ pub use history::{
     HistoryStore, RecordOutcome, Snapshot, SnapshotComparison, SnapshotCountry, SnapshotEconomy,
     SnapshotProduct, SnapshotSummary, SnapshotWar,
 };
+pub use localisation::read_governments_from_path;
 pub use model::*;
 pub use mods::{resolve_mods, ModResolution};
 pub use save::{SaveData, SaveFile};

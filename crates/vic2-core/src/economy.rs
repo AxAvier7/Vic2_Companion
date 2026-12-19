@@ -980,7 +980,9 @@ fn build_context(
                 tag: tag.clone(),
                 name: names.get(tag).cloned().unwrap_or_else(|| tag.clone()),
                 government: governments.get(tag).cloned().unwrap_or_default(),
-                has_flag: flags.find(tag).is_some(),
+                has_flag: flags
+                    .find_for_government(tag, governments.get(tag).map(String::as_str).unwrap_or(""))
+                    .is_some(),
                 rank: c.rank,
                 gdp: c.gdp,
                 gdp_per_capita,

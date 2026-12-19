@@ -94,7 +94,7 @@ pub fn enrich_with_resolution(
     for tag in tags {
         let name = names.get(&tag).cloned().unwrap_or_else(|| tag.clone());
         let government = governments.get(&tag).cloned().unwrap_or_default();
-        let has_flag = flags.find(&tag).is_some();
+        let has_flag = flags.find_for_government(&tag, &government).is_some();
         countries.insert(
             tag.clone(),
             CountryInfo {
@@ -160,10 +160,16 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
         let mod_dir = tmp.join("MyMod");
         fs::create_dir_all(mod_dir.join("localisation")).unwrap();
+        fs::create_dir_all(mod_dir.join("common")).unwrap();
         fs::create_dir_all(mod_dir.join("gfx").join("flags")).unwrap();
         fs::write(
             mod_dir.join("localisation").join("0_countries.csv"),
             "MEX;Mexico;;;;;;;;\nMEX_monarchy;Mexican Empire;;;;;;;;\nTEX;Texas;;;;;;;;\n",
+        )
+        .unwrap();
+        fs::write(
+            mod_dir.join("common").join("governments.txt"),
+            "monarchy = { flagType = monarchy }\nrepublic = { flagType = republic }\n",
         )
         .unwrap();
         // 1x1 uncompressed 24-bit TGA for the government-specific flag name.

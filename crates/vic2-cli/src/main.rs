@@ -10,7 +10,7 @@ use vic2_core::{
 
 fn print_usage() {
     eprintln!(
-        "Usage:\n  vic2-cli summary <save.v2>\n  vic2-cli wars-json <save.v2> [--output file]\n  vic2-cli context-json <save.v2> [--game-dir dir] [--mod path]... [--output file]\n  vic2-cli economy-json <save.v2> [--game-dir dir] [--mod path]... [--output file]\n  vic2-cli flag <TAG> [--game-dir dir] [--mod path]... [--output file.png]\n  vic2-cli export <save.v2> --kind <kind> [--game-dir dir] [--mod path]... [--output file]\n      kinds: wars-json, wars-csv, battles-csv, countries-csv, economy-json,\n             economy-summary-csv, economy-countries-csv, economy-products-csv\n  vic2-cli history-record <save.v2> --data-dir <dir> [--game-dir dir] [--mod path]... [--no-economy] [--output file]\n  vic2-cli history-list --data-dir <dir> [--output file]\n  vic2-cli history-compare <from-id> <to-id> --data-dir <dir> [--kind <kind>] [--output file]\n      kinds: comparison-json, comparison-summary-csv, comparison-countries-csv,\n             comparison-products-csv, comparison-wars-csv\n  vic2-cli history-export <id> --data-dir <dir> [--kind snapshot-json] [--output file]\n  vic2-cli history-delete <id> --data-dir <dir>"
+        "Usage:\n  vic2-cli summary <save.v2>\n  vic2-cli wars-json <save.v2> [--output file]\n  vic2-cli context-json <save.v2> [--game-dir dir] [--mod path]... [--output file]\n  vic2-cli economy-json <save.v2> [--game-dir dir] [--mod path]... [--output file]\n  vic2-cli flag <TAG> [--government name] [--game-dir dir] [--mod path]... [--output file.png]\n  vic2-cli export <save.v2> --kind <kind> [--game-dir dir] [--mod path]... [--output file]\n      kinds: wars-json, wars-csv, battles-csv, countries-csv, economy-json,\n             economy-summary-csv, economy-countries-csv, economy-products-csv\n  vic2-cli history-record <save.v2> --data-dir <dir> [--game-dir dir] [--mod path]... [--no-economy] [--output file]\n  vic2-cli history-list --data-dir <dir> [--output file]\n  vic2-cli history-compare <from-id> <to-id> --data-dir <dir> [--kind <kind>] [--output file]\n      kinds: comparison-json, comparison-summary-csv, comparison-countries-csv,\n             comparison-products-csv, comparison-wars-csv\n  vic2-cli history-export <id> --data-dir <dir> [--kind snapshot-json] [--output file]\n  vic2-cli history-delete <id> --data-dir <dir>"
     );
 }
 
@@ -47,6 +47,7 @@ struct Options {
     output: Option<String>,
     data_dir: Option<String>,
     kind: Option<String>,
+    government: Option<String>,
     no_economy: bool,
     config: GameConfig,
 }
@@ -57,6 +58,7 @@ fn parse_options(args: &[String]) -> Options {
         output: None,
         data_dir: None,
         kind: None,
+        government: None,
         no_economy: false,
         config: GameConfig::default(),
     };
@@ -79,6 +81,12 @@ fn parse_options(args: &[String]) -> Options {
                 i += 1;
                 if i < args.len() {
                     opts.kind = Some(args[i].clone());
+                }
+            }
+            "--government" => {
+                i += 1;
+                if i < args.len() {
+                    opts.government = Some(args[i].clone());
                 }
             }
             "--no-economy" => opts.no_economy = true,
@@ -254,7 +262,11 @@ fn run_flag(args: &[String]) -> ExitCode {
     let placeholder_save = PathBuf::new();
     let resolution = resolve_mods(game_dir.as_deref(), &mods, &placeholder_save);
     let provider = FlagProvider::new(&resolution.mods, resolution.game_dir.as_deref());
-    let Some(image) = provider.load(tag) else {
+    let image = match opts.government.as_deref() {
+        Some(government) => provider.load_for_government(tag, government),
+        None => provider.load(tag),
+    };
+    let Some(image) = image else {
         eprintln!("No flag found for {tag} (mods: {:?})", resolution.mod_names());
         return ExitCode::from(1);
     };
