@@ -6,7 +6,9 @@
 pub mod config;
 pub mod context;
 pub mod economy;
+pub mod export;
 pub mod flags;
+pub mod history;
 pub mod lexer;
 pub mod localisation;
 pub mod model;
@@ -25,7 +27,18 @@ pub use economy::{
     analyze_economy, analyze_economy_with, EconomyContext, EconomyCountry, EconomyProduct,
     EconomySummary, ProductStorageInfo,
 };
+pub use export::{
+    battles_csv, comparison_countries_csv, comparison_products_csv, comparison_summary_csv,
+    comparison_wars_csv, countries_csv, economy_countries_csv, economy_products_csv,
+    economy_summary_csv, export_analysis, export_comparison, export_snapshot_json,
+    wars_csv, with_utf8_bom, ExportKind, HistoryExportKind,
+};
 pub use flags::{base64_encode, FlagImage, FlagKind, FlagProvider};
+pub use history::{
+    build_snapshot, compare_snapshots, game_date_to_days, game_days_between, unix_ms_now,
+    HistoryStore, RecordOutcome, Snapshot, SnapshotComparison, SnapshotCountry, SnapshotEconomy,
+    SnapshotProduct, SnapshotSummary, SnapshotWar,
+};
 pub use model::*;
 pub use mods::{resolve_mods, ModResolution};
 pub use save::{SaveData, SaveFile};

@@ -1,5 +1,10 @@
 <script lang="ts">
-  import type { EconomyContext, EconomyCountry, EconomyProduct } from "../lib/types";
+  import type {
+    EconomyContext,
+    EconomyCountry,
+    EconomyProduct,
+    ExportOption,
+  } from "../lib/types";
   import { prettyId } from "../lib/format";
   import {
     categoryLabel,
@@ -12,10 +17,49 @@
     shortLabel,
     trendLabel,
   } from "../lib/economy";
+  import { exportFileName, pickExportPath, savePngDataUrl } from "../lib/export";
   import EcoBarChart from "./EcoBarChart.svelte";
+  import ExportMenu from "./ExportMenu.svelte";
   import Flag from "./Flag.svelte";
 
   let { economy, elapsedMs = 0 }: { economy: EconomyContext; elapsedMs?: number } = $props();
+
+  const exportOptions: ExportOption[] = [
+    { kind: "economy-json", label: "JSON completo", ext: "json", filter: "JSON" },
+    { kind: "economy-summary-csv", label: "CSV de resumen", ext: "csv", filter: "CSV" },
+    { kind: "economy-countries-csv", label: "CSV de países", ext: "csv", filter: "CSV" },
+    { kind: "economy-products-csv", label: "CSV de productos", ext: "csv", filter: "CSV" },
+  ];
+
+  let gdpChart = $state<{ pngDataUrl: (title?: string) => string | null } | null>(null);
+  let pngBusy = $state(false);
+  let pngMsg = $state("");
+  let pngError = $state("");
+
+  async function exportGdpPng() {
+    pngMsg = "";
+    pngError = "";
+    const dataUrl = gdpChart?.pngDataUrl(`Top países por PIB · ${economy.metadata.date}`);
+    if (!dataUrl) {
+      pngError = "La gráfica aún no está lista.";
+      return;
+    }
+    pngBusy = true;
+    try {
+      const path = await pickExportPath(
+        exportFileName("vic2-pib-paises", economy.metadata.date, "png"),
+        "png",
+        "Imagen PNG",
+      );
+      if (!path) return;
+      const result = await savePngDataUrl(dataUrl, path);
+      pngMsg = `PNG exportado: ${result.path}`;
+    } catch (e) {
+      pngError = String(e);
+    } finally {
+      pngBusy = false;
+    }
+  }
 
   type View = "summary" | "countries" | "products";
   type CountrySort =
@@ -359,6 +403,11 @@
     <span class="muted date-note">
       {economy.metadata.date} · {economy.popCount.toLocaleString("es-ES")} POPs{#if elapsedMs > 0}{` · análisis en ${Math.round(elapsedMs)} ms`}{/if}
     </span>
+    <ExportMenu
+      prefix="vic2-economia"
+      gameDate={economy.metadata.date}
+      options={exportOptions}
+    />
   </div>
 
   {#if view === "summary"}
@@ -452,8 +501,17 @@
       <section class="panel">
         <div class="panel-head">
           <h2>Top 10 países por PIB</h2>
+          <button
+            class="secondary"
+            onclick={() => void exportGdpPng()}
+            disabled={pngBusy}
+            title="Exportar esta gráfica como imagen PNG"
+          >
+            {pngBusy ? "Exportando…" : "PNG"}
+          </button>
         </div>
         <EcoBarChart
+          bind:this={gdpChart}
           categories={topGdpChart.labels}
           fullLabels={topGdpChart.fullLabels}
           flagTags={topGdpChart.flagTags}
@@ -462,6 +520,11 @@
           height={230}
           ariaLabel="PIB de los principales países"
         />
+        {#if pngError}
+          <p class="png-msg error">{pngError}</p>
+        {:else if pngMsg}
+          <p class="png-msg muted">{pngMsg}</p>
+        {/if}
         <div class="bar-list">
           {#each topGdpCountries.slice(0, 6) as c (c.tag)}
             <button class="bar-row" onclick={() => { selectedTag = c.tag; view = "countries"; }}>
@@ -1372,5 +1435,13 @@
     grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
     gap: 0.9rem;
     margin-top: 0.25rem;
+  }
+  .png-msg {
+    margin: 0.15rem 0 0;
+    font-size: 0.76rem;
+    overflow-wrap: anywhere;
+  }
+  .png-msg.error {
+    color: #ffb4a8;
   }
 </style>

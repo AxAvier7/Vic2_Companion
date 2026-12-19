@@ -1,9 +1,18 @@
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
-use std::time::Instant;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant, UNIX_EPOCH};
+
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager};
 
 use vic2_core::{
-    analyze_economy_with, analyze_wars_with, EconomyContext, FlagProvider, GameConfig, WarContext,
+    analyze_economy_with, analyze_wars_with, compare_snapshots, export_analysis,
+    export_comparison, export_snapshot_json, unix_ms_now, ExportKind, FlagProvider,
+    GameConfig, HistoryExportKind, HistoryStore, RecordOutcome, SnapshotComparison,
+    SnapshotSummary, WarContext,
 };
 
 /// State that survives between Tauri commands. The flag index is expensive to
@@ -24,10 +33,61 @@ impl Default for FlagState {
     }
 }
 
+/// Last analysed contexts, used by snapshot recording and export commands
+/// without resending (potentially huge) payloads over the IPC bridge.
+#[derive(Default)]
+struct AnalysisCache {
+    seq: u64,
+    war_path: Option<String>,
+    war: Option<WarContext>,
+    eco_path: Option<String>,
+    eco: Option<vic2_core::EconomyContext>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WatchEvent {
+    path: String,
+    modified_ms: u64,
+    size: u64,
+    detected_at_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WatchStatus {
+    running: bool,
+    folder: String,
+    interval_ms: u64,
+    last_event: Option<WatchEvent>,
+}
+
+struct WatcherRuntime {
+    stop: Arc<AtomicBool>,
+    folder: String,
+    interval_ms: u64,
+    last_event: Arc<Mutex<Option<WatchEvent>>>,
+    join: Option<JoinHandle<()>>,
+}
+
+impl WatcherRuntime {
+    fn shutdown(mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(handle) = self.join.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
 #[derive(Default)]
 struct AppState {
     flags: Mutex<FlagState>,
     request_seq: AtomicU64,
+    analysis: Mutex<AnalysisCache>,
+    watcher: Mutex<Option<WatcherRuntime>>,
+    /// Serialises history mutations (record/upgrade/delete/export reads) so
+    /// the index cannot lose an update when two commands overlap.
+    history: Mutex<()>,
 }
 
 impl AppState {
@@ -43,6 +103,52 @@ impl AppState {
             }
         }
     }
+
+    /// Stores the war context of the newest load. Older in-flight requests
+    /// are ignored; installing a new save clears the previous economy so an
+    /// export or snapshot can never mix two different saves.
+    fn install_war(&self, seq: u64, path: &str, context: WarContext) {
+        if let Ok(mut cache) = self.analysis.lock() {
+            if seq > cache.seq {
+                cache.seq = seq;
+                cache.war_path = Some(path.to_string());
+                cache.war = Some(context);
+                cache.eco_path = None;
+                cache.eco = None;
+            }
+        }
+    }
+
+    fn install_economy(&self, seq: u64, path: &str, context: vic2_core::EconomyContext) {
+        if let Ok(mut cache) = self.analysis.lock() {
+            if seq > cache.seq {
+                cache.seq = seq;
+                cache.eco_path = Some(path.to_string());
+                cache.eco = Some(context);
+            }
+        }
+    }
+
+    fn history_guard(&self) -> Result<std::sync::MutexGuard<'_, ()>, String> {
+        self.history
+            .lock()
+            .map_err(|_| "El estado del historial está bloqueado.".to_string())
+    }
+
+    fn stop_watcher(&self) {
+        let runtime = self.watcher.lock().ok().and_then(|mut guard| guard.take());
+        if let Some(runtime) = runtime {
+            runtime.shutdown();
+        }
+    }
+}
+
+fn history_store(app: &AppHandle) -> Result<HistoryStore, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("No se pudo obtener la carpeta de datos de la app: {e}"))?;
+    Ok(HistoryStore::new(dir.join("history")))
 }
 
 /// Reads a Victoria II save file and returns metadata, wars and the localised
@@ -56,10 +162,11 @@ fn load_save(
     let seq = state.next_request_seq();
     let started = Instant::now();
     let config = config.unwrap_or_default();
-    let (context, resolution) = analyze_wars_with(std::path::Path::new(&path), &config)
+    let (context, resolution) = analyze_wars_with(Path::new(&path), &config)
         .map_err(|e| format!("No se pudo abrir el save: {e}"))?;
     let provider = FlagProvider::new(&resolution.mods, resolution.game_dir.as_deref());
     state.install_flags(seq, provider);
+    state.install_war(seq, &path, context.clone());
     eprintln!(
         "Loaded {} ({} wars, {} countries, mods: {:?}) in {:.1} ms",
         path,
@@ -78,14 +185,14 @@ async fn load_economy(
     path: String,
     config: Option<GameConfig>,
     state: tauri::State<'_, AppState>,
-) -> Result<EconomyContext, String> {
+) -> Result<vic2_core::EconomyContext, String> {
     let seq = state.next_request_seq();
     let started = Instant::now();
     let config = config.unwrap_or_default();
     // Parsing a 50 MB save takes a while; do it off the UI thread.
     let task_path = path.clone();
     let (context, resolution) = tauri::async_runtime::spawn_blocking(move || {
-        analyze_economy_with(std::path::Path::new(&task_path), &config)
+        analyze_economy_with(Path::new(&task_path), &config)
     })
     .await
     .map_err(|e| format!("El análisis de economía falló: {e}"))?
@@ -93,6 +200,7 @@ async fn load_economy(
     // Keep flags available even if this command is invoked without `load_save`.
     let provider = FlagProvider::new(&resolution.mods, resolution.game_dir.as_deref());
     state.install_flags(seq, provider);
+    state.install_economy(seq, &path, context.clone());
     eprintln!(
         "Economy: {} countries, {} products, {} goods in {:.1} ms",
         context.countries.len(),
@@ -118,6 +226,467 @@ fn app_version() -> String {
     env!("CARGO_PKG_VERSION").to_owned()
 }
 
+// ---------------------------------------------------------------------------
+// History snapshots
+// ---------------------------------------------------------------------------
+
+/// Records the currently cached war + economy analysis as a history snapshot
+/// (deduplicating the same save file and game date).
+#[tauri::command]
+fn record_snapshot(
+    path: String,
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<RecordOutcome, String> {
+    let store = history_store(&app)?;
+    let _history = state.history_guard()?;
+    let cache = state
+        .analysis
+        .lock()
+        .map_err(|_| "El estado de análisis está bloqueado.".to_string())?;
+    let war = cache
+        .war
+        .as_ref()
+        .filter(|_| cache.war_path.as_deref() == Some(path.as_str()))
+        .ok_or_else(|| "No hay un análisis de guerras cargado para este save.".to_string())?;
+    let economy = cache
+        .eco
+        .as_ref()
+        .filter(|_| cache.eco_path.as_deref() == Some(path.as_str()));
+    store
+        .record(Path::new(&path), war, economy)
+        .map_err(|e| format!("No se pudo guardar el snapshot en el historial: {e}"))
+}
+
+#[tauri::command]
+fn history_list(app: AppHandle) -> Result<Vec<SnapshotSummary>, String> {
+    history_store(&app)?
+        .list()
+        .map_err(|e| format!("No se pudo leer el historial: {e}"))
+}
+
+#[tauri::command]
+fn history_get(id: String, app: AppHandle) -> Result<vic2_core::Snapshot, String> {
+    history_store(&app)?
+        .get(&id)
+        .map_err(|e| format!("No se pudo leer el snapshot {id}: {e}"))
+}
+
+#[tauri::command]
+fn history_delete(
+    id: String,
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<bool, String> {
+    let _history = state.history_guard()?;
+    history_store(&app)?
+        .delete(&id)
+        .map_err(|e| format!("No se pudo borrar el snapshot {id}: {e}"))
+}
+
+#[tauri::command]
+fn history_dir(app: AppHandle) -> Result<String, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("No se pudo obtener la carpeta de datos de la app: {e}"))?;
+    Ok(dir.join("history").to_string_lossy().to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn compare_history(
+    from_id: String,
+    to_id: String,
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<SnapshotComparison, String> {
+    let _history = state.history_guard()?;
+    let store = history_store(&app)?;
+    let from = store
+        .get(&from_id)
+        .map_err(|e| format!("No se pudo leer el snapshot {from_id}: {e}"))?;
+    let to = store
+        .get(&to_id)
+        .map_err(|e| format!("No se pudo leer el snapshot {to_id}: {e}"))?;
+    Ok(compare_snapshots(&from, &to))
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportResult {
+    path: String,
+    bytes: usize,
+    kind: String,
+}
+
+fn write_export_file(output_path: &str, text: &str, bom: bool) -> Result<usize, String> {
+    let path = Path::new(output_path);
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|e| {
+                format!("No se pudo crear la carpeta {}: {e}", parent.display())
+            })?;
+        }
+    }
+    let payload = if bom {
+        vic2_core::with_utf8_bom(text)
+    } else {
+        text.to_string()
+    };
+    fs::write(path, payload.as_bytes())
+        .map_err(|e| format!("No se pudo escribir {output_path}: {e}"))?;
+    Ok(payload.len())
+}
+
+/// Exports the currently loaded analysis (wars or economy) as JSON/CSV to the
+/// path chosen by the user in a save dialog.
+#[tauri::command(rename_all = "camelCase")]
+fn export_analysis_file(
+    kind: String,
+    output_path: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<ExportResult, String> {
+    let parsed = ExportKind::parse(&kind)
+        .ok_or_else(|| format!("Tipo de exportación desconocido: {kind}"))?;
+    let text = {
+        let cache = state
+            .analysis
+            .lock()
+            .map_err(|_| "El estado de análisis está bloqueado.".to_string())?;
+        let wars = if parsed.requires_economy() {
+            None
+        } else {
+            cache.war.as_ref()
+        };
+        let economy = if parsed.requires_economy() {
+            cache.eco.as_ref()
+        } else {
+            None
+        };
+        export_analysis(parsed, wars, economy)?
+    };
+    let bytes = write_export_file(&output_path, &text, parsed.is_csv())?;
+    Ok(ExportResult {
+        path: output_path,
+        bytes,
+        kind: parsed.as_str().to_string(),
+    })
+}
+
+/// Exports a single stored snapshot as JSON.
+#[tauri::command(rename_all = "camelCase")]
+fn export_snapshot_file(
+    id: String,
+    kind: String,
+    output_path: String,
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<ExportResult, String> {
+    let parsed = HistoryExportKind::parse(&kind)
+        .ok_or_else(|| format!("Tipo de exportación desconocido: {kind}"))?;
+    if parsed.needs_comparison() {
+        return Err("Para comparaciones usa export_comparison_file.".to_string());
+    }
+    let _history = state.history_guard()?;
+    let snapshot = history_store(&app)?
+        .get(&id)
+        .map_err(|e| format!("No se pudo leer el snapshot {id}: {e}"))?;
+    let text = export_snapshot_json(&snapshot)?;
+    let bytes = write_export_file(&output_path, &text, false)?;
+    Ok(ExportResult {
+        path: output_path,
+        bytes,
+        kind: parsed.as_str().to_string(),
+    })
+}
+
+/// Exports the comparison of two snapshots as JSON or CSV.
+#[tauri::command(rename_all = "camelCase")]
+fn export_comparison_file(
+    from_id: String,
+    to_id: String,
+    kind: String,
+    output_path: String,
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<ExportResult, String> {
+    let parsed = HistoryExportKind::parse(&kind)
+        .ok_or_else(|| format!("Tipo de exportación desconocido: {kind}"))?;
+    if !parsed.needs_comparison() {
+        return Err("snapshot-json se exporta con export_snapshot_file.".to_string());
+    }
+    let _history = state.history_guard()?;
+    let store = history_store(&app)?;
+    let from = store
+        .get(&from_id)
+        .map_err(|e| format!("No se pudo leer el snapshot {from_id}: {e}"))?;
+    let to = store
+        .get(&to_id)
+        .map_err(|e| format!("No se pudo leer el snapshot {to_id}: {e}"))?;
+    let comparison = compare_snapshots(&from, &to);
+    let text = export_comparison(parsed, &comparison)?;
+    let bytes = write_export_file(&output_path, &text, parsed.is_csv())?;
+    Ok(ExportResult {
+        path: output_path,
+        bytes,
+        kind: parsed.as_str().to_string(),
+    })
+}
+
+/// Minimal base64 decoder for PNG data URLs produced by the chart canvases.
+fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u32 = 0;
+    for byte in input.bytes() {
+        if byte.is_ascii_whitespace() {
+            continue;
+        }
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => break,
+            _ => return Err("La imagen PNG no es un base64 válido.".to_string()),
+        };
+        buf = (buf << 6) | value as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xff) as u8);
+        }
+    }
+    Ok(out)
+}
+
+/// Writes a PNG (sent as a `data:image/png;base64,...` URL) to disk.
+#[tauri::command(rename_all = "camelCase")]
+fn save_png_file(output_path: String, data_url: String) -> Result<ExportResult, String> {
+    let payload = data_url
+        .split_once(',')
+        .map(|(_, b)| b)
+        .unwrap_or(data_url.as_str());
+    let bytes = decode_base64(payload)?;
+    if bytes.is_empty() {
+        return Err("La imagen PNG está vacía.".to_string());
+    }
+    let path = Path::new(&output_path);
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("No se pudo crear la carpeta {}: {e}", parent.display()))?;
+        }
+    }
+    fs::write(path, &bytes).map_err(|e| format!("No se pudo escribir {output_path}: {e}"))?;
+    Ok(ExportResult {
+        path: output_path,
+        bytes: bytes.len(),
+        kind: "png".to_string(),
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Save folder watcher
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FileStamp {
+    path: String,
+    modified_ms: u64,
+    size: u64,
+}
+
+fn scan_latest_v2(folder: &Path) -> Option<FileStamp> {
+    let entries = fs::read_dir(folder).ok()?;
+    let mut best: Option<FileStamp> = None;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_v2 = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("v2"));
+        if !is_v2 {
+            continue;
+        }
+        let Ok(meta) = fs::metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let modified_ms = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let stamp = FileStamp {
+            path: path.to_string_lossy().to_string(),
+            modified_ms,
+            size: meta.len(),
+        };
+        let is_newer = match &best {
+            None => true,
+            Some(current) => {
+                (stamp.modified_ms, &stamp.path) > (current.modified_ms, &current.path)
+            }
+        };
+        if is_newer {
+            best = Some(stamp);
+        }
+    }
+    best
+}
+
+fn spawn_watcher(
+    app: AppHandle,
+    folder: PathBuf,
+    interval_ms: u64,
+    stop: Arc<AtomicBool>,
+    last_event: Arc<Mutex<Option<WatchEvent>>>,
+) -> Result<JoinHandle<()>, String> {
+    std::thread::Builder::new()
+        .name("vic2-save-watcher".to_string())
+        .spawn(move || {
+            // Existing files at start are the baseline: only files saved after
+            // the watcher is running trigger an event.
+            let mut seen = scan_latest_v2(&folder);
+            let mut pending: Option<FileStamp> = None;
+            let chunks = (interval_ms / 200).max(1);
+            while !stop.load(Ordering::SeqCst) {
+                for _ in 0..chunks {
+                    if stop.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                if stop.load(Ordering::SeqCst) {
+                    return;
+                }
+                let Some(latest) = scan_latest_v2(&folder) else {
+                    pending = None;
+                    continue;
+                };
+                if seen.as_ref() == Some(&latest) {
+                    pending = None;
+                    continue;
+                }
+                // Require the same size/mtime for a full poll interval so a
+                // save that is still being written is not read half-way.
+                if pending.as_ref() == Some(&latest) {
+                    let event = WatchEvent {
+                        path: latest.path.clone(),
+                        modified_ms: latest.modified_ms,
+                        size: latest.size,
+                        detected_at_ms: unix_ms_now(),
+                    };
+                    if let Ok(mut guard) = last_event.lock() {
+                        *guard = Some(event.clone());
+                    }
+                    seen = Some(latest);
+                    pending = None;
+                    let _ = app.emit("save-changed", event);
+                } else {
+                    pending = Some(latest);
+                }
+            }
+        })
+        .map_err(|e| format!("No se pudo iniciar el vigilante de saves: {e}"))
+}
+
+/// Starts watching a Victoria II save folder. When a new or updated `.v2` save
+/// appears (and stays stable for one interval), the backend emits a
+/// `save-changed` event with `{ path, modifiedMs, size, detectedAtMs }`.
+#[tauri::command(rename_all = "camelCase")]
+fn start_save_watch(
+    folder: String,
+    interval_ms: Option<u64>,
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<WatchStatus, String> {
+    let trimmed = folder.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("Indica una carpeta de saves para vigilar.".to_string());
+    }
+    let path = PathBuf::from(&trimmed);
+    if !path.is_dir() {
+        return Err(format!(
+            "La carpeta de saves no existe o no es un directorio: {trimmed}"
+        ));
+    }
+    let interval = interval_ms.unwrap_or(2000).clamp(500, 30_000);
+    state.stop_watcher();
+    let stop = Arc::new(AtomicBool::new(false));
+    let last_event: Arc<Mutex<Option<WatchEvent>>> = Arc::new(Mutex::new(None));
+    let join = spawn_watcher(
+        app,
+        path,
+        interval,
+        stop.clone(),
+        last_event.clone(),
+    )?;
+    let status = WatchStatus {
+        running: true,
+        folder: trimmed.clone(),
+        interval_ms: interval,
+        last_event: None,
+    };
+    let runtime = WatcherRuntime {
+        stop,
+        folder: trimmed,
+        interval_ms: interval,
+        last_event,
+        join: Some(join),
+    };
+    *state
+        .watcher
+        .lock()
+        .map_err(|_| "El estado del vigilante está bloqueado.".to_string())? = Some(runtime);
+    Ok(status)
+}
+
+#[tauri::command]
+fn stop_save_watch(state: tauri::State<'_, AppState>) -> WatchStatus {
+    state.stop_watcher();
+    WatchStatus {
+        running: false,
+        folder: String::new(),
+        interval_ms: 2000,
+        last_event: None,
+    }
+}
+
+#[tauri::command]
+fn watch_status(state: tauri::State<'_, AppState>) -> WatchStatus {
+    let guard = match state.watcher.lock() {
+        Ok(g) => g,
+        Err(_) => {
+            return WatchStatus {
+                running: false,
+                folder: String::new(),
+                interval_ms: 2000,
+                last_event: None,
+            }
+        }
+    };
+    match guard.as_ref() {
+        Some(rt) => WatchStatus {
+            running: true,
+            folder: rt.folder.clone(),
+            interval_ms: rt.interval_ms,
+            last_event: rt.last_event.lock().ok().and_then(|g| g.clone()),
+        },
+        None => WatchStatus {
+            running: false,
+            folder: String::new(),
+            interval_ms: 2000,
+            last_event: None,
+        },
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -127,8 +696,66 @@ pub fn run() {
             load_save,
             load_economy,
             get_flag,
-            app_version
+            app_version,
+            record_snapshot,
+            history_list,
+            history_get,
+            history_delete,
+            history_dir,
+            compare_history,
+            export_analysis_file,
+            export_snapshot_file,
+            export_comparison_file,
+            save_png_file,
+            start_save_watch,
+            stop_save_watch,
+            watch_status
         ])
         .run(tauri::generate_context!())
         .expect("error while running Victoria II Companion");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_png_data_urls() {
+        assert_eq!(decode_base64("aGVsbG8=").unwrap(), b"hello");
+        assert_eq!(
+            decode_base64("AAEC").unwrap(),
+            vec![0u8, 1, 2]
+        );
+        assert!(decode_base64("not base64 !").is_err());
+    }
+
+    #[test]
+    fn scans_newest_v2_file() {
+        let dir = std::env::temp_dir().join(format!("vic2_watch_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("old.v2"), b"a").unwrap();
+        fs::write(dir.join("other.txt"), b"b").unwrap();
+        fs::write(dir.join("new.V2"), b"cc").unwrap();
+        // Make the modification times explicit so the assertion is stable.
+        let old_time = UNIX_EPOCH + Duration::from_secs(1_000_000);
+        fs::File::options()
+            .write(true)
+            .open(dir.join("old.v2"))
+            .unwrap()
+            .set_modified(old_time)
+            .unwrap();
+        let new_time = UNIX_EPOCH + Duration::from_secs(2_000_000);
+        fs::File::options()
+            .write(true)
+            .open(dir.join("new.V2"))
+            .unwrap()
+            .set_modified(new_time)
+            .unwrap();
+        let stamp = scan_latest_v2(&dir).unwrap();
+        assert!(stamp.path.ends_with("new.V2"));
+        assert_eq!(stamp.size, 2);
+        assert_eq!(stamp.modified_ms, 2_000_000_000);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

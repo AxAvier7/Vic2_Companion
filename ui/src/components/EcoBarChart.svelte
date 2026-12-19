@@ -172,6 +172,30 @@
     });
     void nextValues;
   });
+
+  /** Renders the current chart onto a dark PNG (with an optional title). */
+  export function pngDataUrl(title = ""): string | null {
+    const source = chart?.ctx?.canvas;
+    if (!source || !source.width || !source.height) return null;
+    const cssWidth = holder?.clientWidth || source.width;
+    const scale = source.width / Math.max(1, cssWidth);
+    const titleHeight = title ? Math.round(34 * scale) : 0;
+    const out = document.createElement("canvas");
+    out.width = source.width;
+    out.height = source.height + titleHeight;
+    const ctx = out.getContext("2d");
+    if (!ctx) return null;
+    ctx.fillStyle = "#1d2027";
+    ctx.fillRect(0, 0, out.width, out.height);
+    if (title) {
+      ctx.fillStyle = "#e6e8ee";
+      ctx.font = `600 ${Math.round(14 * scale)}px "Segoe UI", system-ui, sans-serif`;
+      ctx.textBaseline = "middle";
+      ctx.fillText(title, Math.round(14 * scale), Math.round(titleHeight / 2));
+    }
+    ctx.drawImage(source, 0, titleHeight);
+    return out.toDataURL("image/png");
+  }
 </script>
 
 <div class="chart-box" aria-label={ariaLabel}>

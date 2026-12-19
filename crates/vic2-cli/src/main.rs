@@ -2,12 +2,15 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use vic2_core::{
-    analyze_economy, analyze_wars, resolve_mods, FlagProvider, GameConfig, SaveFile,
+    analyze_economy, analyze_economy_with, analyze_wars, analyze_wars_with, compare_snapshots,
+    export_analysis, export_comparison, export_snapshot_json, resolve_mods,
+    with_utf8_bom, ExportKind, FlagProvider, GameConfig, HistoryExportKind, HistoryStore,
+    SaveFile,
 };
 
 fn print_usage() {
     eprintln!(
-        "Usage:\n  vic2-cli summary <save.v2>\n  vic2-cli wars-json <save.v2> [--output file]\n  vic2-cli context-json <save.v2> [--game-dir dir] [--mod path]... [--output file]\n  vic2-cli economy-json <save.v2> [--game-dir dir] [--mod path]... [--output file]\n  vic2-cli flag <TAG> [--game-dir dir] [--mod path]... [--output file.png]"
+        "Usage:\n  vic2-cli summary <save.v2>\n  vic2-cli wars-json <save.v2> [--output file]\n  vic2-cli context-json <save.v2> [--game-dir dir] [--mod path]... [--output file]\n  vic2-cli economy-json <save.v2> [--game-dir dir] [--mod path]... [--output file]\n  vic2-cli flag <TAG> [--game-dir dir] [--mod path]... [--output file.png]\n  vic2-cli export <save.v2> --kind <kind> [--game-dir dir] [--mod path]... [--output file]\n      kinds: wars-json, wars-csv, battles-csv, countries-csv, economy-json,\n             economy-summary-csv, economy-countries-csv, economy-products-csv\n  vic2-cli history-record <save.v2> --data-dir <dir> [--game-dir dir] [--mod path]... [--no-economy] [--output file]\n  vic2-cli history-list --data-dir <dir> [--output file]\n  vic2-cli history-compare <from-id> <to-id> --data-dir <dir> [--kind <kind>] [--output file]\n      kinds: comparison-json, comparison-summary-csv, comparison-countries-csv,\n             comparison-products-csv, comparison-wars-csv\n  vic2-cli history-export <id> --data-dir <dir> [--kind snapshot-json] [--output file]\n  vic2-cli history-delete <id> --data-dir <dir>"
     );
 }
 
@@ -25,6 +28,12 @@ fn main() -> ExitCode {
         "context-json" => run_context_json(&rest),
         "economy-json" => run_economy_json(&rest),
         "flag" => run_flag(&rest),
+        "export" => run_export(&rest),
+        "history-record" => run_history_record(&rest),
+        "history-list" => run_history_list(&rest),
+        "history-compare" => run_history_compare(&rest),
+        "history-export" => run_history_export(&rest),
+        "history-delete" => run_history_delete(&rest),
         _ => {
             eprintln!("Unknown command: {cmd}");
             print_usage();
@@ -36,6 +45,9 @@ fn main() -> ExitCode {
 struct Options {
     positional: Vec<String>,
     output: Option<String>,
+    data_dir: Option<String>,
+    kind: Option<String>,
+    no_economy: bool,
     config: GameConfig,
 }
 
@@ -43,6 +55,9 @@ fn parse_options(args: &[String]) -> Options {
     let mut opts = Options {
         positional: Vec::new(),
         output: None,
+        data_dir: None,
+        kind: None,
+        no_economy: false,
         config: GameConfig::default(),
     };
     let mut i = 0;
@@ -54,6 +69,19 @@ fn parse_options(args: &[String]) -> Options {
                     opts.output = Some(args[i].clone());
                 }
             }
+            "--data-dir" => {
+                i += 1;
+                if i < args.len() {
+                    opts.data_dir = Some(args[i].clone());
+                }
+            }
+            "--kind" => {
+                i += 1;
+                if i < args.len() {
+                    opts.kind = Some(args[i].clone());
+                }
+            }
+            "--no-economy" => opts.no_economy = true,
             "--game-dir" => {
                 i += 1;
                 if i < args.len() {
@@ -240,4 +268,327 @@ fn run_flag(args: &[String]) -> ExitCode {
         println!("{}", image.data_url());
     }
     ExitCode::SUCCESS
+}
+
+fn write_text(
+    text: &str,
+    output: Option<&str>,
+    bom: bool,
+    label: &str,
+    elapsed_ms: f64,
+) -> ExitCode {
+    if let Some(out) = output {
+        let path = PathBuf::from(out);
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                if let Err(e) = std::fs::create_dir_all(parent) {
+                    eprintln!("Could not create {}: {e}", parent.display());
+                    return ExitCode::from(1);
+                }
+            }
+        }
+        let payload = if bom {
+            with_utf8_bom(text)
+        } else {
+            text.to_string()
+        };
+        if let Err(e) = std::fs::write(&path, payload.as_bytes()) {
+            eprintln!("Could not write {out}: {e}");
+            return ExitCode::from(1);
+        }
+        println!(
+            "Wrote {out} ({label}, {} bytes, {elapsed_ms:.1} ms)",
+            payload.len()
+        );
+    } else {
+        print!("{text}");
+        if !text.ends_with('\n') {
+            println!();
+        }
+        let _ = elapsed_ms;
+    }
+    ExitCode::SUCCESS
+}
+
+fn run_export(args: &[String]) -> ExitCode {
+    let opts = parse_options(args);
+    let Some(path) = opts.positional.first() else {
+        eprintln!("Missing save file path");
+        return ExitCode::from(2);
+    };
+    let Some(kind_text) = opts.kind.as_deref() else {
+        eprintln!("Missing --kind (see usage for the available export kinds)");
+        return ExitCode::from(2);
+    };
+    let Some(kind) = ExportKind::parse(kind_text) else {
+        eprintln!("Unknown export kind: {kind_text}");
+        return ExitCode::from(2);
+    };
+    let started = std::time::Instant::now();
+    let save = PathBuf::from(path);
+    let text = if kind.requires_economy() {
+        match analyze_economy_with(&save, &opts.config) {
+            Ok((economy, _)) => export_analysis(kind, None, Some(&economy)),
+            Err(e) => {
+                eprintln!("Could not analyze economy of {path}: {e}");
+                return ExitCode::from(1);
+            }
+        }
+    } else {
+        match analyze_wars_with(&save, &opts.config) {
+            Ok((wars, _)) => export_analysis(kind, Some(&wars), None),
+            Err(e) => {
+                eprintln!("Could not analyze {path}: {e}");
+                return ExitCode::from(1);
+            }
+        }
+    };
+    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let text = match text {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    write_text(
+        &text,
+        opts.output.as_deref(),
+        kind.is_csv(),
+        kind.as_str(),
+        elapsed_ms,
+    )
+}
+
+fn require_data_dir(opts: &Options) -> Result<PathBuf, ExitCode> {
+    match opts.data_dir.as_deref() {
+        Some(dir) if !dir.trim().is_empty() => Ok(PathBuf::from(dir)),
+        _ => {
+            eprintln!("Missing --data-dir");
+            Err(ExitCode::from(2))
+        }
+    }
+}
+
+fn run_history_record(args: &[String]) -> ExitCode {
+    let opts = parse_options(args);
+    let Some(path) = opts.positional.first() else {
+        eprintln!("Missing save file path");
+        return ExitCode::from(2);
+    };
+    let data_dir = match require_data_dir(&opts) {
+        Ok(d) => d,
+        Err(code) => return code,
+    };
+    let save = PathBuf::from(path);
+    let started = std::time::Instant::now();
+    let (war, _) = match analyze_wars_with(&save, &opts.config) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("Could not analyze {path}: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    let economy = if opts.no_economy {
+        None
+    } else {
+        match analyze_economy_with(&save, &opts.config) {
+            Ok((eco, _)) => Some(eco),
+            Err(e) => {
+                eprintln!("Could not analyze economy of {path}: {e}");
+                return ExitCode::from(1);
+            }
+        }
+    };
+    let store = HistoryStore::new(&data_dir);
+    let outcome = match store.record(&save, &war, economy.as_ref()) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("Could not record snapshot: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let json = match serde_json::to_string_pretty(&outcome) {
+        Ok(j) => j,
+        Err(e) => {
+            eprintln!("Serialization failed: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    if let Some(out) = opts.output.as_deref() {
+        write_text(&json, Some(out), false, "record", elapsed_ms)
+    } else {
+        eprintln!(
+            "Snapshot {} ({}) en {:.1} ms",
+            outcome.snapshot.id,
+            if outcome.created { "nuevo" } else { "ya existía" },
+            elapsed_ms
+        );
+        println!("{json}");
+        ExitCode::SUCCESS
+    }
+}
+
+fn run_history_list(args: &[String]) -> ExitCode {
+    let opts = parse_options(args);
+    let data_dir = match require_data_dir(&opts) {
+        Ok(d) => d,
+        Err(code) => return code,
+    };
+    let store = HistoryStore::new(&data_dir);
+    let list = match store.list() {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("Could not read history: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    if let Some(out) = opts.output.as_deref() {
+        let json = match serde_json::to_string_pretty(&list) {
+            Ok(j) => j,
+            Err(e) => {
+                eprintln!("Serialization failed: {e}");
+                return ExitCode::from(1);
+            }
+        };
+        return write_text(&json, Some(out), false, "list", 0.0);
+    }
+    if list.is_empty() {
+        println!("No snapshots in {}", data_dir.display());
+        return ExitCode::SUCCESS;
+    }
+    for s in &list {
+        println!(
+            "{} | {} | {} ({}) | PIB {:.2} | {} guerras ({} activas) | {} batallas / {} bajas | {} países, {} productos{} | {}",
+            s.id,
+            s.game_date,
+            s.player_name,
+            s.player,
+            s.total_gdp,
+            s.wars,
+            s.active_wars,
+            s.battles,
+            s.battle_losses,
+            s.countries,
+            s.products,
+            if s.has_economy { "" } else { " (sin economía)" },
+            s.source_path
+        );
+    }
+    println!("{} snapshots", list.len());
+    ExitCode::SUCCESS
+}
+
+fn run_history_compare(args: &[String]) -> ExitCode {
+    let opts = parse_options(args);
+    if opts.positional.len() < 2 {
+        eprintln!("Missing snapshot ids (from and to)");
+        return ExitCode::from(2);
+    }
+    let data_dir = match require_data_dir(&opts) {
+        Ok(d) => d,
+        Err(code) => return code,
+    };
+    let store = HistoryStore::new(&data_dir);
+    let from = match store.get(&opts.positional[0]) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("Could not read {}: {e}", opts.positional[0]);
+            return ExitCode::from(1);
+        }
+    };
+    let to = match store.get(&opts.positional[1]) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("Could not read {}: {e}", opts.positional[1]);
+            return ExitCode::from(1);
+        }
+    };
+    let kind = match opts.kind.as_deref() {
+        Some(text) => match HistoryExportKind::parse(text) {
+            Some(k) if k.needs_comparison() => k,
+            _ => {
+                eprintln!("Unknown comparison export kind: {text}");
+                return ExitCode::from(2);
+            }
+        },
+        None => HistoryExportKind::ComparisonJson,
+    };
+    let comparison = compare_snapshots(&from, &to);
+    let text = match export_comparison(kind, &comparison) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    write_text(&text, opts.output.as_deref(), kind.is_csv(), kind.as_str(), 0.0)
+}
+
+fn run_history_export(args: &[String]) -> ExitCode {
+    let opts = parse_options(args);
+    let Some(id) = opts.positional.first() else {
+        eprintln!("Missing snapshot id");
+        return ExitCode::from(2);
+    };
+    let data_dir = match require_data_dir(&opts) {
+        Ok(d) => d,
+        Err(code) => return code,
+    };
+    let kind = match opts.kind.as_deref() {
+        Some(text) => match HistoryExportKind::parse(text) {
+            Some(HistoryExportKind::SnapshotJson) => HistoryExportKind::SnapshotJson,
+            _ => {
+                eprintln!(
+                    "history-export only supports --kind snapshot-json (use history-compare for comparisons)"
+                );
+                return ExitCode::from(2);
+            }
+        },
+        None => HistoryExportKind::SnapshotJson,
+    };
+    let store = HistoryStore::new(&data_dir);
+    let snapshot = match store.get(id) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("Could not read {id}: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    let text = match export_snapshot_json(&snapshot) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    write_text(&text, opts.output.as_deref(), kind.is_csv(), kind.as_str(), 0.0)
+}
+
+fn run_history_delete(args: &[String]) -> ExitCode {
+    let opts = parse_options(args);
+    let Some(id) = opts.positional.first() else {
+        eprintln!("Missing snapshot id");
+        return ExitCode::from(2);
+    };
+    let data_dir = match require_data_dir(&opts) {
+        Ok(d) => d,
+        Err(code) => return code,
+    };
+    let store = HistoryStore::new(&data_dir);
+    match store.delete(id) {
+        Ok(true) => {
+            println!("Deleted snapshot {id}");
+            ExitCode::SUCCESS
+        }
+        Ok(false) => {
+            eprintln!("Snapshot not found: {id}");
+            ExitCode::from(1)
+        }
+        Err(e) => {
+            eprintln!("Could not delete {id}: {e}");
+            ExitCode::from(1)
+        }
+    }
 }

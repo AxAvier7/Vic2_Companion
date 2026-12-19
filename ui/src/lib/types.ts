@@ -191,3 +191,222 @@ export interface SaveSummary {
   wars_preview: War[];
   elapsed_ms: number;
 }
+
+// ---------------------------------------------------------------------------
+// History snapshots and comparisons (camelCase, produced by `vic2-core`)
+// ---------------------------------------------------------------------------
+
+export interface SnapshotWar {
+  name: string;
+  active: boolean;
+  originalAttacker: string;
+  originalDefender: string;
+  startDate: string;
+  endDate: string;
+  casusBelli: string;
+  battles: number;
+  losses: number;
+}
+
+export interface SnapshotCountry {
+  tag: string;
+  name: string;
+  rank: number;
+  gdp: number;
+  gdpPerCapita: number;
+  population: number;
+  goldIncome: number;
+  exported: number;
+  imported: number;
+}
+
+export interface SnapshotProduct {
+  name: string;
+  displayName: string;
+  category: string;
+  basePrice: number;
+  price: number;
+  inflation: number;
+  supply: number;
+  consumption: number;
+  demand: number;
+  actualSupply: number;
+}
+
+export interface SnapshotEconomy {
+  summary: EconomySummary;
+  countries: SnapshotCountry[];
+  products: SnapshotProduct[];
+}
+
+export interface SnapshotSummary {
+  id: string;
+  savedAtMs: number;
+  sourcePath: string;
+  saveModifiedMs: number | null;
+  saveSize: number;
+  gameDate: string;
+  startDate: string;
+  player: string;
+  playerName: string;
+  mods: string[];
+  saveMod: string | null;
+  wars: number;
+  activeWars: number;
+  battles: number;
+  battleLosses: number;
+  countries: number;
+  products: number;
+  totalGdp: number;
+  totalPopulation: number;
+  hasEconomy: boolean;
+}
+
+export interface Snapshot {
+  id: string;
+  savedAtMs: number;
+  sourcePath: string;
+  saveModifiedMs: number | null;
+  saveSize: number;
+  gameDate: string;
+  startDate: string;
+  player: string;
+  playerName: string;
+  mods: string[];
+  saveMod: string | null;
+  countryNames: Record<string, string>;
+  wars: SnapshotWar[];
+  economy: SnapshotEconomy | null;
+}
+
+export interface RecordOutcome {
+  snapshot: SnapshotSummary;
+  created: boolean;
+}
+
+export interface TotalsComparison {
+  hasEconomyFrom: boolean;
+  hasEconomyTo: boolean;
+  gdpFrom: number;
+  gdpTo: number;
+  gdpDelta: number;
+  populationFrom: number;
+  populationTo: number;
+  populationDelta: number;
+  gdpPerCapitaFrom: number;
+  gdpPerCapitaTo: number;
+  gdpPerCapitaDelta: number;
+  consumptionFrom: number;
+  consumptionTo: number;
+  consumptionDelta: number;
+  exportFrom: number;
+  exportTo: number;
+  exportDelta: number;
+  importFrom: number;
+  importTo: number;
+  importDelta: number;
+  goldIncomeFrom: number;
+  goldIncomeTo: number;
+  goldIncomeDelta: number;
+  worldAvgPriceFrom: number;
+  worldAvgPriceTo: number;
+  worldAvgPriceDelta: number;
+  warsFrom: number;
+  warsTo: number;
+  activeWarsFrom: number;
+  activeWarsTo: number;
+  activeWarsDelta: number;
+  battlesFrom: number;
+  battlesTo: number;
+  battlesDelta: number;
+  battleLossesFrom: number;
+  battleLossesTo: number;
+  battleLossesDelta: number;
+}
+
+export interface CountryDelta {
+  tag: string;
+  name: string;
+  presentFrom: boolean;
+  presentTo: boolean;
+  rankFrom: number | null;
+  rankTo: number | null;
+  gdpFrom: number;
+  gdpTo: number;
+  gdpDelta: number;
+  gdpPct: number | null;
+  populationFrom: number;
+  populationTo: number;
+  populationDelta: number;
+  gdpPerCapitaFrom: number;
+  gdpPerCapitaTo: number;
+  gdpPerCapitaDelta: number;
+}
+
+export interface ProductDelta {
+  name: string;
+  displayName: string;
+  category: string;
+  presentFrom: boolean;
+  presentTo: boolean;
+  priceFrom: number;
+  priceTo: number;
+  priceDelta: number;
+  pricePct: number | null;
+  inflationFrom: number;
+  inflationTo: number;
+  inflationDelta: number;
+  supplyFrom: number;
+  supplyTo: number;
+  supplyDelta: number;
+  demandFrom: number;
+  demandTo: number;
+  demandDelta: number;
+  consumptionFrom: number;
+  consumptionTo: number;
+  consumptionDelta: number;
+}
+
+export interface SnapshotComparison {
+  from: SnapshotSummary;
+  to: SnapshotSummary;
+  daysElapsed: number | null;
+  totals: TotalsComparison;
+  countries: CountryDelta[];
+  products: ProductDelta[];
+  warsStarted: SnapshotWar[];
+  warsEnded: SnapshotWar[];
+  warsOngoing: SnapshotWar[];
+  hasEconomy: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Watcher / export commands
+// ---------------------------------------------------------------------------
+
+export interface WatchEvent {
+  path: string;
+  modifiedMs: number;
+  size: number;
+  detectedAtMs: number;
+}
+
+export interface WatchStatus {
+  running: boolean;
+  folder: string;
+  intervalMs: number;
+  lastEvent: WatchEvent | null;
+}
+
+export interface ExportResult {
+  path: string;
+  bytes: number;
+  kind: string;
+}
+
+export interface ExportOption {
+  kind: string;
+  label: string;
+  ext: "json" | "csv";
+  filter: string;
+}

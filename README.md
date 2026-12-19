@@ -28,7 +28,7 @@ ui/               frontend Svelte + TypeScript
 baseline/         (ignorado por git) salidas de referencia de las apps Java
 ```
 
-## Estado actual (Fases 1 y 2 completas)
+## Estado actual (Fases 1–4 completas)
 
 - [x] Tokenizer Rust zero-copy con soporte de comentarios, cadenas y cp1252.
 - [x] Extracción de metadatos (`date`, `player`, `start_date`) y guerras
@@ -79,7 +79,44 @@ baseline/         (ignorado por git) salidas de referencia de las apps Java
       por producto) y **Productos** (filtro por categoría, orden, tabla y
       detalle con desglose por país y gráficas de barras con uPlot con
       banderas y nombres completos al pasar el cursor).
-- [ ] Historial/watcher y exportación — Fase 4.
+- [x] **Fase 4 — Historial, comparación, watcher y exportación**
+      (`crates/vic2-core/src/history.rs`, `export.rs`):
+      - Cada save analizado se registra como snapshot ligero (`Snapshot` en JSON
+        camelCase: metadatos, fecha de juego, guerras, nombres de países y, si ya
+        está lista, la economía con PIB/población/precios). El historial se
+        guarda en la carpeta de datos de la app (`history/index.json` +
+        `history/snapshots/<id>.json`, escritura atómica) y se lista del más
+        reciente al más antiguo.
+      - Deduplicación por ruta + fecha de juego + tamaño + fecha de modificación
+        + mods: volver a analizar el mismo save no crea otro snapshot; si el
+        snapshot existente se guardó solo con guerras y después llega la
+        economía, se actualiza en sitio conservando `id` y `savedAtMs`.
+        Mismo instante con datos distintos recibe sufijo `-2`, `-3`…
+      - Comparativa entre dos snapshots (`compare_snapshots`): KPIs de totales
+        (PIB, población, PIB per cápita, consumo/exportación/importación,
+        ingresos de oro, precio medio, guerras, batallas y bajas), variación por
+        país (Δ PIB, Δ %, puesto, población, PIB per cápita, entradas/salidas),
+        por producto (precio, Δ %, inflación, oferta/demanda/consumo) y guerras
+        iniciadas, finalizadas y en curso, con días de juego transcurridos.
+      - Exportación JSON y CSV (RFC 4180, CRLF, UTF-8 con BOM, números con
+        punto decimal): análisis actual de guerras (`wars-json`, `wars-csv`,
+        `battles-csv`, `countries-csv`) y economía (`economy-json`,
+        `economy-summary-csv`, `economy-countries-csv`,
+        `economy-products-csv`), snapshots (`snapshot-json`) y comparativas
+        (`comparison-json`, `comparison-summary-csv`,
+        `comparison-countries-csv`, `comparison-products-csv`,
+        `comparison-wars-csv`). La UI añade menús «Exportar» en Guerras y
+        Economía, exportación en Historial y PNG de la gráfica Top 10 países por
+        PIB.
+      - Vigilancia de carpeta de saves por sondeo ligero (sin dependencias y
+        sin eventos del sistema): espera a que el `.v2` más reciente esté
+        estable durante un intervalo completo antes de avisar, ignora los saves
+        existentes al iniciar y emite el evento Tauri `save-changed`; la UI
+        recarga el save automáticamente o solo avisa según Ajustes.
+      - Pestaña **Historial** en la UI: listado, selección desde/hasta con
+        invertir orden, tarjetas de totales, tablas filtrables y ordenadas por
+        magnitud de cambio, guerras y acciones de exportar/eliminar; se refresca
+        sola al terminar cada análisis.
 - [ ] Empaquetado release y medición de tamaño — Fase 5.
 
 ### Desviaciones deliberadas respecto a `vic2_economy_analyzer`
@@ -112,6 +149,23 @@ baseline/         (ignorado por git) salidas de referencia de las apps Java
 - Al cambiar de save se invalidan las cachés de banderas y las cargas
   asíncronas obsoletas (secuencia en backend y época en frontend), de modo que
   una economía lenta de un save anterior no pisa las banderas del nuevo.
+
+### Historial, exportación y watcher (Fase 4)
+
+- El backend Tauri cachea el último análisis de guerras y economía por ruta
+  para que grabar un snapshot o exportar no reenvíe los JSON completos por IPC;
+  cargar un save nuevo limpia la economía anterior y las peticiones antiguas no
+  pisan las más recientes. Las mutaciones del historial están serializadas.
+- **Dónde se guarda:** en Windows, `%APPDATA%\com.vic2companion.app\history`
+  (`index.json` y `snapshots\`). En Ajustes se muestra la carpeta y se activa o
+  desactiva el autoguardado de snapshots, la recarga automática y la vigilancia
+  con su intervalo (1, 2 o 5 s) y arranque automático.
+- **Exportaciones:** los CSV usan CRLF, escapado RFC 4180 y BOM UTF-8, con
+  punto decimal invariante (sin coma decimal) para que Excel y otras hojas de
+  cálculo los lean igual; los valores no finitos se escriben como `0`. El PNG de
+  la gráfica compone el canvas de uPlot sobre fondo oscuro con título y el
+  diálogo nativo elige el destino; el backend decodifica base64 y escribe el
+  archivo.
 
 ## Desarrollo
 
@@ -149,6 +203,27 @@ cargo run -p vic2-cli -- context-json "ruta\Hungary1868_03_14.v2" `
 
 # Exportar una bandera (convierte TGA a PNG)
 cargo run -p vic2-cli -- flag HUN --mod "D:\...\mod\GFM" --output HUN.png
+
+# Exportar análisis actual a JSON/CSV (kinds: wars-json, wars-csv,
+# battles-csv, countries-csv, economy-json, economy-summary-csv,
+# economy-countries-csv, economy-products-csv)
+cargo run -p vic2-cli -- export "ruta\autosave.v2" --kind economy-countries-csv `
+    --game-dir "D:\...\Victoria.II.v3.04.Incl.All.DLCs" --output paises.csv
+cargo run -p vic2-cli -- export "ruta\Hungary1868_03_14.v2" --kind economy-json `
+    --mod "D:\...\mod\GFM" --output eco-gfm.json
+
+# Historial: grabar snapshots (deduplica; --no-economy guarda solo guerras)
+cargo run -p vic2-cli -- history-record "ruta\autosave.v2" `
+    --game-dir "D:\...\Victoria.II.v3.04.Incl.All.DLCs" --data-dir C:\temp\vic2-history
+cargo run -p vic2-cli -- history-list --data-dir C:\temp\vic2-history
+
+# Comparar dos snapshots y exportar la comparativa
+cargo run -p vic2-cli -- history-compare s1700000000000 s1700001000000 `
+    --data-dir C:\temp\vic2-history --kind comparison-summary-csv `
+    --output comparativa.csv
+cargo run -p vic2-cli -- history-export s1700000000000 `
+    --data-dir C:\temp\vic2-history --output snapshot.json
+cargo run -p vic2-cli -- history-delete s1700000000000 --data-dir C:\temp\vic2-history
 
 # Interfaz (desde ui/)
 cd ui

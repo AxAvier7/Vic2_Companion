@@ -1,9 +1,18 @@
 <script lang="ts">
+  import type { ExportOption } from "../lib/types";
   import type { Battle, BattleSide, War, WarContext, WarGoal } from "../lib/types";
   import { countryName, formatNumber, prettyId, warLosses, warSideOf } from "../lib/format";
+  import ExportMenu from "./ExportMenu.svelte";
   import Flag from "./Flag.svelte";
 
   let { context }: { context: WarContext } = $props();
+
+  const exportOptions: ExportOption[] = [
+    { kind: "wars-json", label: "JSON completo", ext: "json", filter: "JSON" },
+    { kind: "wars-csv", label: "CSV de guerras", ext: "csv", filter: "CSV" },
+    { kind: "battles-csv", label: "CSV de batallas", ext: "csv", filter: "CSV" },
+    { kind: "countries-csv", label: "CSV de países", ext: "csv", filter: "CSV" },
+  ];
 
   let query = $state("");
   let status = $state<"all" | "active" | "past">("all");
@@ -117,6 +126,7 @@
       <option value="name">Nombre (A-Z)</option>
     </select>
     <span class="muted count">{filtered.length} de {context.wars.length}</span>
+    <ExportMenu prefix="vic2-guerras" gameDate={context.metadata.date} options={exportOptions} />
   </div>
 
   <div class="table-wrap">

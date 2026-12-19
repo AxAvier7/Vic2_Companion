@@ -2,6 +2,7 @@
   import type { WarContext } from "../lib/types";
   import { isTauri } from "../lib/brief";
   import { settings } from "../lib/settings.svelte";
+  import { startWatcher, stopWatcher, watcher } from "../lib/watcher.svelte";
 
   let { context }: { context: WarContext | null } = $props();
 
@@ -60,6 +61,38 @@
   function reset() {
     settings.gameDir = "";
     settings.modPaths = [];
+  }
+
+  async function pickSaveFolder() {
+    const picked = await pickDirectories("Elegir carpeta de saves de Victoria II");
+    if (picked[0]) settings.watchFolder = picked[0];
+  }
+
+  async function toggleWatch() {
+    if (watcher.status.running) {
+      await stopWatcher();
+      return;
+    }
+    const folder = settings.watchFolder.trim();
+    if (!folder) {
+      watcher.error = "Elige una carpeta de saves para vigilar.";
+      return;
+    }
+    if (await startWatcher(folder, settings.watchIntervalMs)) {
+      settings.watchFolder = folder;
+    }
+  }
+
+  function formatEventTime(ms: number): string {
+    try {
+      return new Date(ms).toLocaleTimeString("es-ES", {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      });
+    } catch {
+      return "";
+    }
   }
 </script>
 
@@ -141,6 +174,89 @@
     <p class="hint muted">
       El mod del save (según la carpeta que contiene <code>save games</code>) se detecta solo si
       está instalado en la carpeta del juego o en Documentos/Paradox Interactive/Victoria II/mod.
+    </p>
+  </section>
+
+  <section class="panel">
+    <h2>Historial y vigilancia de saves</h2>
+    <p class="muted intro">
+      El historial guarda un snapshot por save analizado (fecha de juego, PIB, población, precios
+      y guerras) para comparar su evolución en la pestaña <strong>Historial</strong> y exportarla
+      a JSON o CSV. La vigilancia detecta automáticamente los saves nuevos o modificados en una
+      carpeta.
+    </p>
+    <label class="check">
+      <input type="checkbox" bind:checked={settings.historyEnabled} />
+      <span>Guardar automáticamente un snapshot de cada análisis en el historial</span>
+    </label>
+    <label class="check">
+      <input type="checkbox" bind:checked={settings.autoLoadOnChange} />
+      <span>Recargar automáticamente el save cuando cambie en la carpeta vigilada</span>
+    </label>
+
+    <span class="field-label">Carpeta de saves (contiene los archivos .v2)</span>
+    <div class="path-row">
+      <input
+        type="text"
+        placeholder="C:\Users\...\Documents\Paradox Interactive\Victoria II\save games"
+        bind:value={settings.watchFolder}
+        aria-label="Carpeta de saves"
+      />
+      <button class="secondary" onclick={pickSaveFolder} disabled={!isTauri()}>Elegir…</button>
+    </div>
+    <div class="watch-row">
+      <label class="inline">
+        Cada
+        <select
+          bind:value={settings.watchIntervalMs}
+          disabled={watcher.status.running}
+          aria-label="Intervalo de comprobación"
+        >
+          <option value={1000}>1 s</option>
+          <option value={2000}>2 s</option>
+          <option value={5000}>5 s</option>
+        </select>
+      </label>
+      <label class="check inline">
+        <input type="checkbox" bind:checked={settings.watchAutoStart} />
+        <span>Activar al abrir la app</span>
+      </label>
+      <button
+        class={watcher.status.running ? "secondary danger" : "primary"}
+        onclick={() => void toggleWatch()}
+        disabled={watcher.busy || (!watcher.status.running && !settings.watchFolder.trim())}
+      >
+        {watcher.busy
+          ? "…"
+          : watcher.status.running
+            ? "Detener vigilancia"
+            : "Iniciar vigilancia"}
+      </button>
+    </div>
+    <div class="watch-status" class:on={watcher.status.running}>
+      <span class="dot"></span>
+      {#if watcher.status.running}
+        <span>
+          Vigilando <code>{watcher.status.folder}</code> (cada {watcher.status.intervalMs / 1000} s)
+        </span>
+      {:else}
+        <span class="muted">Vigilancia detenida.</span>
+      {/if}
+    </div>
+    {#if watcher.status.lastEvent}
+      <p class="hint muted">
+        Último save detectado:
+        <code title={watcher.status.lastEvent.path}>{watcher.status.lastEvent.path}</code> ·
+        {formatEventTime(watcher.status.lastEvent.detectedAtMs)}
+      </p>
+    {/if}
+    {#if watcher.error}
+      <p class="warn">{watcher.error}</p>
+    {/if}
+    <p class="hint muted">
+      El vigilante espera a que el archivo <code>.v2</code> esté estable antes de avisar, para no
+      leer un save a medio escribir. Si la recarga automática está desactivada solo se muestra un
+      aviso en la cabecera.
     </p>
   </section>
 
@@ -273,5 +389,61 @@
     padding: 0.5rem 0.65rem;
     font-size: 0.82rem;
     margin: 0.4rem 0 0;
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.83rem;
+    margin-top: 0.15rem;
+  }
+  .check input {
+    accent-color: var(--accent);
+  }
+  .check.inline {
+    margin-top: 0;
+    flex-direction: row;
+  }
+  .watch-row {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    margin-top: 0.25rem;
+  }
+  .watch-row label.inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.82rem;
+    color: var(--text);
+    margin-top: 0;
+  }
+  .watch-row select {
+    padding: 0.3rem 0.45rem;
+    font-size: 0.8rem;
+  }
+  .watch-status {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.82rem;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0.4rem 0.55rem;
+    margin-top: 0.3rem;
+    overflow-wrap: anywhere;
+  }
+  .dot {
+    width: 0.55rem;
+    height: 0.55rem;
+    border-radius: 50%;
+    background: var(--muted);
+    flex: none;
+  }
+  .watch-status.on .dot {
+    background: #7ec48a;
+    box-shadow: 0 0 6px rgba(126, 196, 138, 0.7);
   }
 </style>

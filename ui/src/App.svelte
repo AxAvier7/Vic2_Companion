@@ -1,16 +1,25 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import type { EconomyContext, GameConfig, WarContext } from "./lib/types";
+  import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+  import type {
+    EconomyContext,
+    GameConfig,
+    RecordOutcome,
+    WarContext,
+    WatchEvent,
+  } from "./lib/types";
   import { invoke, isTauri } from "./lib/brief";
   import { resetFlagCache } from "./lib/flags.svelte";
   import { persistSettings, settings } from "./lib/settings.svelte";
+  import { noteWatcherEvent, refreshWatcher, startWatcher } from "./lib/watcher.svelte";
   import EconomyTab from "./components/EconomyTab.svelte";
   import Flag from "./components/Flag.svelte";
+  import HistoryTab from "./components/HistoryTab.svelte";
   import OverviewTab from "./components/OverviewTab.svelte";
   import SettingsTab from "./components/SettingsTab.svelte";
   import WarsTab from "./components/WarsTab.svelte";
 
-  type Tab = "overview" | "wars" | "economy" | "settings";
+  type Tab = "overview" | "wars" | "economy" | "history" | "settings";
 
   const LAST_SAVE_KEY = "vic2-companion.lastSave";
 
@@ -31,12 +40,20 @@
   let economyElapsedMs = $state(0);
   let economyRequest = 0;
   let saveRequest = 0;
+  let historyVersion = $state(0);
+  let pendingWatchPath: string | null = null;
+  let unlistenWatch: UnlistenFn | null = null;
 
   // Persist settings and the last used save path.
   $effect(() => {
     // Read the reactive fields so the effect reruns on any change.
     void settings.gameDir;
     void settings.modPaths;
+    void settings.historyEnabled;
+    void settings.watchFolder;
+    void settings.watchIntervalMs;
+    void settings.watchAutoStart;
+    void settings.autoLoadOnChange;
     persistSettings();
   });
 
@@ -50,8 +67,50 @@
       invoke<string>("app_version")
         .then((v) => (version = v))
         .catch(() => {});
+      void (async () => {
+        await refreshWatcher();
+        try {
+          unlistenWatch = await listen<WatchEvent>("save-changed", (event) =>
+            onSaveChanged(event.payload),
+          );
+        } catch {
+          // Event listening is only possible in the Tauri shell.
+        }
+        if (settings.watchAutoStart && settings.watchFolder.trim()) {
+          await startWatcher(settings.watchFolder.trim(), settings.watchIntervalMs);
+        }
+      })();
     }
+    return () => {
+      unlistenWatch?.();
+      unlistenWatch = null;
+    };
   });
+
+  function onSaveChanged(event: WatchEvent) {
+    noteWatcherEvent(event);
+    if (!settings.autoLoadOnChange) {
+      info = `Nuevo save detectado: ${event.path} (recarga automática desactivada)`;
+      return;
+    }
+    if (loading) {
+      pendingWatchPath = event.path;
+      return;
+    }
+    savePath = event.path;
+    void loadSave();
+  }
+
+  /** Saves the current analysis to the persistent history (deduplicated by backend). */
+  async function recordSnapshot(path: string) {
+    if (!isTauri() || !settings.historyEnabled) return;
+    try {
+      await invoke<RecordOutcome>("record_snapshot", { path });
+      historyVersion++;
+    } catch (e) {
+      console.warn("No se pudo guardar el snapshot en el historial", e);
+    }
+  }
 
   function currentConfig(): GameConfig {
     return {
@@ -78,7 +137,12 @@
         economyElapsedMs = 0;
       }
     } finally {
-      if (req === economyRequest) economyLoading = false;
+      if (req === economyRequest) {
+        economyLoading = false;
+        // Record/upgrade the history snapshot once the economy pass settles
+        // (even if it failed, a war-only snapshot is still useful).
+        if (context && savePath.trim() === path) void recordSnapshot(path);
+      }
     }
   }
 
@@ -136,7 +200,15 @@
         economyLoading = false;
       }
     } finally {
-      if (saveReq === saveRequest) loading = false;
+      if (saveReq === saveRequest) {
+        loading = false;
+        const pending = pendingWatchPath;
+        if (pending) {
+          pendingWatchPath = null;
+          savePath = pending;
+          void loadSave();
+        }
+      }
     }
   }
 
@@ -192,6 +264,7 @@
     <button class:active={tab === "overview"} onclick={() => (tab = "overview")}>Resumen</button>
     <button class:active={tab === "wars"} onclick={() => (tab = "wars")}>Guerras</button>
     <button class:active={tab === "economy"} onclick={() => (tab = "economy")}>Economía</button>
+    <button class:active={tab === "history"} onclick={() => (tab = "history")}>Historial</button>
     <button class:active={tab === "settings"} onclick={() => (tab = "settings")}>Ajustes</button>
     {#if context}
       <span class="context-hint muted">
@@ -270,6 +343,8 @@
           </p>
         </div>
       {/if}
+    {:else if tab === "history"}
+      <HistoryTab refreshKey={historyVersion} />
     {:else}
       <SettingsTab {context} />
     {/if}
