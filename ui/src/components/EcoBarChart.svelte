@@ -3,10 +3,13 @@
   import uPlot from "uplot";
   import "uplot/dist/uPlot.min.css";
   import { formatCompact, shortLabel } from "../lib/economy";
+  import Flag from "./Flag.svelte";
 
   let {
     categories,
     values,
+    fullLabels,
+    flagTags,
     height = 220,
     color = "#c9a227",
     formatter = formatCompact,
@@ -15,6 +18,10 @@
   }: {
     categories: string[];
     values: number[];
+    /** Full labels shown in the hover row (axis labels stay shortened). */
+    fullLabels?: string[];
+    /** Optional country tag per bar to show its flag in the hover row. */
+    flagTags?: string[];
     height?: number;
     color?: string;
     formatter?: (n: number) => string;
@@ -23,7 +30,7 @@
   } = $props();
 
   let holder: HTMLDivElement | undefined = $state();
-  let hover = $state<{ label: string; value: string } | null>(null);
+  let hover = $state<{ label: string; value: string; tag: string } | null>(null);
   let chart: uPlot | null = null;
 
   function makeData(): uPlot.AlignedData {
@@ -108,10 +115,16 @@
               return;
             }
             const next = {
-              label: categories[idx],
+              label: fullLabels?.[idx] ?? categories[idx],
               value: formatter(values[idx] ?? 0),
+              tag: flagTags?.[idx] ?? "",
             };
-            if (!hover || hover.label !== next.label || hover.value !== next.value) {
+            if (
+              !hover ||
+              hover.label !== next.label ||
+              hover.value !== next.value ||
+              hover.tag !== next.tag
+            ) {
               hover = next;
             }
           },
@@ -167,7 +180,12 @@
   {:else}
     <div class="hover-row">
       {#if hover}
-        <span class="hover-label">{hover.label}</span>
+        <span class="hover-label">
+          {#if hover.tag}
+            <Flag tag={hover.tag} />
+          {/if}
+          <span class="hover-text">{hover.label}</span>
+        </span>
         <strong>{hover.value}</strong>
       {:else}
         <span class="muted">Pasa el cursor por las barras para ver el valor</span>
@@ -203,6 +221,12 @@
   }
   .hover-label {
     color: var(--accent-2);
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-width: 0;
+  }
+  .hover-text {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

@@ -127,7 +127,15 @@
       {#each topWars as { war, losses }}
         <div class="bar-row">
           <div class="bar-label">
-            <span>{war.name}</span>
+            <span class="tag war-label" title={war.name}>
+              {#if war.original_attacker}
+                <Flag tag={war.original_attacker} />
+              {/if}
+              {#if war.original_defender}
+                <Flag tag={war.original_defender} />
+              {/if}
+              <span class="war-name">{war.name}</span>
+            </span>
             <span class="muted">{formatNumber(losses)}</span>
           </div>
           <div class="bar">
@@ -240,9 +248,18 @@
   .bar-label {
     display: flex;
     justify-content: space-between;
+    align-items: center;
     gap: 0.5rem;
     font-size: 0.8rem;
     margin-bottom: 0.2rem;
+  }
+  .war-label {
+    min-width: 0;
+  }
+  .war-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .bar {
     height: 6px;

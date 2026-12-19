@@ -14,26 +14,31 @@
     context ? Object.values(context.countries).filter((c) => c.has_flag).length : 0,
   );
 
-  async function pickDirectory(title: string): Promise<string | null> {
-    if (!isTauri()) return null;
+  async function pickDirectories(title: string): Promise<string[]> {
+    if (!isTauri()) return [];
     try {
       const { open } = await import("@tauri-apps/plugin-dialog");
-      const picked = await open({ directory: true, multiple: false, title });
-      return typeof picked === "string" ? picked : null;
+      const picked = await open({ directory: true, multiple: true, title });
+      if (!picked) return [];
+      return Array.isArray(picked) ? picked : [picked];
     } catch {
-      return null;
+      return [];
     }
   }
 
   async function pickGameDir() {
-    const picked = await pickDirectory("Elegir carpeta de instalación de Victoria II");
-    if (picked) settings.gameDir = picked;
+    const picked = await pickDirectories("Elegir carpeta de instalación de Victoria II");
+    if (picked[0]) settings.gameDir = picked[0];
   }
 
   async function addModDir() {
-    const picked = await pickDirectory("Elegir carpeta de un mod (o la carpeta que los contiene)");
-    if (picked && !settings.modPaths.includes(picked)) {
-      settings.modPaths.push(picked);
+    const picked = await pickDirectories(
+      "Elegir una o varias carpetas de mod (o la carpeta que los contiene)",
+    );
+    for (const path of picked) {
+      if (path && !settings.modPaths.includes(path)) {
+        settings.modPaths.push(path);
+      }
     }
   }
 
@@ -43,6 +48,13 @@
 
   function removeMod(index: number) {
     settings.modPaths.splice(index, 1);
+  }
+
+  function moveMod(index: number, delta: number) {
+    const target = index + delta;
+    if (target < 0 || target >= settings.modPaths.length) return;
+    const [moved] = settings.modPaths.splice(index, 1);
+    settings.modPaths.splice(target, 0, moved);
   }
 
   function reset() {
@@ -75,22 +87,57 @@
       <code>&lt;juego&gt;\mod\&lt;mod&gt;</code>, la carpeta del juego se deduce automáticamente.
     </p>
 
-    <span class="field-label">Mods</span>
-    {#each settings.modPaths as _path, i}
+    <span class="field-label">Mods (de mayor a menor prioridad)</span>
+    {#each settings.modPaths as _path, i (i)}
       <div class="path-row">
+        <span class="priority" title={`Prioridad ${i + 1}`}>{i + 1}</span>
         <input
           type="text"
           placeholder="D:\...\mod\GFM  (o la carpeta mod que contiene varios mods)"
           bind:value={settings.modPaths[i]}
+          aria-label={`Ruta del mod ${i + 1}`}
         />
-        <button class="secondary danger" onclick={() => removeMod(i)} title="Quitar">✕</button>
+        <button
+          class="secondary icon"
+          onclick={() => moveMod(i, -1)}
+          disabled={i === 0}
+          title="Subir prioridad"
+          aria-label="Subir prioridad"
+        >
+          ↑
+        </button>
+        <button
+          class="secondary icon"
+          onclick={() => moveMod(i, 1)}
+          disabled={i === settings.modPaths.length - 1}
+          title="Bajar prioridad"
+          aria-label="Bajar prioridad"
+        >
+          ↓
+        </button>
+        <button
+          class="secondary danger icon"
+          onclick={() => removeMod(i)}
+          title="Quitar"
+          aria-label="Quitar mod"
+        >
+          ✕
+        </button>
       </div>
     {/each}
     <div class="actions">
-      <button class="secondary" onclick={addModDir} disabled={!isTauri()}>Añadir carpeta de mod…</button>
+      <button class="secondary" onclick={addModDir} disabled={!isTauri()}>
+        Añadir carpeta(s) de mod…
+      </button>
       <button class="secondary" onclick={addModPath}>Añadir ruta manual</button>
       <button class="secondary" onclick={reset}>Restablecer</button>
     </div>
+    <p class="hint muted">
+      El orden de la lista es la prioridad: si dos mods definen el mismo nombre, bien o bandera,
+      gana el de arriba; todos tienen prioridad sobre el juego base. Puedes seleccionar varias
+      carpetas a la vez (o pegar rutas separadas por <code>;</code> en una fila). También se
+      cargan las dependencias declaradas por el mod del save en su archivo <code>.mod</code>.
+    </p>
     <p class="hint muted">
       El mod del save (según la carpeta que contiene <code>save games</code>) se detecta solo si
       está instalado en la carpeta del juego o en Documentos/Paradox Interactive/Victoria II/mod.
@@ -161,10 +208,27 @@
   .path-row {
     display: flex;
     gap: 0.4rem;
+    align-items: center;
   }
   .path-row input {
     flex: 1;
     font-size: 0.82rem;
+  }
+  .priority {
+    display: grid;
+    place-items: center;
+    width: 1.35rem;
+    height: 1.35rem;
+    flex: none;
+    border-radius: 50%;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    font-size: 0.72rem;
+    color: var(--muted);
+  }
+  .icon {
+    padding: 0.25rem 0.45rem;
+    line-height: 1;
   }
   .hint {
     font-size: 0.76rem;

@@ -166,14 +166,24 @@ fn index_folder(folder: &Path) -> HashMap<String, PathBuf> {
     if let Ok(rows) = fs::read_dir(folder) {
         for entry in rows.filter_map(|e| e.ok()) {
             let path = entry.path();
-            if path.is_file() {
-                if let Some(name) = path.file_name() {
-                    index.insert(name.to_string_lossy().to_ascii_uppercase(), path);
-                }
+            if !path.is_file() || !has_flag_extension(&path) {
+                continue;
+            }
+            if let Some(name) = path.file_name() {
+                index.insert(name.to_string_lossy().to_ascii_uppercase(), path);
             }
         }
     }
     index
+}
+
+fn has_flag_extension(path: &Path) -> bool {
+    path.extension()
+        .map(|ext| {
+            let ext = ext.to_string_lossy().to_ascii_lowercase();
+            EXTENSIONS.iter().any(|known| *known == ext)
+        })
+        .unwrap_or(false)
 }
 
 fn find_in_index(index: &HashMap<String, PathBuf>, tag: &str) -> Option<PathBuf> {
@@ -275,6 +285,56 @@ mod tests {
         assert_eq!(&image.bytes[..4], &[0x89, b'P', b'N', b'G']);
         assert!(image.data_url().starts_with("data:image/png;base64,"));
         assert!(provider.load("???").is_none());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn multiple_mods_override_game_flags_and_later_candidates_are_fallbacks() {
+        let tmp = std::env::temp_dir().join(format!(
+            "vic2_flags_multimod_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        let mod_a = tmp.join("ModA");
+        let mod_b = tmp.join("ModB");
+        let game = tmp.join("Game");
+        for dir in [
+            mod_a.join("gfx").join("flags"),
+            mod_b.join("gfx").join("flags"),
+            game.join("gfx").join("flags"),
+        ] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(mod_a.join("gfx").join("flags").join("TST.tga"), tiny_tga()).unwrap();
+        fs::write(mod_a.join("gfx").join("flags").join("BAD.tga"), b"not a tga").unwrap();
+        fs::write(mod_a.join("gfx").join("flags").join("ZZZ_readme.txt"), b"text").unwrap();
+        fs::write(mod_b.join("gfx").join("flags").join("TST.png"), b"modb").unwrap();
+        fs::write(mod_b.join("gfx").join("flags").join("BAD.png"), b"good-png").unwrap();
+        fs::write(mod_b.join("gfx").join("flags").join("ONB.png"), b"only-b").unwrap();
+        fs::write(game.join("gfx").join("flags").join("TST.png"), b"game").unwrap();
+        fs::write(game.join("gfx").join("flags").join("BASE.png"), b"base").unwrap();
+
+        let provider = FlagProvider::new(&[mod_a.clone(), mod_b.clone()], Some(&game));
+        // First mod wins for the same tag, the game remains the last fallback.
+        let candidates = provider.find_all("TST");
+        assert_eq!(candidates.len(), 3);
+        assert!(candidates[0].starts_with(&mod_a));
+        assert!(candidates[1].starts_with(&mod_b));
+        assert!(candidates[2].starts_with(&game));
+        assert!(provider.load("TST").unwrap().bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+        // A tag only present in a lower priority mod or the base game resolves too.
+        assert!(provider
+            .find("ONB")
+            .unwrap()
+            .starts_with(&mod_b));
+        assert!(provider
+            .find("BASE")
+            .unwrap()
+            .starts_with(&game));
+        // Corrupt high priority file falls through to the next mod's flag.
+        assert_eq!(provider.load("BAD").unwrap().bytes, b"good-png".to_vec());
+        // Non-image files are ignored completely.
+        assert!(provider.find("ZZZ").is_none());
         let _ = fs::remove_dir_all(&tmp);
     }
 }

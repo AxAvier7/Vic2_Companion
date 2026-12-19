@@ -175,16 +175,16 @@ fn read_folder_values(
 }
 
 struct Names {
-    wanted: HashMap<String, String>,
+    wanted: HashSet<String>,
     by_government: HashMap<String, String>,
     official: HashMap<String, String>,
 }
 
 impl Names {
     fn new(countries: &[(String, String)]) -> Self {
-        let mut wanted = HashMap::new();
+        let mut wanted = HashSet::new();
         for (tag, _) in countries {
-            wanted.insert(tag.clone(), tag.clone());
+            wanted.insert(tag.clone());
         }
         Self {
             wanted,
@@ -224,12 +224,30 @@ impl Names {
         } else {
             files.sort();
         }
+
+        // Names are resolved per folder before merging, so a lower priority
+        // mod can never replace a name already supplied by a higher priority
+        // mod. Inside one folder the government-specific `TAG_government`
+        // name still wins over the plain `TAG` name.
+        let mut by_government: HashMap<String, String> = HashMap::new();
+        let mut plain: HashMap<String, String> = HashMap::new();
         for file in files {
-            self.read_file(&file);
+            self.read_file(&file, &mut by_government, &mut plain);
+        }
+        for (tag, name) in by_government {
+            self.official.entry(tag).or_insert(name);
+        }
+        for (tag, name) in plain {
+            self.official.entry(tag).or_insert(name);
         }
     }
 
-    fn read_file(&mut self, path: &Path) {
+    fn read_file(
+        &self,
+        path: &Path,
+        by_government: &mut HashMap<String, String>,
+        plain: &mut HashMap<String, String>,
+    ) {
         let Ok(bytes) = fs::read(path) else {
             return;
         };
@@ -253,15 +271,11 @@ impl Names {
                 .unwrap_or(line.len());
             let name = decode_scalar(&line[value_start..value_end]).trim().to_string();
 
-            if let Some(tag) = self.by_government.remove(&key) {
+            if let Some(tag) = self.by_government.get(&key) {
                 // Government-specific name wins over the plain tag name.
-                self.official.insert(tag, name);
-                continue;
-            }
-            if let Some(tag) = self.wanted.remove(&key) {
-                if !self.official.contains_key(&tag) {
-                    self.official.insert(tag, name);
-                }
+                by_government.entry(tag.clone()).or_insert(name);
+            } else if self.wanted.contains(&key) {
+                plain.entry(key).or_insert(name);
             }
         }
     }
@@ -297,5 +311,123 @@ mod tests {
         let govs = read_governments(save);
         assert_eq!(govs.get("HUN").map(String::as_str), Some("absolute_monarchy"));
         assert_eq!(govs.get("RUS").map(String::as_str), Some("monarchy"));
+    }
+
+    #[test]
+    fn multiple_mods_keep_priority_and_gain_missing_countries() {
+        let tmp = std::env::temp_dir().join(format!(
+            "vic2_loc_multimod_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        let mod_a = tmp.join("ModA");
+        let mod_b = tmp.join("ModB");
+        let game = tmp.join("Game");
+        for dir in [
+            mod_a.join("localisation"),
+            mod_b.join("localisation"),
+            game.join("localisation"),
+        ] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        // Mod A (higher priority) only has the plain tag.
+        fs::write(
+            mod_a.join("localisation").join("0_countries.csv"),
+            "TAG;Mod A Name;;;;;;;;\n",
+        )
+        .unwrap();
+        // Mod B has both a plain and a government-specific variant for TAG,
+        // plus a country only it knows about.
+        fs::write(
+            mod_b.join("localisation").join("0_countries.csv"),
+            "TAG;Mod B Name;;;;;;;;\nTAG_monarchy;Mod B Monarchy;;;;;;;;\nOTHER;Other B;;;;;;;;\n",
+        )
+        .unwrap();
+        // The base game is only a fallback for tags missing from every mod.
+        fs::write(
+            game.join("localisation").join("0_countries.csv"),
+            "TAG;Base Name;;;;;;;;\nOTHER;Base Other;;;;;;;;\nBASE;Base Only;;;;;;;;\nBASE_monarchy;Base Monarchy;;;;;;;;\n",
+        )
+        .unwrap();
+
+        let countries = vec![
+            ("TAG".to_string(), "monarchy".to_string()),
+            ("OTHER".to_string(), "republic".to_string()),
+            ("BASE".to_string(), "monarchy".to_string()),
+            ("MISSING".to_string(), "monarchy".to_string()),
+        ];
+        let names = load_country_names(&[mod_a, mod_b], Some(&game), &countries);
+        assert_eq!(names.get("TAG").map(String::as_str), Some("Mod A Name"));
+        assert_eq!(names.get("OTHER").map(String::as_str), Some("Other B"));
+        assert_eq!(names.get("BASE").map(String::as_str), Some("Base Monarchy"));
+        assert!(!names.contains_key("MISSING"));
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn government_variant_wins_inside_one_folder_even_from_a_later_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "vic2_loc_gov_order_{}",
+            std::process::id()
+        ));
+        let loc = dir.join("localisation");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&loc).unwrap();
+        // For mod folders files are read newest first, so b.csv is read before
+        // a.csv; the government-specific key in a.csv must still win.
+        fs::write(loc.join("a_countries.csv"), "TAG_republic;Republic Name;;;;;;;;\n").unwrap();
+        fs::write(loc.join("b_countries.csv"), "TAG;Plain Name;;;;;;;;\n").unwrap();
+        let countries = vec![("TAG".to_string(), "republic".to_string())];
+        let names = load_country_names(&[dir.clone()], None, &countries);
+        assert_eq!(names.get("TAG").map(String::as_str), Some("Republic Name"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn localisation_values_prefer_first_mod_then_base_game() {
+        let tmp = std::env::temp_dir().join(format!(
+            "vic2_loc_values_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        let mod_a = tmp.join("ModA");
+        let mod_b = tmp.join("ModB");
+        let game = tmp.join("Game");
+        for dir in [
+            mod_a.join("localisation"),
+            mod_b.join("localisation"),
+            game.join("localisation"),
+        ] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(
+            mod_a.join("localisation").join("goods.csv"),
+            "grain;Grain Mod A;;;;;;;;\nnew_a;New Good A;;;;;;;;\n",
+        )
+        .unwrap();
+        fs::write(
+            mod_b.join("localisation").join("goods.csv"),
+            "grain;Grain Mod B;;;;;;;;\nnew_b;New Good B;;;;;;;;\n",
+        )
+        .unwrap();
+        fs::write(
+            game.join("localisation").join("goods.csv"),
+            "grain;Grain Base;;;;;;;;\nnew_b;New Good Base;;;;;;;;\nbase;Base Only;;;;;;;;\n",
+        )
+        .unwrap();
+        let keys = vec![
+            "grain".to_string(),
+            "new_a".to_string(),
+            "new_b".to_string(),
+            "base".to_string(),
+            "missing".to_string(),
+        ];
+        let names = load_localisation_values(&[mod_a, mod_b], Some(&game), &keys);
+        assert_eq!(names.get("grain").map(String::as_str), Some("Grain Mod A"));
+        assert_eq!(names.get("new_a").map(String::as_str), Some("New Good A"));
+        assert_eq!(names.get("new_b").map(String::as_str), Some("New Good B"));
+        assert_eq!(names.get("base").map(String::as_str), Some("Base Only"));
+        assert!(!names.contains_key("missing"));
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

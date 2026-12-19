@@ -1039,7 +1039,6 @@ fn build_context(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     fn tiny_goods() -> GoodsDef {
         GoodsDef {
@@ -1080,6 +1079,203 @@ mod tests {
         assert_eq!(grain.category, "raw_material_goods");
         let steel = catalog.get("steel").unwrap();
         assert_eq!(steel.base_price, 40.0);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn goods_catalog_merges_multiple_mods_with_first_mod_priority() {
+        let tmp = std::env::temp_dir().join(format!(
+            "vic2_goods_multimod_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        let game = tmp.join("game");
+        let mod_a = tmp.join("ModA");
+        let mod_b = tmp.join("ModB");
+        for dir in [
+            game.join("common"),
+            mod_a.join("common"),
+            mod_b.join("common"),
+        ] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(
+            game.join("common").join("goods.txt"),
+            "raw_material_goods = { grain = { cost = 1.0 color = { 1 1 1 } } base_only = { cost = 2.0 } }",
+        )
+        .unwrap();
+        fs::write(
+            mod_a.join("common").join("goods.txt"),
+            "raw_material_goods = { grain = { cost = 5.0 color = { 5 5 5 } } tea = { cost = 3.0 } }",
+        )
+        .unwrap();
+        fs::write(
+            mod_b.join("common").join("goods.txt"),
+            "raw_material_goods = { grain = { cost = 9.0 } coffee = { cost = 4.0 } }",
+        )
+        .unwrap();
+        let catalog = load_goods_catalog(&[mod_a, mod_b], Some(&game));
+        assert_eq!(catalog.get("grain").unwrap().base_price, 5.0);
+        assert_eq!(catalog.get("grain").unwrap().color, [5, 5, 5]);
+        assert_eq!(catalog.get("tea").unwrap().base_price, 3.0);
+        assert_eq!(catalog.get("coffee").unwrap().base_price, 4.0);
+        assert_eq!(catalog.get("base_only").unwrap().base_price, 2.0);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn analyzes_mod_added_countries_goods_and_flags_with_multiple_mods() {
+        let tmp = std::env::temp_dir().join(format!(
+            "vic2_eco_multimod_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        let game = tmp.join("game");
+        let mod_a = game.join("mod").join("Vic2EcoModA");
+        let mod_b = game.join("mod").join("Vic2EcoModB");
+        for dir in [
+            game.join("common"),
+            game.join("localisation"),
+            game.join("gfx").join("flags"),
+            mod_a.join("common"),
+            mod_a.join("localisation"),
+            mod_a.join("gfx").join("flags"),
+            mod_b.join("common"),
+            mod_b.join("localisation"),
+            mod_b.join("gfx").join("flags"),
+        ] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        // Mod descriptors let the automatic save-mod lookup find ModB (and
+        // ModA as its dependency) without scanning unrelated installed mods.
+        fs::write(
+            game.join("mod").join("Vic2EcoModA.mod"),
+            "name = \"Vic2 Eco Mod A\"\npath = \"mod/Vic2EcoModA\"\nuser_dir = \"Vic2EcoModAUser\"\n",
+        )
+        .unwrap();
+        fs::write(
+            game.join("mod").join("Vic2EcoModB.mod"),
+            "name = \"Vic2 Eco Mod B\"\npath = \"mod/Vic2EcoModB\"\nuser_dir = \"Vic2EcoModBUser\"\ndependencies = { \"Vic2 Eco Mod A\" }\n",
+        )
+        .unwrap();
+        fs::write(
+            game.join("common").join("goods.txt"),
+            "raw_material_goods = { grain = { cost = 10.0 color = { 10 10 10 } } }",
+        )
+        .unwrap();
+        fs::write(
+            game.join("localisation").join("0.csv"),
+            "AAA;Base A;;;;;;;;\ngrain;Base Grain;;;;;;;;\ntea;Base Tea;;;;;;;;\ncoffee;Base Coffee;;;;;;;;\n",
+        )
+        .unwrap();
+        fs::write(
+            mod_a.join("common").join("goods.txt"),
+            "raw_material_goods = { grain = { cost = 2.0 color = { 20 20 20 } } tea = { cost = 5.0 color = { 30 30 30 } } }",
+        )
+        .unwrap();
+        fs::write(
+            mod_a.join("localisation").join("0.csv"),
+            "AAA;Mod A Country;;;;;;;;\ngrain;Mod A Grain;;;;;;;;\ntea;Mod A Tea;;;;;;;;\n",
+        )
+        .unwrap();
+        fs::write(
+            mod_b.join("common").join("goods.txt"),
+            "raw_material_goods = { grain = { cost = 99.0 } coffee = { cost = 7.0 color = { 40 40 40 } } }",
+        )
+        .unwrap();
+        fs::write(
+            mod_b.join("localisation").join("0.csv"),
+            "AAA;Mod B Country;;;;;;;;\nBBB;Mod B Country;;;;;;;;\ngrain;Mod B Grain;;;;;;;;\ncoffee;Mod B Coffee;;;;;;;;\n",
+        )
+        .unwrap();
+        let base_flag = b"\x89PNG\r\n\x1a\nBASE".to_vec();
+        let mod_a_flag = b"\x89PNG\r\n\x1a\nMODA".to_vec();
+        let mod_b_flag = b"\x89PNG\r\n\x1a\nMODB".to_vec();
+        fs::write(game.join("gfx").join("flags").join("AAA.png"), &base_flag).unwrap();
+        fs::write(mod_a.join("gfx").join("flags").join("AAA.png"), &mod_a_flag).unwrap();
+        fs::write(mod_b.join("gfx").join("flags").join("AAA.png"), &mod_b_flag).unwrap();
+        fs::write(mod_b.join("gfx").join("flags").join("BBB.png"), &mod_b_flag).unwrap();
+
+        let save_dir = tmp.join("Vic2EcoModBUser").join("save games");
+        fs::create_dir_all(&save_dir).unwrap();
+        let save = save_dir.join("save.v2");
+        let save_text = r#"date="1841.1.1"
+start_date="1836.1.1"
+player="AAA"
+worldmarket = {
+    price_pool = { grain = 3.0 tea = 5.0 }
+}
+1 = {
+    name="One"
+    owner="AAA"
+    farmers = { size = 100 }
+}
+2 = {
+    name="Two"
+    owner="BBB"
+    farmers = { size = 50 }
+}
+AAA = {
+    government="monarchy"
+    saved_country_supply = { grain = 100 }
+    state = {
+        state_buildings = {
+            building="steel_mill"
+            employment = { employees = { { province_pop_id = { province_id = 1 index = 0 type = 7 } count = 30 } } }
+        }
+    }
+}
+BBB = {
+    government="republic"
+    saved_country_supply = { grain = 40 }
+    state = {
+        state_buildings = {
+            building="steel_mill"
+            employment = { employees = { { province_pop_id = { province_id = 2 index = 0 type = 7 } count = 10 } } }
+        }
+    }
+}
+"#;
+        fs::write(&save, save_text).unwrap();
+
+        let config = GameConfig {
+            game_dir: Some(game.to_string_lossy().to_string()),
+            mod_paths: vec![
+                mod_a.to_string_lossy().to_string(),
+                mod_b.to_string_lossy().to_string(),
+            ],
+        };
+        let (ctx, resolution) = analyze_economy_with(&save, &config).unwrap();
+        assert_eq!(
+            resolution.mods,
+            vec![
+                crate::mods::normalize(&mod_a),
+                crate::mods::normalize(&mod_b)
+            ]
+        );
+        assert_eq!(ctx.mods, vec!["Vic2EcoModA", "Vic2EcoModB"]);
+        assert_eq!(ctx.save_mod.as_deref(), Some("Vic2EcoModBUser"));
+
+        let aaa = ctx.countries.iter().find(|c| c.tag == "AAA").unwrap();
+        let bbb = ctx.countries.iter().find(|c| c.tag == "BBB").unwrap();
+        assert_eq!(aaa.name, "Mod A Country");
+        assert_eq!(bbb.name, "Mod B Country");
+        assert!(aaa.has_flag);
+        assert!(bbb.has_flag);
+
+        let grain = ctx.products.iter().find(|p| p.name == "grain").unwrap();
+        let tea = ctx.products.iter().find(|p| p.name == "tea").unwrap();
+        let coffee = ctx.products.iter().find(|p| p.name == "coffee").unwrap();
+        assert_eq!(grain.base_price, 2.0);
+        assert_eq!(grain.display_name, "Mod A Grain");
+        assert_eq!(tea.base_price, 5.0);
+        assert_eq!(tea.display_name, "Mod A Tea");
+        assert_eq!(coffee.base_price, 7.0);
+        assert_eq!(coffee.display_name, "Mod B Coffee");
+
+        let flags = FlagProvider::new(&resolution.mods, resolution.game_dir.as_deref());
+        assert_eq!(flags.load("AAA").unwrap().bytes, mod_a_flag);
+        assert_eq!(flags.load("BBB").unwrap().bytes, mod_b_flag);
         let _ = fs::remove_dir_all(&tmp);
     }
 

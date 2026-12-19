@@ -12,7 +12,10 @@ Victoria II:
 - **CLI de validación:** `crates/vic2-cli` — mismo núcleo sin UI para tests de paridad.
 - **Escritorio:** Tauri 2 (`src-tauri`) — binario ligero usando WebView2 del sistema.
 - **Interfaz:** Svelte 5 + TypeScript + Vite (`ui`), gráficas con uPlot.
-- **Recursos compartidos:** banderas PNG en `ui/public/flags` (219 archivos, ~543 KB).
+- **Recursos compartidos:** banderas PNG vanilla en `ui/public/flags`
+  (219 archivos, ~543 KB). Las banderas de países se resuelven en tiempo de
+  carga desde los mods activos y el juego base (TGA → PNG); las vanilla
+  empaquetadas son solo el último fallback.
 
 ## Estructura
 
@@ -34,21 +37,28 @@ baseline/         (ignorado por git) salidas de referencia de las apps Java
       y 285/285 en un save GFM (`Hungary1868_03_14.v2`), sin diferencias de
       fechas, CB, batallas, bajas ni objetivos (Rust además decodifica bien los
       nombres acentuados que Java mostraba mal).
-- [x] Resolución de mods (puerto de `ModFinder`): rutas del usuario, detección
-      automática del mod del save (incluidas iniciales como `DoD` →
-      `Divergences of Darkness`), carpeta del juego inferida desde
-      `<juego>/mod/<mod>`.
+- [x] Resolución de mods (puerto de `ModFinder`): varias rutas de mods del
+      usuario en orden de prioridad, detección automática del mod del save por
+      carpeta, nombre o iniciales (`DoD` → `Divergences of Darkness`),
+      búsqueda en `<juego>/mod` y Documentos con `.mod` (`name`, `user_dir`,
+      `dependencies`), carga automática de dependencias (p. ej. submods de GFM)
+      y carpeta del juego inferida desde `<juego>/mod/<mod>`.
 - [x] Localización de países (puerto de `Localisation` + `GovernmentReader`):
-      nombres por gobierno (`TAG_government`), prioridad de mods y CSV en
-      UTF-8/cp1252.
+      nombres por gobierno (`TAG_government`), precedencia mod1 → mod2 → juego
+      por carpeta (un mod de menor prioridad no pisa nombres del de mayor) y
+      CSV en UTF-8/cp1252.
 - [x] Banderas de mods/juego (puerto de `ModFlags` + `TgaReader`): índice por
-      carpeta, variantes por gobierno, decodificación TGA → PNG sin
-      dependencias; fallback a las 219 banderas vanilla incluidas en la UI.
+      carpeta para todos los mods y el juego, variantes por gobierno,
+      decodificación TGA → PNG sin dependencias y fallback si el archivo de
+      mayor prioridad está corrupto; en la UI se muestran en guerras, economía y
+      gráficas con recarga correcta al cambiar de save/mods.
 - [x] Módulo de guerras en la UI: resumen, buscador/filtro/orden, tabla con
       nombres y banderas localizados, detalle con participantes, objetivos de
-      guerra, bajas por bando (tierra/naval) y batallas con líderes y unidades.
+      guerra (incluidas banderas de objetivos), bajas por bando (tierra/naval)
+      y batallas con líderes y unidades.
 - [x] Ajustes persistentes (carpeta del juego y mods) con diagnóstico de la
-      última carga.
+      última carga, selección múltiple de carpetas de mods y reordenación de
+      prioridad.
 - [x] **Fase 2 — Economía y mercado** (`crates/vic2-core/src/economy.rs`):
       puerto de `vic2_economy_analyzer`. Lee `common/goods.txt` (categorías,
       coste y color; los mods sobreescriben al juego base), parsea en streaming
@@ -67,7 +77,8 @@ baseline/         (ignorado por git) salidas de referencia de las apps Java
       mundial, top países por PIB, productos más inflados y mayor consumo),
       **Países** (buscador, orden por columnas, tabla y detalle con desglose
       por producto) y **Productos** (filtro por categoría, orden, tabla y
-      detalle con desglose por país y gráficas de barras con uPlot).
+      detalle con desglose por país y gráficas de barras con uPlot con
+      banderas y nombres completos al pasar el cursor).
 - [ ] Historial/watcher y exportación — Fase 4.
 - [ ] Empaquetado release y medición de tamaño — Fase 5.
 
@@ -81,6 +92,27 @@ baseline/         (ignorado por git) salidas de referencia de las apps Java
 - `gdpPart` se calcula sobre el PIB total real y los valores `NaN`/`Inf` de
   Java (p. ej. desempleo sin mano de obra) se emiten como `0`.
 
+### Mods, prioridad y banderas
+
+- Se pueden cargar varios mods a la vez. En **Ajustes** se añaden una o varias
+  carpetas (o la carpeta `mod` que los contiene), se pegan rutas separadas por
+  `;` o se reordena la lista con ↑/↓. **El orden de la lista es la prioridad**:
+  ante el mismo nombre de país, bien o bandera gana el mod situado más arriba;
+  todos los mods tienen prioridad sobre el juego base, que actúa como último
+  fallback.
+- Si no se indica la carpeta del juego, se deduce de una ruta con forma
+  `<juego>/mod/<mod>`.
+- El mod del save se detecta automáticamente por la carpeta que contiene
+  `save games` (nombre, `user_dir` del `.mod` o iniciales) y se añade con sus
+  dependencias declaradas en el `.mod`. Los saves vanilla no aplican mods
+  automáticos.
+- Las banderas se indexan para todos los mods activos y el juego (variantes por
+  gobierno incluidas); si un archivo no se puede decodificar se prueba el
+  siguiente candidato y, por último, `/flags/TAG.png` empaquetado.
+- Al cambiar de save se invalidan las cachés de banderas y las cargas
+  asíncronas obsoletas (secuencia en backend y época en frontend), de modo que
+  una economía lenta de un save anterior no pisa las banderas del nuevo.
+
 ## Desarrollo
 
 ### Requisitos
@@ -93,8 +125,8 @@ baseline/         (ignorado por git) salidas de referencia de las apps Java
 ### Comandos
 
 ```powershell
-# Probar el núcleo y el CLI
-cargo test -p vic2-core
+# Probar el núcleo (incluye tests multi-mod y resolución de dependencias)
+cargo test --workspace
 cargo run -p vic2-cli -- summary "ruta\al\save.v2"
 cargo run -p vic2-cli -- wars-json "ruta\al\save.v2" --output wars.json
 
@@ -108,6 +140,12 @@ cargo run -p vic2-cli -- economy-json "ruta\autosave.v2" `
 cargo run -p vic2-cli -- economy-json "ruta\Hungary1868_03_14.v2" `
     --game-dir "D:\...\Victoria.II.v3.04.Incl.All.DLCs" `
     --mod "D:\...\Victoria.II.v3.04.Incl.All.DLCs\mod\GFM" --output eco-gfm.json
+
+# Varios mods a la vez: el primero tiene mayor prioridad
+cargo run -p vic2-cli -- context-json "ruta\Hungary1868_03_14.v2" `
+    --game-dir "D:\...\Victoria.II.v3.04.Incl.All.DLCs" `
+    --mod "D:\...\mod\GFM" --mod "D:\...\mod\GFM More Cultures" `
+    --output context-mods.json
 
 # Exportar una bandera (convierte TGA a PNG)
 cargo run -p vic2-cli -- flag HUN --mod "D:\...\mod\GFM" --output HUN.png

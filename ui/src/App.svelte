@@ -30,6 +30,7 @@
   let economyError = $state("");
   let economyElapsedMs = $state(0);
   let economyRequest = 0;
+  let saveRequest = 0;
 
   // Persist settings and the last used save path.
   $effect(() => {
@@ -89,6 +90,7 @@
       error = "Introduce la ruta de un archivo .v2";
       return;
     }
+    const saveReq = ++saveRequest;
     loading = true;
     economyRequest++;
     economy = null;
@@ -103,11 +105,15 @@
       }
       const started = performance.now();
       const config = currentConfig();
-      resetFlagCache();
       const loaded = await invoke<WarContext>("load_save", {
         path,
         config,
       });
+      // A newer save was requested while this one was loading: ignore it.
+      if (saveReq !== saveRequest) return;
+      // The backend flag provider is now the one for this save. Reset after
+      // the invoke so old tags do not refetch flags from the previous mods.
+      resetFlagCache();
       context = loaded;
       elapsedMs = performance.now() - started;
       try {
@@ -123,12 +129,14 @@
       // Kick off the economy pass without blocking the war report.
       void loadEconomy(path, config);
     } catch (e) {
-      error = String(e);
-      context = null;
-      economy = null;
-      economyLoading = false;
+      if (saveReq === saveRequest) {
+        error = String(e);
+        context = null;
+        economy = null;
+        economyLoading = false;
+      }
     } finally {
-      loading = false;
+      if (saveReq === saveRequest) loading = false;
     }
   }
 

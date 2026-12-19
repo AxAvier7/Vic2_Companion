@@ -210,6 +210,7 @@
     const top = countryRows.filter((r) => r.gdpPounds > 0).slice(0, 10);
     return {
       labels: top.map((r) => shortLabel(r.display, 13)),
+      fullLabels: top.map((r) => r.display),
       values: top.map((r) => r.gdpPounds),
     };
   });
@@ -293,7 +294,9 @@
   const productChart = $derived.by(() => {
     const top = productCountryRows.filter((r) => r.sold > 0).slice(0, 10);
     return {
-      labels: top.map((r) => r.country.tag),
+      labels: top.map((r) => shortLabel(r.country.name || r.country.tag, 10)),
+      fullLabels: top.map((r) => r.country.name || r.country.tag),
+      flagTags: top.map((r) => r.country.tag),
       values: top.map((r) => r.sold),
     };
   });
@@ -307,7 +310,9 @@
   );
   const topGdpMax = $derived(Math.max(1, topGdpCountries[0]?.gdp ?? 1));
   const topGdpChart = $derived({
-    labels: topGdpCountries.map((c) => c.tag),
+    labels: topGdpCountries.map((c) => shortLabel(c.name || c.tag, 10)),
+    fullLabels: topGdpCountries.map((c) => c.name || c.tag),
+    flagTags: topGdpCountries.map((c) => c.tag),
     values: topGdpCountries.map((c) => c.gdp),
   });
   const topInflation = $derived(
@@ -450,6 +455,8 @@
         </div>
         <EcoBarChart
           categories={topGdpChart.labels}
+          fullLabels={topGdpChart.fullLabels}
+          flagTags={topGdpChart.flagTags}
           values={topGdpChart.values}
           formatter={formatMoney}
           height={230}
@@ -717,6 +724,7 @@
             <h3>Contribución al PIB por bien</h3>
             <EcoBarChart
               categories={countryChart.labels}
+              fullLabels={countryChart.fullLabels}
               values={countryChart.values}
               formatter={formatMoney}
               height={220}
@@ -989,6 +997,8 @@
             <h3>Países por producción vendida (unidades)</h3>
             <EcoBarChart
               categories={productChart.labels}
+              fullLabels={productChart.fullLabels}
+              flagTags={productChart.flagTags}
               values={productChart.values}
               formatter={(v) => `${formatCompact(v)} uds`}
               height={220}

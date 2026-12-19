@@ -266,12 +266,21 @@
                 <span class="muted">CB original</span>
               </div>
               <div class="muted goal-line">
-                {countryName(context, wargoals.original.actor)} → {countryName(
-                  context,
-                  wargoals.original.receiver,
-                )}
+                <span class="tag" title={wargoals.original.actor}>
+                  {#if wargoals.original.actor}
+                    <Flag tag={wargoals.original.actor} />
+                  {/if}
+                  {countryName(context, wargoals.original.actor)}
+                </span>
+                <span class="arrow">→</span>
+                <span class="tag" title={wargoals.original.receiver}>
+                  {#if wargoals.original.receiver}
+                    <Flag tag={wargoals.original.receiver} />
+                  {/if}
+                  {countryName(context, wargoals.original.receiver)}
+                </span>
                 {#if wargoals.original.state_province_id}
-                  · provincia {wargoals.original.state_province_id}
+                  <span>· provincia {wargoals.original.state_province_id}</span>
                 {/if}
               </div>
             </div>
@@ -284,13 +293,34 @@
                 {#if goal.date}<span class="muted">{goal.date}</span>{/if}
               </div>
               <div class="muted goal-line">
-                {countryName(context, goal.actor)} → {countryName(context, goal.receiver)}
-                {#if goal.state_province_id}· provincia {goal.state_province_id}{/if}
-                {#if goal.country}· {countryName(context, goal.country)}{/if}
+                <span class="tag" title={goal.actor}>
+                  {#if goal.actor}
+                    <Flag tag={goal.actor} />
+                  {/if}
+                  {countryName(context, goal.actor)}
+                </span>
+                <span class="arrow">→</span>
+                <span class="tag" title={goal.receiver}>
+                  {#if goal.receiver}
+                    <Flag tag={goal.receiver} />
+                  {/if}
+                  {countryName(context, goal.receiver)}
+                </span>
+                {#if goal.state_province_id}
+                  <span>· provincia {goal.state_province_id}</span>
+                {/if}
+                {#if goal.country}
+                  <span class="tag" title={goal.country}>
+                    <Flag tag={goal.country} />
+                    {countryName(context, goal.country)}
+                  </span>
+                {/if}
                 {#if goal.score || goal.change}
-                  · puntuación {goal.score.toFixed(1)} ({goal.change >= 0 ? "+" : ""}{
-                    goal.change.toFixed(1)
-                  })
+                  <span>
+                    · puntuación {goal.score.toFixed(1)} ({goal.change >= 0 ? "+" : ""}{
+                      goal.change.toFixed(1)
+                    })
+                  </span>
                 {/if}
               </div>
             </div>
@@ -553,6 +583,13 @@
   .goal-line {
     font-size: 0.76rem;
     margin-top: 0.15rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.15rem 0.35rem;
+  }
+  .goal-line .tag {
+    color: var(--text);
   }
   .fulfilled {
     font-size: 0.68rem;

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { flagSrc, loadFlag } from "../lib/flags.svelte";
+  import { flagEpoch, flagSrc, loadFlag } from "../lib/flags.svelte";
 
   let { tag, width = 21 }: { tag: string; width?: number } = $props();
 
@@ -17,7 +17,10 @@
   });
 
   $effect(() => {
-    if (tag) void loadFlag(tag);
+    const currentTag = tag;
+    // A new save/mod set resets the cache, so refetch even for an unchanged tag.
+    void flagEpoch();
+    if (currentTag) void loadFlag(currentTag);
   });
 </script>
 

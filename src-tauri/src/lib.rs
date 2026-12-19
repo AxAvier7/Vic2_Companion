@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -7,10 +8,41 @@ use vic2_core::{
 
 /// State that survives between Tauri commands. The flag index is expensive to
 /// build (mods can ship thousands of flag files), so it is cached after every
-/// successful save load.
+/// successful save load. The sequence number makes sure an older background
+/// economy pass can never replace the flags of a newer save.
+struct FlagState {
+    seq: u64,
+    provider: Option<FlagProvider>,
+}
+
+impl Default for FlagState {
+    fn default() -> Self {
+        Self {
+            seq: 0,
+            provider: None,
+        }
+    }
+}
+
 #[derive(Default)]
 struct AppState {
-    flags: Mutex<Option<FlagProvider>>,
+    flags: Mutex<FlagState>,
+    request_seq: AtomicU64,
+}
+
+impl AppState {
+    fn next_request_seq(&self) -> u64 {
+        self.request_seq.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    fn install_flags(&self, seq: u64, provider: FlagProvider) {
+        if let Ok(mut guard) = self.flags.lock() {
+            if seq > guard.seq {
+                guard.seq = seq;
+                guard.provider = Some(provider);
+            }
+        }
+    }
 }
 
 /// Reads a Victoria II save file and returns metadata, wars and the localised
@@ -21,14 +53,13 @@ fn load_save(
     config: Option<GameConfig>,
     state: tauri::State<'_, AppState>,
 ) -> Result<WarContext, String> {
+    let seq = state.next_request_seq();
     let started = Instant::now();
     let config = config.unwrap_or_default();
     let (context, resolution) = analyze_wars_with(std::path::Path::new(&path), &config)
         .map_err(|e| format!("No se pudo abrir el save: {e}"))?;
     let provider = FlagProvider::new(&resolution.mods, resolution.game_dir.as_deref());
-    if let Ok(mut guard) = state.flags.lock() {
-        *guard = Some(provider);
-    }
+    state.install_flags(seq, provider);
     eprintln!(
         "Loaded {} ({} wars, {} countries, mods: {:?}) in {:.1} ms",
         path,
@@ -48,6 +79,7 @@ async fn load_economy(
     config: Option<GameConfig>,
     state: tauri::State<'_, AppState>,
 ) -> Result<EconomyContext, String> {
+    let seq = state.next_request_seq();
     let started = Instant::now();
     let config = config.unwrap_or_default();
     // Parsing a 50 MB save takes a while; do it off the UI thread.
@@ -60,9 +92,7 @@ async fn load_economy(
     .map_err(|e| format!("No se pudo analizar la economía: {e}"))?;
     // Keep flags available even if this command is invoked without `load_save`.
     let provider = FlagProvider::new(&resolution.mods, resolution.game_dir.as_deref());
-    if let Ok(mut guard) = state.flags.lock() {
-        *guard = Some(provider);
-    }
+    state.install_flags(seq, provider);
     eprintln!(
         "Economy: {} countries, {} products, {} goods in {:.1} ms",
         context.countries.len(),
@@ -79,7 +109,7 @@ async fn load_economy(
 #[tauri::command]
 fn get_flag(tag: String, state: tauri::State<'_, AppState>) -> Option<String> {
     let guard = state.flags.lock().ok()?;
-    let provider = guard.as_ref()?;
+    let provider = guard.provider.as_ref()?;
     provider.load(&tag).map(|image| image.data_url())
 }
 
