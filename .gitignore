@@ -10,10 +10,20 @@ src-tauri/target/
 src-tauri/gen/
 
 # Local artifacts & saves (never commit real saves)
+*.v2
+*.v2.bak
 fixtures/*.v2
 baseline/
 *.log
 *.tmp
+
+# Environment and credentials
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
 
 # IDE / OS
 .idea/

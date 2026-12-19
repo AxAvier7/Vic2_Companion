@@ -10,6 +10,16 @@ name = "vic2_companion_lib"
 # error when building the cdylib (which Tauri only needs for mobile targets).
 crate-type = ["rlib"]
 
+# `src-tauri` is outside the Cargo workspace, so it needs its own release
+# profile. Stripping debug info both shrinks the portable executable and keeps
+# local build paths (e.g. `C:\Users\<user>\...`) out of the shipped binary.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

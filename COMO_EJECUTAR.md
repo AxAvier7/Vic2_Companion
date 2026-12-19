@@ -38,12 +38,13 @@ npm run tauri dev
 
 ```powershell
 $env:Path="$env:USERPROFILE\.cargo\bin;C:\Strawberry\c\bin;$env:Path"
-cd ui
-npm run tauri build -- --no-bundle
+powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
 ```
 
 El ejecutable resultante queda en `src-tauri\target\release\vic2-companion.exe`
-(la UI se compila antes automáticamente en `ui\dist`).
+(la UI se compila antes automáticamente en `ui\dist`). El script remapea las
+rutas locales para que el `.exe` no incruste tu nombre de usuario ni rutas
+`C:\Users\...`; usa este método para distribuir el binario.
 
 ### Alternativa manual (UI + binario)
 

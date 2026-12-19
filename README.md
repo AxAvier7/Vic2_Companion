@@ -117,7 +117,10 @@ baseline/         (ignorado por git) salidas de referencia de las apps Java
         invertir orden, tarjetas de totales, tablas filtrables y ordenadas por
         magnitud de cambio, guerras y acciones de exportar/eliminar; se refresca
         sola al terminar cada análisis.
-- [ ] Empaquetado release y medición de tamaño — Fase 5.
+- [x] Empaquetado release y medición de tamaño — Fase 5: ejecutable portable
+  `vic2-companion.exe` de ~4,3 MiB con perfil release optimizado (`strip`,
+  `lto`, `opt-level = "s"`, `panic = "abort"`) y compilación con remapeo de
+  rutas (`scripts/build-release.ps1`) para no incluir rutas ni usuario locales.
 
 ### Desviaciones deliberadas respecto a `vic2_economy_analyzer`
 
@@ -243,11 +246,18 @@ npm run build
 cd ui
 npm run tauri dev
 npm run tauri build -- --no-bundle   # ejecutable release sin instalador
+
+# Release limpio para distribuir (remapea las rutas locales del usuario en el .exe)
+powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
 ```
 
 El build directo con Cargo requiere la feature `custom-protocol`
 (`cargo build --release --manifest-path src-tauri\Cargo.toml --features custom-protocol`);
 sin ella Tauri usa `devUrl` y el ejecutable intenta abrir `http://localhost:1420`.
+
+`scripts\build-release.ps1` compila la UI y el binario con
+`--remap-path-prefix` para que el `.exe` distribuible no incruste rutas locales
+como `C:\Users\<usuario>\...`; úsalo para preparar releases públicos.
 
 ### Notas para Windows con toolchain GNU
 

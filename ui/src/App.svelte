@@ -234,7 +234,6 @@
       <span class="brand-mark">V2</span>
       <div>
         <h1>Victoria II Companion {#if version}<small class="muted">v{version}</small>{/if}</h1>
-        <p class="muted">Guerras + economía en un solo lugar</p>
       </div>
     </div>
     <div class="loader">
@@ -393,10 +392,6 @@
   h2 {
     margin: 0 0 0.4rem;
     font-size: 1.1rem;
-  }
-  .brand p {
-    margin: 0;
-    font-size: 0.78rem;
   }
   .loader {
     display: flex;
