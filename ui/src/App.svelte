@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import type { GameConfig, WarContext } from "./lib/types";
+  import type { EconomyContext, GameConfig, WarContext } from "./lib/types";
   import { invoke, isTauri } from "./lib/brief";
   import { resetFlagCache } from "./lib/flags.svelte";
   import { persistSettings, settings } from "./lib/settings.svelte";
+  import EconomyTab from "./components/EconomyTab.svelte";
   import Flag from "./components/Flag.svelte";
   import OverviewTab from "./components/OverviewTab.svelte";
   import SettingsTab from "./components/SettingsTab.svelte";
@@ -21,6 +22,14 @@
   let context: WarContext | null = $state(null);
   let elapsedMs = $state(0);
   let version = $state("");
+
+  // Economy analysis is independent from the war report and loads in the
+  // background so the UI stays usable while the save is scanned.
+  let economy: EconomyContext | null = $state(null);
+  let economyLoading = $state(false);
+  let economyError = $state("");
+  let economyElapsedMs = $state(0);
+  let economyRequest = 0;
 
   // Persist settings and the last used save path.
   $effect(() => {
@@ -50,6 +59,28 @@
     };
   }
 
+  async function loadEconomy(path: string, config: GameConfig) {
+    const req = ++economyRequest;
+    economy = null;
+    economyError = "";
+    economyLoading = true;
+    try {
+      const started = performance.now();
+      const loaded = await invoke<EconomyContext>("load_economy", { path, config });
+      if (req !== economyRequest) return;
+      economy = loaded;
+      economyElapsedMs = performance.now() - started;
+    } catch (e) {
+      if (req === economyRequest) {
+        economyError = String(e);
+        economy = null;
+        economyElapsedMs = 0;
+      }
+    } finally {
+      if (req === economyRequest) economyLoading = false;
+    }
+  }
+
   async function loadSave() {
     error = "";
     info = "";
@@ -59,6 +90,11 @@
       return;
     }
     loading = true;
+    economyRequest++;
+    economy = null;
+    economyError = "";
+    economyElapsedMs = 0;
+    economyLoading = false;
     try {
       if (!isTauri()) {
         error =
@@ -66,10 +102,11 @@
         return;
       }
       const started = performance.now();
+      const config = currentConfig();
       resetFlagCache();
       const loaded = await invoke<WarContext>("load_save", {
         path,
-        config: currentConfig(),
+        config,
       });
       context = loaded;
       elapsedMs = performance.now() - started;
@@ -83,9 +120,13 @@
       info = `Cargado: ${loaded.wars.length} guerras · ${
         Object.keys(loaded.countries).length
       } países en ${Math.round(elapsedMs)} ms${modLabel}`;
+      // Kick off the economy pass without blocking the war report.
+      void loadEconomy(path, config);
     } catch (e) {
       error = String(e);
       context = null;
+      economy = null;
+      economyLoading = false;
     } finally {
       loading = false;
     }
@@ -175,12 +216,52 @@
         </div>
       {/if}
     {:else if tab === "economy"}
-      <div class="empty">
-        <h2>Economía</h2>
-        <p class="muted">
-          Módulo en construcción (Fase 2): mercado mundial, países, productos, PIB y gráficas.
-        </p>
-      </div>
+      {#if economy}
+        <EconomyTab {economy} elapsedMs={economyElapsedMs} />
+      {:else if economyLoading}
+        <div class="empty">
+          <h2>Analizando economía…</h2>
+          <p class="muted">
+            Leyendo mercado mundial, países, fábricas, RGO y provincias del save.
+          </p>
+        </div>
+      {:else if economyError}
+        <div class="empty">
+          <h2>No se pudo analizar la economía</h2>
+          <p class="banner error">{economyError}</p>
+          <div>
+            <button
+              class="primary"
+              onclick={() => void loadEconomy(savePath.trim(), currentConfig())}
+            >
+              Reintentar
+            </button>
+          </div>
+        </div>
+      {:else if context}
+        <div class="empty">
+          <h2>Economía</h2>
+          <p class="muted">
+            La economía aún no se ha analizado. Vuelve a pulsar «Leer save» para lanzar el
+            análisis.
+          </p>
+          <div>
+            <button
+              class="primary"
+              onclick={() => void loadEconomy(savePath.trim(), currentConfig())}
+            >
+              Analizar economía
+            </button>
+          </div>
+        </div>
+      {:else}
+        <div class="empty">
+          <h2>Economía</h2>
+          <p class="muted">
+            Carga un savegame para ver el mercado mundial, países, productos, PIB y gráficas.
+          </p>
+        </div>
+      {/if}
     {:else}
       <SettingsTab {context} />
     {/if}

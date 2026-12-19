@@ -5,6 +5,7 @@
 
 pub mod config;
 pub mod context;
+pub mod economy;
 pub mod flags;
 pub mod lexer;
 pub mod localisation;
@@ -19,6 +20,10 @@ pub use config::GameConfig;
 pub use context::{
     analyze_wars, analyze_wars_with, enrich_report, enrich_with_resolution, CountryInfo,
     WarContext,
+};
+pub use economy::{
+    analyze_economy, analyze_economy_with, EconomyContext, EconomyCountry, EconomyProduct,
+    EconomySummary, ProductStorageInfo,
 };
 pub use flags::{base64_encode, FlagImage, FlagKind, FlagProvider};
 pub use model::*;

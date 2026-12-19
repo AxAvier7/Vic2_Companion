@@ -84,6 +84,98 @@ export interface WarContext {
   save_mod: string | null;
 }
 
+/** Per-country market figures for one product (pieces, not pounds). */
+export interface ProductStorageInfo {
+  totalSupply: number;
+  sold: number;
+  bought: number;
+  exported: number;
+  imported: number;
+  gdp: number;
+  soldDomestic: number;
+  maxDemand: number;
+}
+
+export interface EconomyCountry {
+  tag: string;
+  name: string;
+  government: string;
+  hasFlag: boolean;
+  /** 1-based GDP rank among real countries (unowned provinces excluded). */
+  rank: number;
+  gdp: number;
+  gdpPerCapita: number;
+  gdpPart: number;
+  population: number;
+  employmentRgo: number;
+  employmentFactory: number;
+  workforceRgo: number;
+  workforceFactory: number;
+  unemploymentRgo: number;
+  unemploymentFactory: number;
+  wagesRgo: number;
+  wagesFactory: number;
+  goldIncome: number;
+  totalSupply: number;
+  sold: number;
+  bought: number;
+  exported: number;
+  imported: number;
+  /** Product internal name -> market figures. */
+  storage: Record<string, ProductStorageInfo>;
+}
+
+export interface EconomyProduct {
+  name: string;
+  displayName: string;
+  category: string;
+  color: [number, number, number];
+  basePrice: number;
+  price: number;
+  minPrice: number;
+  maxPrice: number;
+  inflation: number;
+  overproduced: number;
+  supply: number;
+  consumption: number;
+  demand: number;
+  maxDemand: number;
+  actualSupply: number;
+  trend: "UP" | "DOWN" | "";
+  priceChange: number;
+  worldmarketPool: number;
+  actualSoldWorld: number;
+}
+
+export interface EconomySummary {
+  totalGdp: number;
+  totalPopulation: number;
+  totalConsumption: number;
+  totalExport: number;
+  totalImport: number;
+  totalSupply: number;
+  goldIncome: number;
+  worldProductSupply: number;
+  worldProductConsumption: number;
+  worldProductDemand: number;
+  worldProductMaxDemand: number;
+  worldProductActualSupply: number;
+  worldAvgPrice: number;
+  worldAvgBasePrice: number;
+  goodsCount: number;
+  countriesCount: number;
+}
+
+export interface EconomyContext {
+  metadata: SaveMetadata;
+  popCount: number;
+  summary: EconomySummary;
+  countries: EconomyCountry[];
+  products: EconomyProduct[];
+  mods: string[];
+  saveMod: string | null;
+}
+
 /** Paths used by the backend to resolve mods, localisation and flags. */
 export interface GameConfig {
   gameDir: string;

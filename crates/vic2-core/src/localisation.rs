@@ -5,9 +5,9 @@
 //! because the game itself lets the last file win. A mod name for the current
 //! government (`TAG_government`) always wins over the plain `TAG` name.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::lexer::decode_scalar;
 
@@ -85,6 +85,93 @@ pub fn load_country_names(
         names.read_folder(&game.join("localisation"), false);
     }
     names.official
+}
+
+/// Loads arbitrary localisation keys (for example goods names) following the
+/// same precedence as country names: mods first, base game last, only the
+/// first match for each key is kept.
+pub fn load_localisation_values(
+    mods: &[PathBuf],
+    game_dir: Option<&Path>,
+    keys: &[String],
+) -> HashMap<String, String> {
+    let mut wanted: HashSet<String> = keys.iter().cloned().collect();
+    let mut found = HashMap::new();
+    for m in mods {
+        read_folder_values(&m.join("localisation"), true, &mut wanted, &mut found);
+    }
+    if let Some(game) = game_dir {
+        read_folder_values(&game.join("localisation"), false, &mut wanted, &mut found);
+    }
+    found
+}
+
+fn read_folder_values(
+    folder: &Path,
+    newest_file_first: bool,
+    wanted: &mut HashSet<String>,
+    found: &mut HashMap<String, String>,
+) {
+    if wanted.is_empty() {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(folder) else {
+        return;
+    };
+    let mut files: Vec<_> = entries
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_file()
+                && p.extension()
+                    .map(|e| e.to_string_lossy().eq_ignore_ascii_case("csv"))
+                    .unwrap_or(false)
+        })
+        .collect();
+    files.sort_by(|a, b| {
+        let an = a.file_name().unwrap_or_default().to_string_lossy();
+        let bn = b.file_name().unwrap_or_default().to_string_lossy();
+        if newest_file_first {
+            bn.cmp(&an)
+        } else {
+            an.cmp(&bn)
+        }
+    });
+    for file in files {
+        if wanted.is_empty() {
+            break;
+        }
+        let Ok(bytes) = fs::read(&file) else {
+            continue;
+        };
+        for raw_line in bytes.split(|&b| b == b'\n') {
+            let mut line = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
+            if let Some(stripped) = line.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+                line = stripped;
+            }
+            let Some(first_semicolon) = line.iter().position(|&b| b == b';') else {
+                continue;
+            };
+            if first_semicolon < 1 {
+                continue;
+            }
+            let key = decode_scalar(&line[..first_semicolon]);
+            if !wanted.contains(&key) {
+                continue;
+            }
+            let value_start = first_semicolon + 1;
+            let value_end = line[value_start..]
+                .iter()
+                .position(|&b| b == b';')
+                .map(|p| value_start + p)
+                .unwrap_or(line.len());
+            let name = decode_scalar(&line[value_start..value_end])
+                .trim()
+                .to_string();
+            wanted.remove(&key);
+            found.insert(key, name);
+        }
+    }
 }
 
 struct Names {

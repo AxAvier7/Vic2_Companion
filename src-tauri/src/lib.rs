@@ -2,7 +2,7 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 use vic2_core::{
-    analyze_wars_with, FlagProvider, GameConfig, WarContext,
+    analyze_economy_with, analyze_wars_with, EconomyContext, FlagProvider, GameConfig, WarContext,
 };
 
 /// State that survives between Tauri commands. The flag index is expensive to
@@ -40,6 +40,39 @@ fn load_save(
     Ok(context)
 }
 
+/// Reads the economy section of a Victoria II save: world market, country
+/// markets, factories, RGOs and POPs. Hero of this module: `vic2_economy_analyzer`.
+#[tauri::command]
+async fn load_economy(
+    path: String,
+    config: Option<GameConfig>,
+    state: tauri::State<'_, AppState>,
+) -> Result<EconomyContext, String> {
+    let started = Instant::now();
+    let config = config.unwrap_or_default();
+    // Parsing a 50 MB save takes a while; do it off the UI thread.
+    let task_path = path.clone();
+    let (context, resolution) = tauri::async_runtime::spawn_blocking(move || {
+        analyze_economy_with(std::path::Path::new(&task_path), &config)
+    })
+    .await
+    .map_err(|e| format!("El análisis de economía falló: {e}"))?
+    .map_err(|e| format!("No se pudo analizar la economía: {e}"))?;
+    // Keep flags available even if this command is invoked without `load_save`.
+    let provider = FlagProvider::new(&resolution.mods, resolution.game_dir.as_deref());
+    if let Ok(mut guard) = state.flags.lock() {
+        *guard = Some(provider);
+    }
+    eprintln!(
+        "Economy: {} countries, {} products, {} goods in {:.1} ms",
+        context.countries.len(),
+        context.products.len(),
+        context.summary.goods_count,
+        started.elapsed().as_secs_f64() * 1000.0
+    );
+    Ok(context)
+}
+
 /// Returns the flag for a country tag as a `data:` URL (mod flags win over
 /// base game flags; TGA files are converted to PNG on the fly). `None` lets
 /// the frontend fall back to the bundled vanilla flags.
@@ -60,7 +93,12 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![load_save, get_flag, app_version])
+        .invoke_handler(tauri::generate_handler![
+            load_save,
+            load_economy,
+            get_flag,
+            app_version
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Victoria II Companion");
 }

@@ -25,7 +25,7 @@ ui/               frontend Svelte + TypeScript
 baseline/         (ignorado por git) salidas de referencia de las apps Java
 ```
 
-## Estado actual (Fase 1 completa)
+## Estado actual (Fases 1 y 2 completas)
 
 - [x] Tokenizer Rust zero-copy con soporte de comentarios, cadenas y cp1252.
 - [x] Extracción de metadatos (`date`, `player`, `start_date`) y guerras
@@ -49,9 +49,37 @@ baseline/         (ignorado por git) salidas de referencia de las apps Java
       guerra, bajas por bando (tierra/naval) y batallas con líderes y unidades.
 - [x] Ajustes persistentes (carpeta del juego y mods) con diagnóstico de la
       última carga.
-- [ ] Módulo de economía y mercado — Fase 2.
+- [x] **Fase 2 — Economía y mercado** (`crates/vic2-core/src/economy.rs`):
+      puerto de `vic2_economy_analyzer`. Lee `common/goods.txt` (categorías,
+      coste y color; los mods sobreescriben al juego base), parsea en streaming
+      el save (`worldmarket`, países, fábricas, provincias, POPs, RGO y
+      artesanos) y calcula precios, inflación, tendencias, oferta/demanda,
+      consumo, producción vendida, PIB por país y sector, PIB per cápita,
+      empleo/desempleo RGO y fábricas, salarios, ingresos de oro, exportaciones
+      e importaciones. Localiza nombres de países y bienes reutilizando
+      `localisation`.
+- [x] **Paridad económica contra Java** (`baseline/compare-eco.cjs`):
+      `autosave.v2` (vanilla) → 128 países y 48 productos, 0 diferencias;
+      `Hungary1868_03_14.v2` (GFM) → 262 países y 56 productos, únicamente
+      difiere el orden de `JAN`/`KWT` (ambos con PIB 0; Java desempata con un
+      `HashMap` no determinista). Análisis en ~0,36 s (vanilla) y ~1,3 s (GFM).
+- [x] Módulo de economía en la UI: subpestañas **Resumen** (KPIs, mercado
+      mundial, top países por PIB, productos más inflados y mayor consumo),
+      **Países** (buscador, orden por columnas, tabla y detalle con desglose
+      por producto) y **Productos** (filtro por categoría, orden, tabla y
+      detalle con desglose por país y gráficas de barras con uPlot).
 - [ ] Historial/watcher y exportación — Fase 4.
 - [ ] Empaquetado release y medición de tamaño — Fase 5.
+
+### Desviaciones deliberadas respecto a `vic2_economy_analyzer`
+
+- El país sintético `TOT` (provincias sin dueño) no entra en el ranking ni en
+  los totales. Java lo puntúa como nº 1 y lo autoacumula, deformando puestos,
+  `gdpPart` y `actualSupply`.
+- `product.actualSupply` es la suma limpia de lo vendido por cada país (Java la
+  contamina con `TOT` y duplica ventas).
+- `gdpPart` se calcula sobre el PIB total real y los valores `NaN`/`Inf` de
+  Java (p. ej. desempleo sin mano de obra) se emiten como `0`.
 
 ## Desarrollo
 
@@ -73,6 +101,13 @@ cargo run -p vic2-cli -- wars-json "ruta\al\save.v2" --output wars.json
 # Contexto enriquecido (nombres, gobierno, mods, banderas) con un mod GFM
 cargo run -p vic2-cli -- context-json "ruta\Hungary1868_03_14.v2" `
     --mod "D:\...\mod\GFM" --output context.json
+
+# Análisis económico completo (mercado, países, productos, PIB)
+cargo run -p vic2-cli -- economy-json "ruta\autosave.v2" `
+    --game-dir "D:\...\Victoria.II.v3.04.Incl.All.DLCs" --output eco.json
+cargo run -p vic2-cli -- economy-json "ruta\Hungary1868_03_14.v2" `
+    --game-dir "D:\...\Victoria.II.v3.04.Incl.All.DLCs" `
+    --mod "D:\...\Victoria.II.v3.04.Incl.All.DLCs\mod\GFM" --output eco-gfm.json
 
 # Exportar una bandera (convierte TGA a PNG)
 cargo run -p vic2-cli -- flag HUN --mod "D:\...\mod\GFM" --output HUN.png

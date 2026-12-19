@@ -1,11 +1,13 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use vic2_core::{analyze_wars, resolve_mods, FlagProvider, GameConfig, SaveFile};
+use vic2_core::{
+    analyze_economy, analyze_wars, resolve_mods, FlagProvider, GameConfig, SaveFile,
+};
 
 fn print_usage() {
     eprintln!(
-        "Usage:\n  vic2-cli summary <save.v2>\n  vic2-cli wars-json <save.v2> [--output file]\n  vic2-cli context-json <save.v2> [--game-dir dir] [--mod path]... [--output file]\n  vic2-cli flag <TAG> [--game-dir dir] [--mod path]... [--output file.png]"
+        "Usage:\n  vic2-cli summary <save.v2>\n  vic2-cli wars-json <save.v2> [--output file]\n  vic2-cli context-json <save.v2> [--game-dir dir] [--mod path]... [--output file]\n  vic2-cli economy-json <save.v2> [--game-dir dir] [--mod path]... [--output file]\n  vic2-cli flag <TAG> [--game-dir dir] [--mod path]... [--output file.png]"
     );
 }
 
@@ -21,6 +23,7 @@ fn main() -> ExitCode {
         "summary" => run_summary(&rest),
         "wars-json" => run_wars_json(&rest),
         "context-json" => run_context_json(&rest),
+        "economy-json" => run_economy_json(&rest),
         "flag" => run_flag(&rest),
         _ => {
             eprintln!("Unknown command: {cmd}");
@@ -177,6 +180,31 @@ fn run_context_json(args: &[String]) -> ExitCode {
     };
     let elapsed = started.elapsed().as_secs_f64() * 1000.0;
     let json = match serde_json::to_string_pretty(&context) {
+        Ok(j) => j,
+        Err(e) => {
+            eprintln!("Serialization failed: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    write_or_print(&json, opts.output.as_deref(), "json", elapsed)
+}
+
+fn run_economy_json(args: &[String]) -> ExitCode {
+    let opts = parse_options(args);
+    let Some(path) = opts.positional.first() else {
+        eprintln!("Missing save file path");
+        return ExitCode::from(2);
+    };
+    let started = std::time::Instant::now();
+    let context = match analyze_economy(&PathBuf::from(path), &opts.config) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("Could not analyze {path}: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+    let json = match serde_json::to_string(&context) {
         Ok(j) => j,
         Err(e) => {
             eprintln!("Serialization failed: {e}");

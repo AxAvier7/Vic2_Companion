@@ -96,6 +96,12 @@ impl<'a> TokenCursor<'a> {
     }
 
     /// Parses a block assuming the opening `{` has already been consumed.
+    ///
+    /// Anonymous child blocks (for example the entries in
+    /// `employees = { { province_pop_id = { ... } count = 36 } ... }`) are
+    /// stored with an empty key so callers can still walk them. Braces and
+    /// bare values (lists such as `expenses = { 1 2 3 }`) are skipped without
+    /// swallowing tokens from the surrounding block.
     pub fn parse_block(&mut self) -> Block {
         let mut block = Block::default();
         loop {
@@ -103,20 +109,23 @@ impl<'a> TokenCursor<'a> {
                 Token::RBrace | Token::Eof => break,
                 Token::Word(key) => {
                     let key = decode_scalar(key);
-                    // Some blocks may contain bare values; ignore them.
-                    if self.next() != Token::Eq {
+                    if self.peek() != Token::Eq {
                         continue;
                     }
+                    self.next(); // consume '='
                     let value = match self.next() {
                         Token::Word(v) => Value::Scalar(decode_scalar(v)),
                         Token::LBrace => Value::Block(self.parse_block()),
-                        Token::Eq | Token::RBrace => continue,
-                        Token::Eof => break,
+                        Token::RBrace | Token::Eof => break,
+                        Token::Eq => continue,
                     };
                     block.fields.push((key, value));
                 }
-                // Stray tokens: ignore to stay resilient to minor format quirks.
-                _ => {}
+                Token::LBrace => {
+                    let child = self.parse_block();
+                    block.fields.push((String::new(), Value::Block(child)));
+                }
+                Token::Eq => {}
             }
         }
         block
@@ -174,5 +183,57 @@ mod tests {
         let history = block.get_block("history").unwrap();
         assert_eq!(history.fields.len(), 2);
         assert_eq!(history.fields[0].0, "1836.1.1");
+    }
+
+    #[test]
+    fn parses_anonymous_blocks_and_bare_lists() {
+        let src = br#"
+            building = {
+                building = "factory"
+                expenses = { 1.0 2.0 3.0 }
+                employment = {
+                    state_province_id = 5
+                    employees = {
+                        {
+                            province_pop_id = { province_id = 5 index = 0 type = 8 }
+                            count = 2910
+                        }
+                        {
+                            province_pop_id = { province_id = 5 index = 1 type = 8 }
+                            count = 140
+                        }
+                    }
+                }
+                pops_paychecks = 12.5
+            }
+        "#;
+        let mut cur = TokenCursor::new(src);
+        // consume `building = {`
+        assert_eq!(cur.next(), Token::Word(b"building"));
+        assert_eq!(cur.next(), Token::Eq);
+        assert_eq!(cur.next(), Token::LBrace);
+        let block = cur.parse_block();
+        assert_eq!(block.get_scalar("building"), Some("factory"));
+        assert_eq!(block.get_scalar("pops_paychecks"), Some("12.5"));
+        let employment = block.get_block("employment").unwrap();
+        assert_eq!(employment.get_scalar("state_province_id"), Some("5"));
+        let employees = employment.get_block("employees").unwrap();
+        let entries: Vec<&Block> = employees
+            .fields
+            .iter()
+            .filter_map(|(k, v)| {
+                if k.is_empty() {
+                    if let Value::Block(b) = v {
+                        return Some(b);
+                    }
+                }
+                None
+            })
+            .collect();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].get_scalar("count"), Some("2910"));
+        assert_eq!(entries[1].get_scalar("count"), Some("140"));
+        let pop_id = entries[0].get_block("province_pop_id").unwrap();
+        assert_eq!(pop_id.get_scalar("type"), Some("8"));
     }
 }
