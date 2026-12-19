@@ -86,6 +86,8 @@ watcher solo funcionan en la app Tauri.
 3. **Resumen / Guerras / Economía**
    - Explora guerras, países, productos y gráficas. Los productos muestran el
      icono de la hoja del mod/juego (con swatch de color si faltara).
+   - Pulsa **Esc** o **Backspace** (fuera de un campo de texto) para volver a
+     la pestaña anterior.
    - Usa **Exportar** para JSON/CSV y **PNG** en la gráfica Top 10 países.
 4. **Historial**
    - Cada análisis se guarda como snapshot (si está activado).

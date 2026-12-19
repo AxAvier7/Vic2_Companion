@@ -22,9 +22,53 @@
 
   type Tab = "overview" | "wars" | "economy" | "history" | "settings";
 
+  const MAX_TAB_HISTORY = 50;
   const LAST_SAVE_KEY = "vic2-companion.lastSave";
 
   let tab: Tab = $state("overview");
+  let tabHistory: Tab[] = [];
+
+  function selectTab(next: Tab) {
+    if (next === tab) return;
+    tabHistory.push(tab);
+    if (tabHistory.length > MAX_TAB_HISTORY) tabHistory.shift();
+    tab = next;
+  }
+
+  function isEditableTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    const tag = target.tagName.toLowerCase();
+    return (
+      tag === "input" ||
+      tag === "textarea" ||
+      tag === "select" ||
+      target.isContentEditable
+    );
+  }
+
+  function goBackTab(): boolean {
+    const previous = tabHistory.pop();
+    if (previous) {
+      tab = previous;
+      return true;
+    }
+    if (tab !== "overview") {
+      tab = "overview";
+      return true;
+    }
+    return false;
+  }
+
+  function onWindowKeydown(event: KeyboardEvent) {
+    if (event.defaultPrevented) return;
+    if (event.key !== "Escape" && event.key !== "Backspace") return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    // Let text fields handle Backspace/Escape normally; only navigate when no
+    // editable control has focus.
+    if (isEditableTarget(event.target)) return;
+    if (goBackTab()) event.preventDefault();
+  }
+
   let savePath = $state("");
   let loading = $state(false);
   let error = $state("");
@@ -231,6 +275,8 @@
   }
 </script>
 
+<svelte:window onkeydown={onWindowKeydown} />
+
 <main>
   <header>
     <div class="brand">
@@ -263,11 +309,11 @@
   {/if}
 
   <nav>
-    <button class:active={tab === "overview"} onclick={() => (tab = "overview")}>Resumen</button>
-    <button class:active={tab === "wars"} onclick={() => (tab = "wars")}>Guerras</button>
-    <button class:active={tab === "economy"} onclick={() => (tab = "economy")}>Economía</button>
-    <button class:active={tab === "history"} onclick={() => (tab = "history")}>Historial</button>
-    <button class:active={tab === "settings"} onclick={() => (tab = "settings")}>Ajustes</button>
+    <button class:active={tab === "overview"} onclick={() => selectTab("overview")}>Resumen</button>
+    <button class:active={tab === "wars"} onclick={() => selectTab("wars")}>Guerras</button>
+    <button class:active={tab === "economy"} onclick={() => selectTab("economy")}>Economía</button>
+    <button class:active={tab === "history"} onclick={() => selectTab("history")}>Historial</button>
+    <button class:active={tab === "settings"} onclick={() => selectTab("settings")}>Ajustes</button>
     {#if context}
       <span class="context-hint muted">
         <Flag tag={context.metadata.player} />
@@ -279,7 +325,7 @@
   <section class="content">
     {#if tab === "overview"}
       {#if context}
-        <OverviewTab {context} onOpenWars={() => (tab = "wars")} />
+        <OverviewTab {context} onOpenWars={() => selectTab("wars")} />
       {:else}
         <div class="empty">
           <h2>Sin savegame cargado</h2>
