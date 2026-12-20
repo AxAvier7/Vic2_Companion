@@ -165,6 +165,65 @@ impl LineageStore {
         Ok(data)
     }
 
+    /// Assigns `predecessor_tag` to every save where the anchor tag is absent,
+    /// the predecessor is present and no valid predecessor is already stored.
+    /// Saves conflicting with another lineage are skipped. Returns the number
+    /// of snapshots updated.
+    pub fn fill_predecessor(
+        &self,
+        history: &HistoryStore,
+        anchor_tag: &str,
+        predecessor_tag: &str,
+    ) -> io::Result<usize> {
+        let (snapshots, _, _) = select_evolution_snapshots(history)?;
+        let mut data = self.load()?;
+        let anchor = anchor_tag.trim().to_ascii_uppercase();
+        let predecessor = predecessor_tag.trim().to_ascii_uppercase();
+        if anchor.is_empty() || predecessor.is_empty() {
+            return Err(invalid("Indica el tag actual y el predecesor."));
+        }
+        if predecessor == anchor {
+            return Err(invalid(format!(
+                "El predecesor debe tener un tag distinto al actual ({anchor})."
+            )));
+        }
+        let mut changed = 0usize;
+        for snapshot in &snapshots {
+            let raw = economy_tags(snapshot);
+            if raw.contains(&anchor) || !raw.contains(&predecessor) {
+                continue;
+            }
+            let existing = data
+                .lineage(&anchor)
+                .and_then(|l| l.predecessors.get(&snapshot.id))
+                .cloned();
+            if let Some(tag) = existing {
+                if tag != anchor && tag != predecessor && raw.contains(&tag) {
+                    // Keep an explicit valid predecessor assigned in this save.
+                    continue;
+                }
+                if tag == predecessor {
+                    continue;
+                }
+            }
+            if apply_predecessor(
+                history,
+                &mut data,
+                &anchor,
+                &snapshot.id,
+                Some(&predecessor),
+            )
+            .is_ok()
+            {
+                changed += 1;
+            }
+        }
+        if changed > 0 {
+            self.save(&data)?;
+        }
+        Ok(changed)
+    }
+
     /// Removes every predecessor link of one anchor lineage.
     pub fn clear_lineage(&self, anchor_tag: &str) -> io::Result<LineageData> {
         let mut data = self.load()?;
@@ -231,12 +290,71 @@ fn economy_tags(snapshot: &Snapshot) -> BTreeSet<String> {
         .unwrap_or_default()
 }
 
+/// Checks that `predecessor` can represent `anchor` in one snapshot:
+/// - the anchor tag must be absent from that snapshot,
+/// - the predecessor must exist in it and differ from the anchor,
+/// - the raw predecessor tag cannot already be claimed by another lineage
+///   (either because that lineage's anchor is present, or because its stored
+///   predecessor claims it in a save lacking its own anchor).
+fn validate_predecessor_assignment(
+    data: &LineageData,
+    snapshot: &Snapshot,
+    anchor: &str,
+    predecessor: &str,
+) -> io::Result<()> {
+    let Some(eco) = snapshot.economy.as_ref() else {
+        return Err(invalid(
+            "Ese snapshot no tiene análisis económico; no se puede asignar un predecesor.",
+        ));
+    };
+    if !eco.countries.iter().any(|c| c.tag == predecessor) {
+        return Err(invalid(format!(
+            "El país {predecessor} no está presente en esa save."
+        )));
+    }
+    let raw_tags = economy_tags(snapshot);
+    if raw_tags.contains(anchor) {
+        return Err(invalid(format!(
+            "El tag {anchor} de esa save ya existe en la propia save; no se puede elegir predecesor ahí. Elige una save donde falte {anchor}."
+        )));
+    }
+
+    for other in &data.lineages {
+        if other.anchor_tag == anchor || other.predecessors.is_empty() {
+            continue;
+        }
+        if other.anchor_tag == predecessor {
+            // The predecessor exists in this save, so this other lineage's
+            // anchor is present and represents itself (its own stored link is
+            // ignored): the raw tag cannot be taken by another lineage.
+            return Err(invalid(format!(
+                "El tag {predecessor} de esa save pertenece al linaje de {predecessor}; no puede ser predecesor de {anchor}."
+            )));
+        }
+        if other
+            .predecessors
+            .get(&snapshot.id)
+            .is_some_and(|p| p == predecessor)
+            && !raw_tags.contains(&other.anchor_tag)
+        {
+            // The other lineage's anchor is absent, so its valid stored
+            // predecessor claims this raw tag in this save.
+            return Err(invalid(format!(
+                "El país {predecessor} de esa save ya está asignado como predecesor de {}.",
+                other.anchor_tag
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Applies a predecessor change to an in-memory data set, enforcing:
 /// - one predecessor per lineage/snapshot (map key),
+/// - a predecessor can only be assigned when the current anchor tag is absent
+///   from that snapshot,
 /// - the predecessor exists in that snapshot's economy and differs from the
 ///   current tag,
-/// - a raw tag in a snapshot cannot be claimed by two lineages that would be
-///   aggregated together.
+/// - a raw tag in a snapshot cannot be effectively claimed by two lineages.
 pub fn apply_predecessor(
     history: &HistoryStore,
     data: &mut LineageData,
@@ -266,49 +384,7 @@ pub fn apply_predecessor(
                 )));
             }
             let snapshot = history.get(snapshot_id)?;
-            let Some(eco) = snapshot.economy.as_ref() else {
-                return Err(invalid(
-                    "Ese snapshot no tiene análisis económico; no se puede asignar un predecesor.",
-                ));
-            };
-            if !eco.countries.iter().any(|c| c.tag == predecessor) {
-                return Err(invalid(format!(
-                    "El país {predecessor} no está presente en esa save."
-                )));
-            }
-            let raw_tags = economy_tags(&snapshot);
-
-            // Validate against the other lineages before mutating.
-            for other in &data.lineages {
-                if other.anchor_tag == anchor || other.predecessors.is_empty() {
-                    continue;
-                }
-                if other
-                    .predecessors
-                    .get(snapshot_id)
-                    .is_some_and(|p| p == &predecessor)
-                {
-                    return Err(invalid(format!(
-                        "El país {predecessor} de esa save ya está asignado como predecesor de {}.",
-                        other.anchor_tag
-                    )));
-                }
-                if other.anchor_tag == predecessor {
-                    // Another lineage may only yield this raw tag if it has a
-                    // valid predecessor of its own in this save; otherwise it
-                    // counts its own tag and would collide with this link.
-                    let other_effective_pred = other
-                        .predecessors
-                        .get(snapshot_id)
-                        .filter(|p| *p != &other.anchor_tag && raw_tags.contains(*p));
-                    if other_effective_pred.is_none() && raw_tags.contains(&predecessor) {
-                        return Err(invalid(format!(
-                            "El tag {predecessor} de esa save pertenece al linaje de {predecessor}; no puede ser predecesor de {anchor}."
-                        )));
-                    }
-                }
-            }
-
+            validate_predecessor_assignment(data, &snapshot, &anchor, &predecessor)?;
             let entry = match data.lineages.iter_mut().find(|l| l.anchor_tag == anchor) {
                 Some(lineage) => lineage,
                 None => {
@@ -324,30 +400,6 @@ pub fn apply_predecessor(
                 .insert(snapshot_id.to_string(), predecessor);
         }
         None => {
-            let had = data.lineages.iter().any(|lineage| {
-                lineage.anchor_tag == anchor && lineage.predecessors.contains_key(snapshot_id)
-            });
-            if had {
-                let snapshot = history.get(snapshot_id)?;
-                let raw_tags = economy_tags(&snapshot);
-                if raw_tags.contains(&anchor) {
-                    for other in &data.lineages {
-                        if other.anchor_tag == anchor {
-                            continue;
-                        }
-                        if other
-                            .predecessors
-                            .get(snapshot_id)
-                            .is_some_and(|p| p == &anchor)
-                        {
-                            return Err(invalid(format!(
-                                "El tag {anchor} de esa save está asignado como predecesor de {}; quita primero ese vínculo antes de dejar {anchor} sin predecesor.",
-                                other.anchor_tag
-                            )));
-                        }
-                    }
-                }
-            }
             if let Some(lineage) = data.lineages.iter_mut().find(|l| l.anchor_tag == anchor) {
                 lineage.predecessors.remove(snapshot_id);
             }
@@ -398,31 +450,24 @@ pub fn resolve_snapshot(
     }
     let raw_tags = economy_tags(snapshot);
 
-    // Intended effective raw tag per active lineage anchor.
+    // Intended effective raw tag per active lineage anchor. When the anchor
+    // tag already exists in this snapshot, it represents itself and any stored
+    // predecessor is ignored (predecessors are only for saves lacking it).
     let mut effective: BTreeMap<String, Option<String>> = BTreeMap::new();
-    let mut superseded: BTreeSet<String> = BTreeSet::new();
     for anchor in &active {
         let Some(lineage) = data.lineage(anchor) else {
             continue;
         };
+        if raw_tags.contains(anchor) {
+            effective.insert(anchor.clone(), Some(anchor.clone()));
+            continue;
+        }
         let pred = lineage
             .predecessors
             .get(&snapshot.id)
-            .filter(|p| p.as_str() != anchor.as_str() && raw_tags.contains(p.as_str()));
-        match pred {
-            Some(pred) => {
-                effective.insert(anchor.clone(), Some(pred.clone()));
-                if raw_tags.contains(anchor) {
-                    // Both the current tag and the chosen predecessor exist:
-                    // only the predecessor represents the lineage here.
-                    superseded.insert(anchor.clone());
-                }
-            }
-            None => {
-                let current = raw_tags.contains(anchor).then(|| anchor.clone());
-                effective.insert(anchor.clone(), current);
-            }
-        }
+            .filter(|p| p.as_str() != anchor.as_str() && raw_tags.contains(p.as_str()))
+            .cloned();
+        effective.insert(anchor.clone(), pred);
     }
 
     // Raw tag -> claiming anchor. Self claims first so a country's own lineage
@@ -456,8 +501,6 @@ pub fn resolve_snapshot(
                 lineage: Some(target.clone()),
                 country,
             });
-        } else if superseded.contains(&c.tag) {
-            // Raw anchor excluded because the chosen predecessor replaces it.
         } else {
             out.push(ResolvedCountry {
                 tag: c.tag.clone(),
@@ -494,6 +537,9 @@ pub fn effective_tag_for(
 ) -> Option<String> {
     let anchor = anchor.trim().to_ascii_uppercase();
     let raw = economy_tags(snapshot);
+    if raw.contains(&anchor) {
+        return Some(anchor);
+    }
     if let Some(lineage) = lineages.lineage(&anchor) {
         if let Some(pred) = lineage.predecessors.get(&snapshot.id) {
             if pred != &anchor && raw.contains(pred) {
@@ -501,7 +547,7 @@ pub fn effective_tag_for(
             }
         }
     }
-    raw.contains(&anchor).then_some(anchor)
+    None
 }
 
 // ---------------------------------------------------------------------------
@@ -539,10 +585,25 @@ pub struct LineageSnapshotView {
     pub anchor_present: bool,
     pub anchor_name: String,
     pub assigned_predecessor: Option<String>,
+    /// Stored link that cannot be used (anchor present or predecessor missing).
+    #[serde(default)]
+    pub ignored_predecessor: Option<String>,
     pub effective_tag: Option<String>,
-    pub coexists: bool,
+    /// False when the current anchor tag exists in this save.
+    #[serde(default)]
+    pub can_assign: bool,
     pub suggestions: Vec<LineageSuggestion>,
     pub countries: Vec<LineageCountryOption>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LineageFillOption {
+    pub tag: String,
+    pub name: String,
+    /// Saves where this predecessor can be assigned without replacing an
+    /// explicit one and without conflicting with another lineage.
+    pub snapshot_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -558,6 +619,10 @@ pub struct LineageView {
     pub warnings: Vec<String>,
     /// Historical names observed per raw tag in the timeline (for searching).
     pub aliases: BTreeMap<String, Vec<String>>,
+    /// Predecessor tags already used in this lineage that can be extended to
+    /// other compatible saves in one action.
+    #[serde(default)]
+    pub fill_options: Vec<LineageFillOption>,
 }
 
 fn push_name(map: &mut BTreeMap<String, Vec<String>>, tag: &str, name: &str) {
@@ -724,6 +789,7 @@ fn suggestions_for(
     anchor: &str,
     anchor_names: &[String],
     raw_aliases: &BTreeMap<String, Vec<String>>,
+    known_predecessors: &[String],
     excluded: &BTreeSet<String>,
 ) -> Vec<LineageSuggestion> {
     let snapshot = &snapshots[index];
@@ -751,6 +817,10 @@ fn suggestions_for(
         }
         let mut score = 0.0f64;
         let mut reasons: Vec<String> = Vec::new();
+        let reused = known_predecessors.iter().any(|p| p == tag);
+        if reused {
+            score += 45.0;
+        }
 
         // 1. Player tag changes between consecutive saves / same player tag.
         if snapshot_player == tag {
@@ -835,6 +905,12 @@ fn suggestions_for(
             }
         }
 
+        if reused {
+            reasons.insert(
+                0,
+                "Ya se usó como predecesor de este linaje en otra save".to_string(),
+            );
+        }
         if score > 0.0 && !reasons.is_empty() {
             out.push(LineageSuggestion {
                 tag: tag.to_string(),
@@ -940,27 +1016,27 @@ pub fn lineage_view(
             .unwrap_or_else(|| anchor.clone());
 
         let stored = stored_missing.predecessors.get(&snapshot.id).cloned();
-        if let Some(tag) = &stored {
-            if !raw_tags.contains(tag) {
+        let mut assigned = None;
+        let mut ignored = None;
+        if let Some(tag) = stored {
+            if anchor_present {
+                warnings.push(format!(
+                    "{}: el tag actual {anchor} ya existe en esta save; no se permite elegir predecesor y el vínculo guardado {tag} se ignora.",
+                    snapshot.game_date
+                ));
+                ignored = Some(tag);
+            } else if tag == anchor || !raw_tags.contains(&tag) {
                 warnings.push(format!(
                     "{}: el predecesor guardado {tag} no existe en esa save; se ignora.",
                     snapshot.game_date
                 ));
+                ignored = Some(tag);
+            } else {
+                assigned = Some(tag);
             }
         }
-        let assigned = stored
-            .clone()
-            .filter(|tag| tag != &anchor && raw_tags.contains(tag));
+        let can_assign = !anchor_present;
         let effective = effective_tag_for(snapshot, &data, &anchor);
-        let coexists = assigned.is_some() && anchor_present;
-        if let Some(pred) = &assigned {
-            if coexists {
-                warnings.push(format!(
-                    "{}: {anchor} y {pred} coexisten en la save; se cuenta solo {pred} para el linaje (sin sumar).",
-                    snapshot.game_date
-                ));
-            }
-        }
 
         // Raw tags claimed by other lineages cannot be picked for this one.
         let mut excluded: BTreeSet<String> = BTreeSet::new();
@@ -998,14 +1074,19 @@ pub fn lineage_view(
                 .then_with(|| a.tag.cmp(&b.tag))
         });
 
-        let suggestions = suggestions_for(
-            &snapshots,
-            index,
-            &anchor,
-            &anchor_names,
-            &raw_aliases,
-            &excluded,
-        );
+        let suggestions = if can_assign {
+            suggestions_for(
+                &snapshots,
+                index,
+                &anchor,
+                &anchor_names,
+                &raw_aliases,
+                &previous_tags,
+                &excluded,
+            )
+        } else {
+            Vec::new()
+        };
 
         snapshot_views.push(LineageSnapshotView {
             snapshot_id: snapshot.id.clone(),
@@ -1015,11 +1096,50 @@ pub fn lineage_view(
             anchor_present,
             anchor_name: anchor_country_name,
             assigned_predecessor: assigned,
+            ignored_predecessor: ignored,
             effective_tag: effective,
-            coexists,
+            can_assign,
             suggestions,
             countries,
         });
+    }
+
+    // Predecessor tags already picked in this lineage that can be extended to
+    // other saves lacking the anchor tag.
+    let mut fill_options = Vec::new();
+    if !previous_tags.is_empty() {
+        for tag in &previous_tags {
+            let mut snapshot_ids = Vec::new();
+            for snapshot in &snapshots {
+                let Some(_) = snapshot.economy.as_ref() else {
+                    continue;
+                };
+                let raw_tags = economy_tags(snapshot);
+                if raw_tags.contains(&anchor) || !raw_tags.contains(tag) {
+                    continue;
+                }
+                let existing = stored_missing.predecessors.get(&snapshot.id);
+                if let Some(current) = existing {
+                    if current == tag {
+                        continue;
+                    }
+                    if current != &anchor && raw_tags.contains(current) {
+                        // Preserve an explicit different predecessor.
+                        continue;
+                    }
+                }
+                if validate_predecessor_assignment(&data, snapshot, &anchor, tag).is_ok() {
+                    snapshot_ids.push(snapshot.id.clone());
+                }
+            }
+            if !snapshot_ids.is_empty() {
+                fill_options.push(LineageFillOption {
+                    tag: tag.clone(),
+                    name: latest_name(&raw_aliases, tag),
+                    snapshot_ids,
+                });
+            }
+        }
     }
 
     Ok(LineageView {
@@ -1032,6 +1152,7 @@ pub fn lineage_view(
         snapshots: snapshot_views,
         warnings,
         aliases: raw_aliases,
+        fill_options,
     })
 }
 
@@ -1147,10 +1268,7 @@ mod tests {
                     "s1",
                     "1840.1.1",
                     "PRU",
-                    vec![
-                        country("PRU", "Prusia", 100.0, 100, 2),
-                        country("GER", "Alemania", 0.0, 0, 0),
-                    ],
+                    vec![country("PRU", "Prusia", 100.0, 100, 2)],
                 ),
                 snapshot(
                     "s2",
@@ -1199,9 +1317,9 @@ mod tests {
     }
 
     #[test]
-    fn coexistence_counts_only_the_chosen_tag() {
+    fn anchor_present_blocks_predecessors_and_ignores_stored_links() {
         let (root, history) = store_with_snapshots(
-            "resolve",
+            "anchor_present",
             vec![
                 snapshot(
                     "s1",
@@ -1228,40 +1346,39 @@ mod tests {
         };
         let s1 = history.get("s1").unwrap();
         let resolved = resolve_snapshot(&s1, Some(&lineages));
-        // GER and PRU coexist, but only PRU represents the GER lineage.
-        assert_eq!(resolved.len(), 1);
-        assert_eq!(resolved[0].tag, "GER");
-        assert_eq!(resolved[0].original_tag, "PRU");
-        assert_eq!(resolved[0].country.gdp, 100.0);
+        // GER exists in s1, so it self-represents and PRU stays independent.
+        assert_eq!(resolved.len(), 2);
+        let ger = resolved.iter().find(|r| r.tag == "GER").unwrap();
+        assert_eq!(ger.original_tag, "GER");
+        assert_eq!(ger.country.gdp, 50.0);
+        let pru = resolved.iter().find(|r| r.tag == "PRU").unwrap();
+        assert_eq!(pru.original_tag, "PRU");
 
-        // A same-tag chain can be shared: raw tag is claimed at most once.
-        let _s2 = history.get("s2").unwrap();
-        let chain = LineageData {
-            lineages: vec![
-                Lineage {
-                    anchor_tag: "GER".to_string(),
-                    predecessors: BTreeMap::from([("s2".to_string(), "PRU".to_string())]),
-                },
-                Lineage {
-                    anchor_tag: "PRU".to_string(),
-                    predecessors: BTreeMap::from([("s2".to_string(), "OLD".to_string())]),
-                },
-            ],
-        };
-        let _ = chain;
+        let store = LineageStore::new(root.join("lineages.json"));
+        let err = store
+            .set_predecessor(&history, "GER", "s1", Some("PRU"))
+            .unwrap_err();
+        assert!(err.to_string().contains("ya existe"));
+
         let view = lineage_view(&history, &lineages, Some("GER")).unwrap();
         assert!(view.has_links);
         assert_eq!(view.previous_tags, vec!["PRU".to_string()]);
-        assert!(view.snapshots[0].coexists);
+        let first = &view.snapshots[0];
+        assert!(first.anchor_present);
+        assert!(!first.can_assign);
+        assert_eq!(first.assigned_predecessor, None);
+        assert_eq!(first.ignored_predecessor.as_deref(), Some("PRU"));
+        assert_eq!(first.effective_tag.as_deref(), Some("GER"));
+        assert!(first.suggestions.is_empty());
         assert!(view
             .warnings
             .iter()
-            .any(|w| w.contains("coexisten") && w.contains("sin sumar")));
-        assert_eq!(view.snapshots[0].effective_tag.as_deref(), Some("PRU"));
+            .any(|w| w.contains("ya existe") && w.contains("ignora")));
+        assert!(!view.snapshots[1].can_assign);
         assert_eq!(view.snapshots[1].effective_tag.as_deref(), Some("GER"));
-        // Free selector includes every country of the save.
-        assert!(view.snapshots[0].countries.iter().any(|c| c.tag == "GER"));
-        assert!(view.snapshots[0].countries.iter().any(|c| c.tag == "PRU"));
+        // Free selector still lists every country of the save.
+        assert!(first.countries.iter().any(|c| c.tag == "GER"));
+        assert!(first.countries.iter().any(|c| c.tag == "PRU"));
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1301,7 +1418,86 @@ mod tests {
             .any(|r| r.contains("ausente en la siguiente")));
         assert!(pru.reasons.iter().any(|r| r.contains("Tamaño continuo")));
         assert!(pru.score > 100.0);
+        assert!(first.can_assign);
         assert!(first.suggestions.iter().all(|s| s.tag != "GER"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn suggests_previously_used_predecessor_and_fills_compatible_saves() {
+        let (root, history) = store_with_snapshots(
+            "fill",
+            vec![
+                snapshot(
+                    "s1",
+                    "1840.1.1",
+                    "PRU",
+                    vec![
+                        country("PRU", "Prusia", 100.0, 100, 2),
+                        country("BAV", "Baviera", 10.0, 20, 1),
+                    ],
+                ),
+                snapshot(
+                    "s2",
+                    "1850.1.1",
+                    "PRU",
+                    vec![
+                        country("PRU", "Prusia", 120.0, 110, 2),
+                        country("BAV", "Baviera", 12.0, 22, 1),
+                    ],
+                ),
+                snapshot(
+                    "s3",
+                    "1860.1.1",
+                    "GER",
+                    vec![
+                        country("GER", "Alemania", 200.0, 200, 4),
+                        country("PRU", "Prusia", 30.0, 40, 1),
+                    ],
+                ),
+            ],
+        );
+        let store = LineageStore::new(root.join("lineages.json"));
+        store
+            .set_predecessor(&history, "GER", "s1", Some("PRU"))
+            .unwrap();
+        let view = store.view(&history, Some("GER")).unwrap();
+        let s2 = &view.snapshots[1];
+        assert!(s2.can_assign);
+        assert_eq!(s2.assigned_predecessor, None);
+        let reused = s2
+            .suggestions
+            .iter()
+            .find(|s| s.tag == "PRU")
+            .expect("reused predecessor suggested");
+        assert!(reused
+            .reasons
+            .iter()
+            .any(|r| r.contains("Ya se usó como predecesor")));
+        let fill = view
+            .fill_options
+            .iter()
+            .find(|o| o.tag == "PRU")
+            .expect("fill option for reused predecessor");
+        assert_eq!(fill.name, "Prusia");
+        assert_eq!(fill.snapshot_ids, vec!["s2".to_string()]);
+
+        let applied = store.fill_predecessor(&history, "GER", "PRU").unwrap();
+        assert_eq!(applied, 1);
+        let view = store.view(&history, Some("GER")).unwrap();
+        assert!(view.fill_options.is_empty());
+        assert_eq!(
+            view.snapshots[0].assigned_predecessor.as_deref(),
+            Some("PRU")
+        );
+        assert_eq!(
+            view.snapshots[1].assigned_predecessor.as_deref(),
+            Some("PRU")
+        );
+        // The save where the anchor tag exists is never assigned a predecessor.
+        assert!(!view.snapshots[2].can_assign);
+        assert_eq!(view.snapshots[2].assigned_predecessor, None);
+        assert_eq!(store.fill_predecessor(&history, "GER", "PRU").unwrap(), 0);
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1313,7 +1509,6 @@ mod tests {
             "PRU",
             vec![
                 country("PRU", "Prusia", 100.0, 100, 2),
-                country("GER", "Alemania", 50.0, 50, 1),
                 country("FRA", "Francia", 80.0, 90, 2),
             ],
         );
@@ -1363,7 +1558,6 @@ mod tests {
                     "PRU",
                     vec![
                         country("PRU", "Prusia", 100.0, 100, 2),
-                        country("GER", "Alemania", 50.0, 50, 1),
                         country("FRA", "Francia", 80.0, 90, 2),
                     ],
                 ),
@@ -1413,7 +1607,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_clearing_a_link_still_used_by_another_lineage() {
+    fn rejects_duplicate_predecessor_claims_and_clears_links() {
         let (root, history) = store_with_snapshots(
             "clear",
             vec![snapshot(
@@ -1422,8 +1616,7 @@ mod tests {
                 "PRU",
                 vec![
                     country("PRU", "Prusia", 100.0, 100, 2),
-                    country("GER", "Alemania", 50.0, 50, 1),
-                    country("FRA", "Francia", 80.0, 90, 2),
+                    country("BAV", "Baviera", 10.0, 20, 1),
                 ],
             )],
         );
@@ -1431,16 +1624,69 @@ mod tests {
         store
             .set_predecessor(&history, "GER", "s1", Some("PRU"))
             .unwrap();
-        store
-            .set_predecessor(&history, "FRA", "s1", Some("GER"))
-            .unwrap();
         let err = store
-            .set_predecessor(&history, "GER", "s1", None)
+            .set_predecessor(&history, "XYZ", "s1", Some("PRU"))
             .unwrap_err();
-        assert!(err.to_string().contains("predecesor de FRA"));
-        store.set_predecessor(&history, "FRA", "s1", None).unwrap();
+        assert!(err.to_string().contains("predecesor de GER"));
         let cleared = store.set_predecessor(&history, "GER", "s1", None).unwrap();
         assert!(cleared.lineages.is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn present_other_anchor_ignores_its_link_but_blocks_stealing_its_tag() {
+        let (root, history) = store_with_snapshots(
+            "conflict_rules",
+            vec![
+                snapshot(
+                    "s0",
+                    "1830.1.1",
+                    "XXX",
+                    vec![country("XXX", "Equis", 10.0, 10, 1)],
+                ),
+                snapshot(
+                    "s1",
+                    "1840.1.1",
+                    "PRU",
+                    vec![
+                        country("PRU", "Prusia", 100.0, 100, 2),
+                        country("BAV", "Baviera", 10.0, 20, 1),
+                    ],
+                ),
+            ],
+        );
+        // BAV lineage has a stored predecessor PRU, but BAV itself is present
+        // in s1, so that stored link is ignored and PRU is free there.
+        let mut data = LineageData::default();
+        data.lineages.push(Lineage {
+            anchor_tag: "BAV".to_string(),
+            predecessors: BTreeMap::from([("s1".to_string(), "PRU".to_string())]),
+        });
+        let store = LineageStore::new(root.join("lineages.json"));
+        store.save(&data).unwrap();
+        store
+            .set_predecessor(&history, "GER", "s1", Some("PRU"))
+            .unwrap();
+        let resolved = resolve_snapshot(&history.get("s1").unwrap(), Some(&store.load().unwrap()));
+        let ger = resolved
+            .iter()
+            .find(|r| r.tag == "GER")
+            .expect("GER resolved");
+        assert_eq!(ger.original_tag, "PRU");
+        let bav = resolved.iter().find(|r| r.tag == "BAV").expect("BAV self");
+        assert_eq!(bav.original_tag, "BAV");
+
+        // A lineage anchored at PRU itself is active (it has a link in s0);
+        // in s1 PRU exists, so it self-represents and cannot be stolen.
+        store.clear_lineage("GER").unwrap();
+        store.clear_lineage("BAV").unwrap();
+        store
+            .set_predecessor(&history, "PRU", "s0", Some("XXX"))
+            .unwrap();
+        let err = store
+            .set_predecessor(&history, "GER", "s1", Some("PRU"))
+            .unwrap_err();
+        assert!(err.to_string().contains("pertenece al linaje de PRU"));
         let _ = fs::remove_dir_all(&root);
     }
 }

@@ -484,6 +484,43 @@ async fn lineage_clear(
     .map_err(|e| format!("La limpieza del linaje falló: {e}"))?
 }
 
+/// Extends an already used predecessor tag to every other compatible save
+/// lacking the current anchor tag, returning how many snapshots changed.
+#[tauri::command(rename_all = "camelCase")]
+async fn lineage_fill(
+    anchor_tag: String,
+    predecessor_tag: String,
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<LineageFillResult, String> {
+    let store = history_store(&app)?;
+    let lineage_store = lineage_store(&app)?;
+    let history = state.history_arc();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = history
+            .lock()
+            .map_err(|_| "El estado del historial está bloqueado.".to_string())?;
+        let applied = lineage_store
+            .fill_predecessor(&store, &anchor_tag, &predecessor_tag)
+            .map_err(|e| format!("No se pudo extender el predecesor: {e}"))?;
+        let lineages = lineage_store
+            .load()
+            .map_err(|e| format!("No se pudieron leer los linajes: {e}"))?;
+        let view = lineage_view(&store, &lineages, Some(&anchor_tag))
+            .map_err(|e| format!("No se pudo actualizar el linaje: {e}"))?;
+        Ok(LineageFillResult { applied, view })
+    })
+    .await
+    .map_err(|e| format!("La extensión del linaje falló: {e}"))?
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LineageFillResult {
+    applied: usize,
+    view: LineageView,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ExportResult {
@@ -1125,6 +1162,7 @@ pub fn run() {
             lineage_get,
             lineage_set,
             lineage_clear,
+            lineage_fill,
             save_png_file,
             start_save_watch,
             stop_save_watch,

@@ -543,10 +543,17 @@ export interface LineageSnapshotView {
   anchorPresent: boolean;
   anchorName: string;
   assignedPredecessor: string | null;
+  ignoredPredecessor?: string | null;
   effectiveTag: string | null;
-  coexists: boolean;
+  canAssign: boolean;
   suggestions: LineageSuggestion[];
   countries: LineageCountryOption[];
+}
+
+export interface LineageFillOption {
+  tag: string;
+  name: string;
+  snapshotIds: string[];
 }
 
 export interface LineageView {
@@ -559,6 +566,12 @@ export interface LineageView {
   snapshots: LineageSnapshotView[];
   warnings: string[];
   aliases: Record<string, string[]>;
+  fillOptions?: LineageFillOption[];
+}
+
+export interface LineageFillResult {
+  applied: number;
+  view: LineageView;
 }
 
 export interface FolderSaveOutcome {

@@ -27,6 +27,8 @@
     FolderScanReport,
     GameConfig,
     LineageCountryOption,
+    LineageFillOption,
+    LineageFillResult,
     LineageSnapshotView,
     LineageView,
     NumSeries,
@@ -133,6 +135,7 @@
   let lineageRequest = 0;
   let lineageBusy = $state("");
   let lineageNotice = $state("");
+  let lineageOpen = $state(false);
   let lineagePickOpen = $state<Record<string, boolean>>({});
   let lineagePickQuery = $state<Record<string, string>>({});
   let lineagePickTag = $state<Record<string, string>>({});
@@ -885,6 +888,33 @@
     }
   }
 
+  async function extendLineagePredecessor(
+    anchorTag: string,
+    option: LineageFillOption,
+  ) {
+    if (!desktop || lineageBusy) return;
+    lineageBusy = `fill:${option.tag}`;
+    lineageError = "";
+    lineageNotice = "";
+    try {
+      const result = await invoke<LineageFillResult>("lineage_fill", {
+        anchorTag,
+        predecessorTag: option.tag,
+      });
+      lineage = result.view;
+      lineageNotice =
+        result.applied > 0
+          ? `Predecesor ${option.tag} aplicado en ${result.applied} save(s) compatible(s) adicional(es).`
+          : `No hay más saves compatibles para ${option.tag}.`;
+      if (onHistoryChanged) onHistoryChanged();
+      else await loadEvolution();
+    } catch (e) {
+      lineageError = String(e);
+    } finally {
+      lineageBusy = "";
+    }
+  }
+
   function currentConfig(): GameConfig {
     return {
       gameDir: settings.gameDir.trim(),
@@ -1452,24 +1482,18 @@
 
       {#if lineage || lineageError || lineageLoading}
         <section class="panel lineage-panel">
-          <div class="panel-head">
-            <div>
-              <h3>Linaje y predecesores por save</h3>
-              <p class="muted small">
-                {#if lineage}
-                  País ancla: <strong>{lineage.anchorName}</strong>
-                  (<code>{lineage.anchorTag}</code>)
-                  {#if lineage.previousTags.length > 0}
-                    · predecesores usados: {lineage.previousTags.join(", ")}
-                  {/if}
-                  {#if lineage.anchorAliases.length > 0}
-                    · nombres históricos: {lineage.anchorAliases.join(", ")}
-                  {/if}
-                {:else}
-                  Ancla de linaje: {lineageAnchor || "—"}
-                {/if}
-              </p>
-            </div>
+          <div class="panel-head lineage-head">
+            <button
+              type="button"
+              class="lineage-toggle"
+              onclick={() => (lineageOpen = !lineageOpen)}
+              aria-expanded={lineageOpen}
+              aria-controls="lineage-panel-body"
+              title={lineageOpen ? "Plegar el panel de linaje" : "Desplegar el panel de linaje"}
+            >
+              <span class="caret" aria-hidden="true">{lineageOpen ? "▾" : "▸"}</span>
+              <span>Linaje y predecesores por save</span>
+            </button>
             <div class="lineage-head-actions">
               <button
                 class="secondary tiny"
@@ -1490,11 +1514,19 @@
               {/if}
             </div>
           </div>
-          <p class="muted small">
-            Asigna como máximo un país con etiqueta distinta por save para representar a este país en
-            fechas anteriores. Las sugerencias son solo propuestas con su motivo: no se aplican
-            solas y puedes elegir cualquier otro país presente en esa save. Si el tag actual y el
-            predecesor coexisten, solo se cuenta el elegido (nunca se suman).
+          <p class="muted small lineage-summary">
+            {#if lineage}
+              País ancla: <strong>{lineage.anchorName}</strong>
+              (<code>{lineage.anchorTag}</code>)
+              {#if lineage.previousTags.length > 0}
+                · predecesores usados: {lineage.previousTags.join(", ")}
+              {/if}
+              {#if lineage.anchorAliases.length > 0}
+                · nombres históricos: {lineage.anchorAliases.join(", ")}
+              {/if}
+            {:else}
+              Ancla de linaje: {lineageAnchor || "—"}
+            {/if}
           </p>
           {#if lineageError}
             <p class="banner error">{lineageError}</p>
@@ -1502,172 +1534,207 @@
           {#if lineageNotice}
             <p class="banner small-banner">{lineageNotice}</p>
           {/if}
-          {#if lineage && lineage.warnings.length > 0}
-            <div class="lineage-warnings">
-              {#each lineage.warnings as warning}
-                <p class="banner warn small-banner">{warning}</p>
-              {/each}
-            </div>
-          {/if}
-          {#if lineageLoading && !lineage}
-            <p class="muted small">Cargando países y sugerencias por save…</p>
-          {:else if lineage}
-            <ul class="lineage-list">
-              {#each lineage.snapshots as snap (snap.snapshotId)}
-                <li class="lineage-item" class:has-link={!!snap.assignedPredecessor}>
-                  <div class="lineage-line">
-                    <strong>{snap.gameDate || "sin fecha"}</strong>
-                    <span class="muted small">
-                      jugador: {snap.playerName || snap.player} ({snap.player})
-                    </span>
-                    {#if snap.assignedPredecessor}
-                      <span class="badge lineage-badge">
-                        predecesor: {lineageCountryName(snap, snap.assignedPredecessor)} ({snap
-                          .assignedPredecessor})
-                      </span>
-                      <span class="muted small">
-                        cuenta como {lineage.anchorTag}
-                        {#if snap.effectiveTag && snap.effectiveTag !== lineage.anchorTag}
-                          (tag efectivo {snap.effectiveTag})
-                        {/if}
-                      </span>
-                    {:else if snap.effectiveTag}
-                      <span class="badge neutral">
-                        {snap.anchorPresent
-                          ? `cuenta ${snap.effectiveTag}`
-                          : "ancla ausente en esta save"}
-                      </span>
-                    {:else}
-                      <span class="badge neutral">sin representante en esta save</span>
-                    {/if}
-                    {#if snap.coexists}
-                      <span class="badge warn-badge">
-                        coexisten {lineage.anchorTag} y {snap.assignedPredecessor}; solo se cuenta
-                        {snap.assignedPredecessor}
-                      </span>
-                    {/if}
-                    {#if snap.assignedPredecessor}
-                      <button
-                        class="secondary tiny"
-                        onclick={() =>
-                          void setLineagePredecessor(
-                            activeLineageAnchor,
-                            snap.snapshotId,
-                            null,
-                          )}
-                        disabled={lineageBusy === snap.snapshotId}
-                      >
-                        Quitar predecesor
-                      </button>
-                    {/if}
-                  </div>
-                  <div class="lineage-meta muted small">
-                    {#if snap.anchorPresent}
-                      {lineage.anchorTag} existe en esta save como
-                      {snap.anchorName || lineage.anchorTag}.
-                    {:else}
-                      {lineage.anchorTag} no existe en esta save; puedes asignar qué país la
-                      representa.
-                    {/if}
-                    {#if snap.countries.length > 0}
-                      · {snap.countries.length} país(es) disponibles en la save
-                    {/if}
-                  </div>
-                  {#if snap.suggestions.length > 0}
-                    <div class="suggestion-row">
-                      <span class="muted small">Sugerencias:</span>
-                      {#each snap.suggestions as suggestion (suggestion.tag)}
-                        <button
-                          class="suggestion"
-                          onclick={() =>
-                            void setLineagePredecessor(
-                              activeLineageAnchor,
-                              snap.snapshotId,
-                              suggestion.tag,
-                            )}
-                          disabled={lineageBusy === snap.snapshotId ||
-                            snap.assignedPredecessor === suggestion.tag}
-                          title={suggestion.reasons.join(" · ")}
-                        >
-                          <span class="suggestion-head">
-                            <Flag tag={suggestion.tag} width={16} />
-                            <span>{suggestion.name}</span>
-                            <small class="muted">({suggestion.tag})</small>
-                          </span>
-                          <small class="suggestion-reason">
-                            {suggestion.reasons.join(" · ")}
-                          </small>
-                        </button>
-                      {/each}
-                    </div>
-                  {:else if !snap.assignedPredecessor}
-                    <p class="muted small">
-                      Sin sugerencias automáticas para esta save; elige cualquier país en el
-                      selector.
-                    </p>
-                  {/if}
-                  <div class="lineage-pick">
+          {#if lineageOpen}
+            <div id="lineage-panel-body" class="lineage-body">
+              <p class="muted small">
+                Asigna como máximo un país con etiqueta distinta por save para representar a este
+                país en fechas anteriores. Las sugerencias son solo propuestas con su motivo: no se
+                aplican solas y puedes elegir cualquier otro país presente en esa save. Si el tag
+                actual ya existe en una save, esa save no admite predecesor y se cuenta a sí misma
+                (cualquier vínculo guardado ahí se ignora).
+              </p>
+              {#if lineage && lineage.warnings.length > 0}
+                <div class="lineage-warnings">
+                  {#each lineage.warnings as warning}
+                    <p class="banner warn small-banner">{warning}</p>
+                  {/each}
+                </div>
+              {/if}
+              {#if lineage && lineage.fillOptions && lineage.fillOptions.length > 0}
+                <div class="lineage-fill-row">
+                  <span class="muted small">
+                    Reutilizar un predecesor ya elegido en otras saves sin {lineage.anchorTag}:
+                  </span>
+                  {#each lineage.fillOptions as option (option.tag)}
                     <button
                       class="secondary tiny"
-                      onclick={() => toggleLineagePicker(snap.snapshotId)}
-                      aria-expanded={!!lineagePickOpen[snap.snapshotId]}
+                      onclick={() => void extendLineagePredecessor(activeLineageAnchor, option)}
+                      disabled={lineageBusy !== ""}
+                      title={`Asignar ${option.tag} como predecesor en ${option.snapshotIds.length} save(s) donde falta ${lineage.anchorTag}`}
                     >
-                      {lineagePickOpen[snap.snapshotId]
-                        ? "Ocultar selector de países"
-                        : "Elegir cualquier país de esta save…"}
+                      {lineageBusy === `fill:${option.tag}`
+                        ? "Aplicando…"
+                        : `Aplicar ${option.tag} en ${option.snapshotIds.length} save(s)`}
                     </button>
-                    {#if lineagePickOpen[snap.snapshotId]}
-                      <div class="picker-row">
-                        <input
-                          type="search"
-                          placeholder="Buscar por nombre, tag o alias…"
-                          value={lineagePickQuery[snap.snapshotId] ?? ""}
-                          oninput={(event) =>
-                            setLineagePickQuery(snap.snapshotId, event.currentTarget.value)}
-                          aria-label={`Buscar país en la save ${snap.gameDate}`}
-                        />
-                        <select
-                          value={lineagePickTag[snap.snapshotId] ?? ""}
-                          onchange={(event) =>
-                            setLineagePickTag(snap.snapshotId, event.currentTarget.value)}
-                          aria-label={`Países de la save ${snap.gameDate}`}
-                        >
-                          <option value="">Elige un país…</option>
-                          {#each lineagePickerCountries(snap) as option (option.tag)}
-                            <option value={option.tag}>
-                              {option.name || option.tag} ({option.tag})
-                              {option.tag === snap.assignedPredecessor ? " · asignado" : ""}
-                            </option>
-                          {/each}
-                        </select>
-                        <button
-                          class="primary tiny"
-                          disabled={!lineagePickTag[snap.snapshotId] ||
-                            lineageBusy === snap.snapshotId}
-                          onclick={() => {
-                            const tag = lineagePickTag[snap.snapshotId];
-                            if (tag) {
+                  {/each}
+                </div>
+              {/if}
+              {#if lineageLoading && !lineage}
+                <p class="muted small">Cargando países y sugerencias por save…</p>
+              {:else if lineage}
+                <ul class="lineage-list">
+                  {#each lineage.snapshots as snap (snap.snapshotId)}
+                    <li class="lineage-item" class:has-link={!!snap.assignedPredecessor}>
+                      <div class="lineage-line">
+                        <strong>{snap.gameDate || "sin fecha"}</strong>
+                        <span class="muted small">
+                          jugador: {snap.playerName || snap.player} ({snap.player})
+                        </span>
+                        {#if snap.assignedPredecessor}
+                          <span class="badge lineage-badge">
+                            predecesor: {lineageCountryName(snap, snap.assignedPredecessor)} ({snap
+                              .assignedPredecessor})
+                          </span>
+                          <span class="muted small">
+                            cuenta como {lineage.anchorTag}
+                            {#if snap.effectiveTag && snap.effectiveTag !== lineage.anchorTag}
+                              (tag efectivo {snap.effectiveTag})
+                            {/if}
+                          </span>
+                        {:else if snap.anchorPresent}
+                          <span class="badge neutral">
+                            cuenta {snap.effectiveTag ?? lineage.anchorTag} (tag actual presente)
+                          </span>
+                        {:else}
+                          <span class="badge neutral">sin representante en esta save</span>
+                        {/if}
+                        {#if snap.ignoredPredecessor}
+                          <span class="badge warn-badge">
+                            vínculo {snap.ignoredPredecessor} ignorado
+                          </span>
+                        {/if}
+                        {#if snap.assignedPredecessor}
+                          <button
+                            class="secondary tiny"
+                            onclick={() =>
                               void setLineagePredecessor(
                                 activeLineageAnchor,
                                 snap.snapshotId,
-                                tag,
-                              );
-                            }
-                          }}
-                        >
-                          Asignar
-                        </button>
+                                null,
+                              )}
+                            disabled={lineageBusy === snap.snapshotId}
+                          >
+                            Quitar predecesor
+                          </button>
+                        {/if}
                       </div>
-                      {#if lineagePickerCountries(snap).length === 0}
+                      <div class="lineage-meta muted small">
+                        {#if !snap.canAssign}
+                          {lineage.anchorTag} ya existe en esta save{snap.anchorName
+                            ? ` como ${snap.anchorName}`
+                            : ""}; no se elige predecesor y se cuenta {snap.effectiveTag ??
+                            lineage.anchorTag}.
+                        {:else}
+                          {lineage.anchorTag} no existe en esta save; puedes asignar qué país la
+                          representa.
+                        {/if}
+                        {#if snap.countries.length > 0}
+                          · {snap.countries.length} país(es) disponibles en la save
+                        {/if}
+                      </div>
+                      {#if snap.canAssign}
+                        {#if snap.suggestions.length > 0}
+                          <div class="suggestion-row">
+                            <span class="muted small">Sugerencias:</span>
+                            {#each snap.suggestions as suggestion (suggestion.tag)}
+                              <button
+                                class="suggestion"
+                                onclick={() =>
+                                  void setLineagePredecessor(
+                                    activeLineageAnchor,
+                                    snap.snapshotId,
+                                    suggestion.tag,
+                                  )}
+                                disabled={lineageBusy === snap.snapshotId ||
+                                  snap.assignedPredecessor === suggestion.tag}
+                                title={suggestion.reasons.join(" · ")}
+                              >
+                                <span class="suggestion-head">
+                                  <Flag tag={suggestion.tag} width={16} />
+                                  <span>{suggestion.name}</span>
+                                  <small class="muted">({suggestion.tag})</small>
+                                </span>
+                                <small class="suggestion-reason">
+                                  {suggestion.reasons.join(" · ")}
+                                </small>
+                              </button>
+                            {/each}
+                          </div>
+                        {:else if !snap.assignedPredecessor}
+                          <p class="muted small">
+                            Sin sugerencias automáticas para esta save; elige cualquier país en el
+                            selector.
+                          </p>
+                        {/if}
+                        <div class="lineage-pick">
+                          <button
+                            class="secondary tiny"
+                            onclick={() => toggleLineagePicker(snap.snapshotId)}
+                            aria-expanded={!!lineagePickOpen[snap.snapshotId]}
+                          >
+                            {lineagePickOpen[snap.snapshotId]
+                              ? "Ocultar selector de países"
+                              : "Elegir cualquier país de esta save…"}
+                          </button>
+                          {#if lineagePickOpen[snap.snapshotId]}
+                            <div class="picker-row">
+                              <input
+                                type="search"
+                                placeholder="Buscar por nombre, tag o alias…"
+                                value={lineagePickQuery[snap.snapshotId] ?? ""}
+                                oninput={(event) =>
+                                  setLineagePickQuery(snap.snapshotId, event.currentTarget.value)}
+                                aria-label={`Buscar país en la save ${snap.gameDate}`}
+                              />
+                              <select
+                                value={lineagePickTag[snap.snapshotId] ?? ""}
+                                onchange={(event) =>
+                                  setLineagePickTag(snap.snapshotId, event.currentTarget.value)}
+                                aria-label={`Países de la save ${snap.gameDate}`}
+                              >
+                                <option value="">Elige un país…</option>
+                                {#each lineagePickerCountries(snap) as option (option.tag)}
+                                  <option value={option.tag}>
+                                    {option.name || option.tag} ({option.tag})
+                                    {option.tag === snap.assignedPredecessor ? " · asignado" : ""}
+                                  </option>
+                                {/each}
+                              </select>
+                              <button
+                                class="primary tiny"
+                                disabled={!lineagePickTag[snap.snapshotId] ||
+                                  lineageBusy === snap.snapshotId}
+                                onclick={() => {
+                                  const tag = lineagePickTag[snap.snapshotId];
+                                  if (tag) {
+                                    void setLineagePredecessor(
+                                      activeLineageAnchor,
+                                      snap.snapshotId,
+                                      tag,
+                                    );
+                                  }
+                                }}
+                              >
+                                Asignar
+                              </button>
+                            </div>
+                            {#if lineagePickerCountries(snap).length === 0}
+                              <p class="muted small">
+                                Ningún país de esta save coincide con la búsqueda.
+                              </p>
+                            {/if}
+                          {/if}
+                        </div>
+                      {:else}
                         <p class="muted small">
-                          Ningún país de esta save coincide con la búsqueda.
+                          Esta save ya contiene {lineage.anchorTag}: no se ofrece elegir predecesor.
                         </p>
                       {/if}
-                    {/if}
-                  </div>
-                </li>
-              {/each}
-            </ul>
+                    </li>
+                  {/each}
+                </ul>
+              {/if}
+            </div>
           {/if}
         </section>
       {/if}
@@ -2658,11 +2725,59 @@
   .lineage-panel {
     border-color: rgba(201, 162, 39, 0.35);
   }
+  .lineage-head {
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+  .lineage-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    border: none;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-weight: 600;
+    padding: 0;
+    cursor: pointer;
+    text-align: left;
+  }
+  .lineage-toggle:hover {
+    color: var(--accent);
+  }
+  .lineage-toggle .caret {
+    color: var(--accent);
+    font-size: 0.8rem;
+    line-height: 1;
+  }
   .lineage-head-actions {
     display: inline-flex;
     align-items: center;
     gap: 0.35rem;
     flex-wrap: wrap;
+  }
+  .lineage-summary {
+    margin: 0.15rem 0 0.35rem;
+  }
+  .lineage-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    min-width: 0;
+  }
+  .lineage-fill-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    padding: 0.35rem 0.45rem;
+    border: 1px dashed rgba(201, 162, 39, 0.4);
+    border-radius: 6px;
+    background: rgba(201, 162, 39, 0.05);
+  }
+  .lineage-fill-row > .muted {
+    flex: 1 1 100%;
   }
   .lineage-warnings {
     display: flex;

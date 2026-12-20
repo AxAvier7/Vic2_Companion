@@ -487,8 +487,8 @@
       {#if comparison.appliedLineages.length > 0}
         <p class="warn">
           Linajes aplicados en esta comparación: {comparison.appliedLineages.join(", ")}. Cada
-          predecesor elegido sustituye al tag crudo de esa save (si el tag actual y el predecesor
-          coexisten, solo se cuenta el predecesor).
+          predecesor elegido sustituye al tag crudo de esa save solo cuando el tag actual falta;
+          si el tag actual existe en la save, se cuenta a sí mismo y se ignora el vínculo guardado.
         </p>
       {/if}
 
