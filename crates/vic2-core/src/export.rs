@@ -24,9 +24,8 @@ pub fn with_utf8_bom(text: &str) -> String {
 
 /// Quotes a CSV field when it contains a comma, quote, CR/LF or outer spaces.
 pub fn csv_field(value: &str) -> String {
-    let needs_quotes = value.contains([',', '"', '\n', '\r'])
-        || value.starts_with(' ')
-        || value.ends_with(' ');
+    let needs_quotes =
+        value.contains([',', '"', '\n', '\r']) || value.starts_with(' ') || value.ends_with(' ');
     if needs_quotes {
         format!("\"{}\"", value.replace('"', "\"\""))
     } else {
@@ -161,13 +160,10 @@ pub fn export_analysis(
     economy: Option<&EconomyContext>,
 ) -> Result<String, String> {
     if kind.requires_economy() {
-        let economy = economy.ok_or_else(|| {
-            "La economía aún no está analizada para este save.".to_string()
-        })?;
+        let economy = economy
+            .ok_or_else(|| "La economía aún no está analizada para este save.".to_string())?;
         return Ok(match kind {
-            ExportKind::EconomyJson => {
-                serde_json::to_string(economy).map_err(json_error)?
-            }
+            ExportKind::EconomyJson => serde_json::to_string(economy).map_err(json_error)?,
             ExportKind::EconomySummaryCsv => economy_summary_csv(economy),
             ExportKind::EconomyCountriesCsv => economy_countries_csv(economy),
             ExportKind::EconomyProductsCsv => economy_products_csv(economy),
@@ -348,18 +344,12 @@ pub fn economy_summary_csv(context: &EconomyContext) -> String {
         ("importacion_total", csv_float(s.total_import)),
         ("oferta_total", csv_float(s.total_supply)),
         ("ingresos_oro", s.gold_income.to_string()),
-        (
-            "oferta_mundial_valor",
-            csv_float(s.world_product_supply),
-        ),
+        ("oferta_mundial_valor", csv_float(s.world_product_supply)),
         (
             "consumo_mundial_valor",
             csv_float(s.world_product_consumption),
         ),
-        (
-            "demanda_mundial_valor",
-            csv_float(s.world_product_demand),
-        ),
+        ("demanda_mundial_valor", csv_float(s.world_product_demand)),
         (
             "demanda_maxima_mundial_valor",
             csv_float(s.world_product_max_demand),
@@ -559,7 +549,9 @@ pub fn export_comparison(
         HistoryExportKind::ComparisonProductsCsv => comparison_products_csv(comparison),
         HistoryExportKind::ComparisonWarsCsv => comparison_wars_csv(comparison),
         HistoryExportKind::SnapshotJson => {
-            return Err("La exportación snapshot-json necesita un snapshot, no una comparación.".into());
+            return Err(
+                "La exportación snapshot-json necesita un snapshot, no una comparación.".into(),
+            );
         }
     })
 }
@@ -569,7 +561,11 @@ pub fn comparison_summary_csv(cmp: &SnapshotComparison) -> String {
     let mut out = csv_row(&["seccion", "metrica", "desde", "hasta", "variacion"]);
     let mut push = |section: &str, metric: &str, from: String, to: String, delta: String| {
         out.push_str(&csv_row(&[
-            section, metric, from.as_str(), to.as_str(), delta.as_str(),
+            section,
+            metric,
+            from.as_str(),
+            to.as_str(),
+            delta.as_str(),
         ]));
     };
     push(
@@ -664,6 +660,9 @@ pub fn comparison_countries_csv(cmp: &SnapshotComparison) -> String {
     out.push_str(&csv_row(&[
         "etiqueta",
         "pais",
+        "etiqueta_desde",
+        "etiqueta_hasta",
+        "linaje",
         "desde",
         "hasta",
         "presente_desde",
@@ -685,6 +684,9 @@ pub fn comparison_countries_csv(cmp: &SnapshotComparison) -> String {
         out.push_str(&csv_row(&[
             c.tag.as_str(),
             c.name.as_str(),
+            c.from_tag.as_deref().unwrap_or(""),
+            c.to_tag.as_deref().unwrap_or(""),
+            c.lineage.as_deref().unwrap_or(""),
             cmp.from.game_date.as_str(),
             cmp.to.game_date.as_str(),
             bool_label(c.present_from),
@@ -951,7 +953,8 @@ mod tests {
         let csv = export_analysis(ExportKind::WarsCsv, Some(&wars), None).unwrap();
         assert!(csv.starts_with("guerra,activa,"));
         assert!(csv.contains("\"Guerra, \"\"de\"\" prueba\",sí,MEX,México,"));
-        assert!(battles_csv(&wars).contains("Batalla,42,terrestre,victoria,MEX,México,Santa Anna,100,infantry:5000"));
+        assert!(battles_csv(&wars)
+            .contains("Batalla,42,terrestre,victoria,MEX,México,Santa Anna,100,infantry:5000"));
         assert!(countries_csv(&wars).contains("MEX,México,republic,sí\r\n"));
 
         assert!(export_analysis(ExportKind::EconomyJson, Some(&wars), None).is_err());
@@ -1000,8 +1003,7 @@ mod tests {
 
         let json = export_snapshot_json(&snap_a).unwrap();
         assert!(json.contains("\"gameDate\": \"1841.9.1\""));
-        let cmp_json =
-            export_comparison(HistoryExportKind::ComparisonJson, &cmp).unwrap();
+        let cmp_json = export_comparison(HistoryExportKind::ComparisonJson, &cmp).unwrap();
         assert!(cmp_json.contains("\"gdpDelta\""));
         assert!(export_comparison(HistoryExportKind::SnapshotJson, &cmp).is_err());
 
@@ -1009,7 +1011,8 @@ mod tests {
         assert!(summary.starts_with("seccion,metrica,desde,hasta,variacion\r\n"));
         assert!(summary.contains("economia,pib_total,123.45,200,76.55\r\n"));
         let countries = comparison_countries_csv(&cmp);
-        assert!(countries.contains("MEX,México,1841.9.1,1842.1.1,sí,sí,1,1,123.45,200,76.55,62.0089,"));
+        assert!(countries
+            .contains("MEX,México,MEX,MEX,,1841.9.1,1842.1.1,sí,sí,1,1,123.45,200,76.55,62.0089,"));
         let products = comparison_products_csv(&cmp);
         assert!(products.contains("timber,Madera,raw_material_goods,1.5,3,1.5,100,12.5,12.5,0,"));
         let wars_csv = comparison_wars_csv(&cmp);

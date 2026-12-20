@@ -26,6 +26,9 @@
     FolderSaveOutcome,
     FolderScanReport,
     GameConfig,
+    LineageCountryOption,
+    LineageSnapshotView,
+    LineageView,
     NumSeries,
   } from "../lib/types";
   import BreakdownSection from "./BreakdownSection.svelte";
@@ -124,6 +127,16 @@
   let breakdownError = $state("");
   let breakdownRequest = 0;
 
+  let lineage = $state<LineageView | null>(null);
+  let lineageLoading = $state(false);
+  let lineageError = $state("");
+  let lineageRequest = 0;
+  let lineageBusy = $state("");
+  let lineageNotice = $state("");
+  let lineagePickOpen = $state<Record<string, boolean>>({});
+  let lineagePickQuery = $state<Record<string, string>>({});
+  let lineagePickTag = $state<Record<string, string>>({});
+
   let scanFolder = $state("");
   let scanning = $state(false);
   let listing = $state(false);
@@ -160,12 +173,17 @@
   const latestPoint = $derived(
     ctx && ctx.points.length > 0 ? ctx.points[ctx.points.length - 1] : null,
   );
-  const playerTag = $derived(latestPoint?.player ?? "");
+  const playerRawTag = $derived(latestPoint?.player ?? "");
+  const playerTag = $derived(latestPoint?.playerEffective || latestPoint?.player || "");
   const playerCountry = $derived(
     ctx && playerTag
-      ? (ctx.countries.find((c) => c.tag === playerTag) ?? null)
+      ? (ctx.countries.find((c) => c.tag === playerTag) ??
+          ctx.countries.find((c) => c.tag === playerRawTag) ??
+          null)
       : null,
   );
+  const lineageAnchor = $derived(selectedTag || playerTag || "");
+  const activeLineageAnchor = $derived(lineage?.anchorTag ?? lineageAnchor);
   let countryQuery = $state("");
   const filteredCountries = $derived.by(() => {
     const all = ctx?.countries ?? [];
@@ -174,9 +192,54 @@
       if (playerTag && c.tag === playerTag) return false;
       if (selectedTag && c.tag === selectedTag) return true;
       if (!q) return true;
-      return `${c.name} ${c.tag}`.toLowerCase().includes(q);
+      const historical = [
+        ...(c.aliases ?? []),
+        ...(c.originalTags ?? []).filter((t): t is string => !!t && t !== c.tag),
+      ].join(" ");
+      return `${c.name} ${c.tag} ${historical}`.toLowerCase().includes(q);
     });
   });
+
+  function previousTagsFor(country: { tag: string; originalTags?: Array<string | null> } | null): string[] {
+    if (!country) return [];
+    const seen = new Set<string>();
+    for (const tag of country.originalTags ?? []) {
+      if (tag && tag !== country.tag) seen.add(tag);
+    }
+    return [...seen];
+  }
+
+  function lineageCountryName(snapshot: LineageSnapshotView, tag: string): string {
+    const found = snapshot.countries.find((c) => c.tag === tag);
+    return found?.name?.trim() ? found.name : tag;
+  }
+
+  function lineagePickerCountries(snapshot: LineageSnapshotView): LineageCountryOption[] {
+    const q = (lineagePickQuery[snapshot.snapshotId] ?? "").trim().toLowerCase();
+    const anchor = lineage?.anchorTag ?? "";
+    const aliases = lineage?.aliases ?? {};
+    return snapshot.countries.filter((c) => {
+      if (anchor && c.tag === anchor) return false;
+      if (!q) return true;
+      const historical = (aliases[c.tag] ?? []).join(" ");
+      return `${c.tag} ${c.name} ${historical}`.toLowerCase().includes(q);
+    });
+  }
+
+  function setLineagePickQuery(snapshotId: string, value: string) {
+    lineagePickQuery = { ...lineagePickQuery, [snapshotId]: value };
+  }
+
+  function setLineagePickTag(snapshotId: string, value: string) {
+    lineagePickTag = { ...lineagePickTag, [snapshotId]: value };
+  }
+
+  function toggleLineagePicker(snapshotId: string) {
+    lineagePickOpen = {
+      ...lineagePickOpen,
+      [snapshotId]: !lineagePickOpen[snapshotId],
+    };
+  }
   const countrySearchEmpty = $derived(
     countryQuery.trim().length > 0 && filteredCountries.length === 0,
   );
@@ -749,6 +812,79 @@
     }
   }
 
+  async function loadLineage(anchorOverride?: string) {
+    if (!desktop) return;
+    const anchor = (anchorOverride ?? (selectedTag || playerTag || "")).trim();
+    const req = ++lineageRequest;
+    lineageLoading = true;
+    lineageError = "";
+    try {
+      const result = await invoke<LineageView>("lineage_get", {
+        anchorTag: anchor || null,
+      });
+      if (req !== lineageRequest) return;
+      lineage = result;
+    } catch (e) {
+      if (req === lineageRequest) {
+        lineageError = String(e);
+        lineage = null;
+      }
+    } finally {
+      if (req === lineageRequest) lineageLoading = false;
+    }
+  }
+
+  async function setLineagePredecessor(
+    anchorTag: string,
+    snapshotId: string,
+    predecessorTag: string | null,
+  ) {
+    if (!desktop || lineageBusy) return;
+    lineageBusy = snapshotId;
+    lineageError = "";
+    lineageNotice = "";
+    try {
+      const result = await invoke<LineageView>("lineage_set", {
+        anchorTag,
+        snapshotId,
+        predecessorTag,
+      });
+      lineage = result;
+      lineagePickOpen = { ...lineagePickOpen, [snapshotId]: false };
+      lineagePickQuery = { ...lineagePickQuery, [snapshotId]: "" };
+      lineagePickTag = { ...lineagePickTag, [snapshotId]: "" };
+      const snap = result.snapshots.find((s) => s.snapshotId === snapshotId);
+      lineageNotice = predecessorTag
+        ? `Predecesor ${predecessorTag} asignado en ${snap?.gameDate ?? "la save"}.`
+        : `Predecesor quitado en ${snap?.gameDate ?? "la save"}.`;
+      if (onHistoryChanged) onHistoryChanged();
+      else await loadEvolution();
+    } catch (e) {
+      lineageError = String(e);
+    } finally {
+      lineageBusy = "";
+    }
+  }
+
+  async function clearLineage(anchorTag: string) {
+    if (!desktop || lineageBusy) return;
+    if (!window.confirm(`¿Quitar todos los predecesores del linaje ${anchorTag}?`)) return;
+    lineageBusy = "all";
+    lineageError = "";
+    lineageNotice = "";
+    try {
+      const result = await invoke<LineageView>("lineage_clear", { anchorTag });
+      lineage = result;
+      lineageNotice = `Linaje de ${anchorTag} sin predecesores.`;
+      if (onHistoryChanged) onHistoryChanged();
+      else await loadEvolution();
+    } catch (e) {
+      lineageError = String(e);
+    } finally {
+      lineageBusy = "";
+    }
+  }
+
   function currentConfig(): GameConfig {
     return {
       gameDir: settings.gameDir.trim(),
@@ -941,6 +1077,14 @@
     void refreshKey;
     untrack(() => {
       void loadEvolution();
+      void loadLineage();
+    });
+  });
+
+  $effect(() => {
+    const anchor = lineageAnchor;
+    untrack(() => {
+      void loadLineage(anchor);
     });
   });
 
@@ -1209,7 +1353,7 @@
               <input
                 type="search"
                 class="country-search"
-                placeholder="Buscar país…"
+                placeholder="Buscar país, tag o alias…"
                 bind:value={countryQuery}
                 aria-label="Buscar país en la evolución"
               />
@@ -1217,18 +1361,25 @@
                 <option value="">Mundo (todos los países)</option>
                 {#if playerCountry}
                   <option value={playerCountry.tag}>
-                    {playerCountry.name || playerCountry.tag} ({playerCountry.tag}) · país del
-                    jugador
+                    {playerCountry.name || playerCountry.tag} ({playerCountry.tag}){previousTagsFor(
+                      playerCountry,
+                    ).length
+                      ? ` · antes ${previousTagsFor(playerCountry).join(", ")}`
+                      : ""} · país del jugador
                   </option>
                 {/if}
                 {#each filteredCountries as c (c.tag)}
-                  <option value={c.tag}>{c.name || c.tag} ({c.tag})</option>
+                  <option value={c.tag}>
+                    {c.name || c.tag} ({c.tag}){previousTagsFor(c).length
+                      ? ` · antes ${previousTagsFor(c).join(", ")}`
+                      : ""}
+                  </option>
                 {/each}
               </select>
             </div>
             {#if countrySearchEmpty}
               <span class="muted small search-hint">
-                Sin coincidencias; el país del jugador sigue disponible.
+                Sin coincidencias por nombre, tag o alias; el país del jugador sigue disponible.
               </span>
             {/if}
           </div>
@@ -1237,6 +1388,11 @@
               <Flag tag={selectedTag} width={26} />
               <strong>{scopeName}</strong>
               <span class="muted small">{selectedTag}</span>
+              {#if previousTagsFor(selectedCountry).length > 0}
+                <span class="badge lineage-badge">
+                  antes {previousTagsFor(selectedCountry).join(", ")}
+                </span>
+              {/if}
             </span>
           {:else}
             <span class="selected-country">
@@ -1272,7 +1428,7 @@
             ctx.points.length - 1
           ].gameDate}) · {ctx.countries.length} países con datos
           {#if latestPoint}
-            · último snapshot: {latestPoint.playerName || latestPoint.player} ({latestPoint.player}){latestPoint.mods.length > 0
+            · último snapshot: {latestPoint.playerName || latestPoint.player} ({latestPoint.playerEffective || latestPoint.player}){latestPoint.mods.length > 0
               ? ` · mods: ${latestPoint.mods.join(", ")}`
               : ""}
           {/if}
@@ -1293,6 +1449,228 @@
           </p>
         {/if}
       </section>
+
+      {#if lineage || lineageError || lineageLoading}
+        <section class="panel lineage-panel">
+          <div class="panel-head">
+            <div>
+              <h3>Linaje y predecesores por save</h3>
+              <p class="muted small">
+                {#if lineage}
+                  País ancla: <strong>{lineage.anchorName}</strong>
+                  (<code>{lineage.anchorTag}</code>)
+                  {#if lineage.previousTags.length > 0}
+                    · predecesores usados: {lineage.previousTags.join(", ")}
+                  {/if}
+                  {#if lineage.anchorAliases.length > 0}
+                    · nombres históricos: {lineage.anchorAliases.join(", ")}
+                  {/if}
+                {:else}
+                  Ancla de linaje: {lineageAnchor || "—"}
+                {/if}
+              </p>
+            </div>
+            <div class="lineage-head-actions">
+              <button
+                class="secondary tiny"
+                onclick={() => void loadLineage(lineage?.anchorTag || lineageAnchor)}
+                disabled={lineageLoading || lineageBusy !== ""}
+              >
+                {lineageLoading ? "Cargando…" : "Actualizar linaje"}
+              </button>
+              {#if lineage?.hasLinks}
+                <button
+                  class="secondary tiny danger"
+                  onclick={() => void clearLineage(activeLineageAnchor)}
+                  disabled={lineageBusy !== ""}
+                  title="Quitar todos los predecesores de este linaje"
+                >
+                  Quitar todo el linaje
+                </button>
+              {/if}
+            </div>
+          </div>
+          <p class="muted small">
+            Asigna como máximo un país con etiqueta distinta por save para representar a este país en
+            fechas anteriores. Las sugerencias son solo propuestas con su motivo: no se aplican
+            solas y puedes elegir cualquier otro país presente en esa save. Si el tag actual y el
+            predecesor coexisten, solo se cuenta el elegido (nunca se suman).
+          </p>
+          {#if lineageError}
+            <p class="banner error">{lineageError}</p>
+          {/if}
+          {#if lineageNotice}
+            <p class="banner small-banner">{lineageNotice}</p>
+          {/if}
+          {#if lineage && lineage.warnings.length > 0}
+            <div class="lineage-warnings">
+              {#each lineage.warnings as warning}
+                <p class="banner warn small-banner">{warning}</p>
+              {/each}
+            </div>
+          {/if}
+          {#if lineageLoading && !lineage}
+            <p class="muted small">Cargando países y sugerencias por save…</p>
+          {:else if lineage}
+            <ul class="lineage-list">
+              {#each lineage.snapshots as snap (snap.snapshotId)}
+                <li class="lineage-item" class:has-link={!!snap.assignedPredecessor}>
+                  <div class="lineage-line">
+                    <strong>{snap.gameDate || "sin fecha"}</strong>
+                    <span class="muted small">
+                      jugador: {snap.playerName || snap.player} ({snap.player})
+                    </span>
+                    {#if snap.assignedPredecessor}
+                      <span class="badge lineage-badge">
+                        predecesor: {lineageCountryName(snap, snap.assignedPredecessor)} ({snap
+                          .assignedPredecessor})
+                      </span>
+                      <span class="muted small">
+                        cuenta como {lineage.anchorTag}
+                        {#if snap.effectiveTag && snap.effectiveTag !== lineage.anchorTag}
+                          (tag efectivo {snap.effectiveTag})
+                        {/if}
+                      </span>
+                    {:else if snap.effectiveTag}
+                      <span class="badge neutral">
+                        {snap.anchorPresent
+                          ? `cuenta ${snap.effectiveTag}`
+                          : "ancla ausente en esta save"}
+                      </span>
+                    {:else}
+                      <span class="badge neutral">sin representante en esta save</span>
+                    {/if}
+                    {#if snap.coexists}
+                      <span class="badge warn-badge">
+                        coexisten {lineage.anchorTag} y {snap.assignedPredecessor}; solo se cuenta
+                        {snap.assignedPredecessor}
+                      </span>
+                    {/if}
+                    {#if snap.assignedPredecessor}
+                      <button
+                        class="secondary tiny"
+                        onclick={() =>
+                          void setLineagePredecessor(
+                            activeLineageAnchor,
+                            snap.snapshotId,
+                            null,
+                          )}
+                        disabled={lineageBusy === snap.snapshotId}
+                      >
+                        Quitar predecesor
+                      </button>
+                    {/if}
+                  </div>
+                  <div class="lineage-meta muted small">
+                    {#if snap.anchorPresent}
+                      {lineage.anchorTag} existe en esta save como
+                      {snap.anchorName || lineage.anchorTag}.
+                    {:else}
+                      {lineage.anchorTag} no existe en esta save; puedes asignar qué país la
+                      representa.
+                    {/if}
+                    {#if snap.countries.length > 0}
+                      · {snap.countries.length} país(es) disponibles en la save
+                    {/if}
+                  </div>
+                  {#if snap.suggestions.length > 0}
+                    <div class="suggestion-row">
+                      <span class="muted small">Sugerencias:</span>
+                      {#each snap.suggestions as suggestion (suggestion.tag)}
+                        <button
+                          class="suggestion"
+                          onclick={() =>
+                            void setLineagePredecessor(
+                              activeLineageAnchor,
+                              snap.snapshotId,
+                              suggestion.tag,
+                            )}
+                          disabled={lineageBusy === snap.snapshotId ||
+                            snap.assignedPredecessor === suggestion.tag}
+                          title={suggestion.reasons.join(" · ")}
+                        >
+                          <span class="suggestion-head">
+                            <Flag tag={suggestion.tag} width={16} />
+                            <span>{suggestion.name}</span>
+                            <small class="muted">({suggestion.tag})</small>
+                          </span>
+                          <small class="suggestion-reason">
+                            {suggestion.reasons.join(" · ")}
+                          </small>
+                        </button>
+                      {/each}
+                    </div>
+                  {:else if !snap.assignedPredecessor}
+                    <p class="muted small">
+                      Sin sugerencias automáticas para esta save; elige cualquier país en el
+                      selector.
+                    </p>
+                  {/if}
+                  <div class="lineage-pick">
+                    <button
+                      class="secondary tiny"
+                      onclick={() => toggleLineagePicker(snap.snapshotId)}
+                      aria-expanded={!!lineagePickOpen[snap.snapshotId]}
+                    >
+                      {lineagePickOpen[snap.snapshotId]
+                        ? "Ocultar selector de países"
+                        : "Elegir cualquier país de esta save…"}
+                    </button>
+                    {#if lineagePickOpen[snap.snapshotId]}
+                      <div class="picker-row">
+                        <input
+                          type="search"
+                          placeholder="Buscar por nombre, tag o alias…"
+                          value={lineagePickQuery[snap.snapshotId] ?? ""}
+                          oninput={(event) =>
+                            setLineagePickQuery(snap.snapshotId, event.currentTarget.value)}
+                          aria-label={`Buscar país en la save ${snap.gameDate}`}
+                        />
+                        <select
+                          value={lineagePickTag[snap.snapshotId] ?? ""}
+                          onchange={(event) =>
+                            setLineagePickTag(snap.snapshotId, event.currentTarget.value)}
+                          aria-label={`Países de la save ${snap.gameDate}`}
+                        >
+                          <option value="">Elige un país…</option>
+                          {#each lineagePickerCountries(snap) as option (option.tag)}
+                            <option value={option.tag}>
+                              {option.name || option.tag} ({option.tag})
+                              {option.tag === snap.assignedPredecessor ? " · asignado" : ""}
+                            </option>
+                          {/each}
+                        </select>
+                        <button
+                          class="primary tiny"
+                          disabled={!lineagePickTag[snap.snapshotId] ||
+                            lineageBusy === snap.snapshotId}
+                          onclick={() => {
+                            const tag = lineagePickTag[snap.snapshotId];
+                            if (tag) {
+                              void setLineagePredecessor(
+                                activeLineageAnchor,
+                                snap.snapshotId,
+                                tag,
+                              );
+                            }
+                          }}
+                        >
+                          Asignar
+                        </button>
+                      </div>
+                      {#if lineagePickerCountries(snap).length === 0}
+                        <p class="muted small">
+                          Ningún país de esta save coincide con la búsqueda.
+                        </p>
+                      {/if}
+                    {/if}
+                  </div>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        </section>
+      {/if}
 
       {#if legacyCount > 0}
         <p class="banner warn">
@@ -2276,5 +2654,140 @@
   .rank-png {
     padding: 0.16rem 0.45rem;
     font-size: 0.7rem;
+  }
+  .lineage-panel {
+    border-color: rgba(201, 162, 39, 0.35);
+  }
+  .lineage-head-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+  }
+  .lineage-warnings {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+  }
+  .lineage-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+  .lineage-item {
+    border: 1px solid var(--border);
+    border-left: 3px solid transparent;
+    border-radius: 6px;
+    background: var(--bg);
+    padding: 0.45rem 0.55rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    min-width: 0;
+  }
+  .lineage-item.has-link {
+    border-left-color: var(--accent);
+    background: rgba(201, 162, 39, 0.06);
+  }
+  .lineage-line {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem 0.55rem;
+    flex-wrap: wrap;
+    font-size: 0.8rem;
+  }
+  .lineage-meta {
+    overflow-wrap: anywhere;
+  }
+  .lineage-badge {
+    background: rgba(201, 162, 39, 0.18);
+    color: #f0d780;
+    text-transform: none;
+    letter-spacing: 0;
+    white-space: normal;
+  }
+  .badge.neutral {
+    background: rgba(138, 147, 163, 0.16);
+    color: #c3cad6;
+  }
+  .badge.warn-badge {
+    background: rgba(201, 162, 39, 0.22);
+    color: #f0d780;
+    text-transform: none;
+    letter-spacing: 0;
+    white-space: normal;
+  }
+  .suggestion-row {
+    display: flex;
+    align-items: stretch;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+  }
+  .suggestion-row > .muted {
+    align-self: center;
+  }
+  .suggestion {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.1rem;
+    text-align: left;
+    padding: 0.26rem 0.45rem;
+    font-size: 0.74rem;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    color: var(--text);
+    max-width: 320px;
+  }
+  .suggestion:hover:not(:disabled) {
+    border-color: var(--accent);
+  }
+  .suggestion-head {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    flex-wrap: wrap;
+  }
+  .suggestion-reason {
+    font-size: 0.66rem;
+    color: var(--muted);
+    line-height: 1.25;
+  }
+  .lineage-pick {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+  }
+  .lineage-pick > button {
+    align-self: flex-start;
+  }
+  .picker-row {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+  }
+  .picker-row input {
+    flex: 1 1 180px;
+    min-width: 150px;
+    font-size: 0.76rem;
+    padding: 0.24rem 0.45rem;
+  }
+  .picker-row select {
+    flex: 1 1 220px;
+    min-width: 180px;
+    font-size: 0.76rem;
+    padding: 0.24rem 0.4rem;
+  }
+  .country-search {
+    min-width: 150px;
+  }
+  .search-hint {
+    display: block;
+    margin-top: 0.25rem;
   }
 </style>

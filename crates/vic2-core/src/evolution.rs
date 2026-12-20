@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::economy::EconomySummary;
 use crate::export::csv_row;
 use crate::history::{game_date_to_days, HistoryStore, Snapshot};
+use crate::lineage::{resolve_snapshot, LineageData};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,6 +25,9 @@ pub struct EvolutionPoint {
     pub date_days: Option<i64>,
     pub saved_at_ms: u64,
     pub player: String,
+    /// Effective tag of the player's country after applying lineages.
+    #[serde(default)]
+    pub player_effective: String,
     pub player_name: String,
     pub mods: Vec<String>,
     pub has_evolution: bool,
@@ -56,6 +60,15 @@ pub struct EvolutionWorldSeries {
 pub struct EvolutionCountrySeries {
     pub tag: String,
     pub name: String,
+    /// Historical names seen for this lineage/series (newest last).
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    /// Anchor tag of the lineage that resolved this series, if any.
+    #[serde(default)]
+    pub lineage: Option<String>,
+    /// Raw tag stored in each snapshot for this series.
+    #[serde(default)]
+    pub original_tags: Vec<Option<String>>,
     pub gdp: Vec<Option<f64>>,
     pub gdp_per_capita: Vec<Option<f64>>,
     pub gdp_share: Vec<Option<f64>>,
@@ -82,6 +95,9 @@ impl EvolutionCountrySeries {
             } else {
                 name.to_string()
             },
+            aliases: Vec::new(),
+            lineage: None,
+            original_tags: vec![None; points],
             gdp: empty(),
             gdp_per_capita: empty(),
             gdp_share: empty(),
@@ -183,8 +199,15 @@ pub fn select_evolution_snapshots(
         let replace = match by_date.get(&key) {
             None => true,
             Some(current) => {
-                (snapshot.has_evolution, snapshot.saved_at_ms, snapshot.id.as_str())
-                    > (current.has_evolution, current.saved_at_ms, current.id.as_str())
+                (
+                    snapshot.has_evolution,
+                    snapshot.saved_at_ms,
+                    snapshot.id.as_str(),
+                ) > (
+                    current.has_evolution,
+                    current.saved_at_ms,
+                    current.id.as_str(),
+                )
             }
         };
         if replace {
@@ -220,27 +243,58 @@ fn push_metric(series: &mut Vec<Option<f64>>, value: Option<f64>) {
     series.push(value.filter(|v| v.is_finite()));
 }
 
+fn finite_or_zero(value: f64) -> f64 {
+    if value.is_finite() {
+        value
+    } else {
+        0.0
+    }
+}
+
+fn lineage_affects_point(snapshot: &Snapshot, lineages: &LineageData) -> bool {
+    lineages
+        .lineages
+        .iter()
+        .any(|l| !l.predecessors.is_empty() && l.predecessors.contains_key(&snapshot.id))
+}
+
 /// Builds the full evolution context from every eligible stored snapshot.
 pub fn build_evolution(store: &HistoryStore) -> io::Result<EvolutionContext> {
+    build_evolution_with_lineages(store, &LineageData::default())
+}
+
+/// Builds the evolution timeline applying the stored lineage links: each
+/// snapshot is resolved to at most one effective tag per lineage.
+pub fn build_evolution_with_lineages(
+    store: &HistoryStore,
+    lineages: &LineageData,
+) -> io::Result<EvolutionContext> {
     let (snapshots, skipped_snapshots, merged_duplicates) = select_evolution_snapshots(store)?;
     let n = snapshots.len();
+    let resolved_by_point: Vec<Vec<_>> = snapshots
+        .iter()
+        .map(|snapshot| resolve_snapshot(snapshot, Some(lineages)))
+        .collect();
     let mut points = Vec::with_capacity(n);
-    for snapshot in &snapshots {
-        let countries = snapshot
-            .economy
-            .as_ref()
-            .map(|e| e.countries.len())
-            .unwrap_or(0);
+    for (index, snapshot) in snapshots.iter().enumerate() {
+        let resolved = &resolved_by_point[index];
+        let raw_player = snapshot.player.trim().to_ascii_uppercase();
+        let player_effective = resolved
+            .iter()
+            .find(|r| r.original_tag == raw_player)
+            .map(|r| r.tag.clone())
+            .unwrap_or(raw_player);
         points.push(EvolutionPoint {
             snapshot_id: snapshot.id.clone(),
             game_date: snapshot.game_date.clone(),
             date_days: game_date_to_days(&snapshot.game_date),
             saved_at_ms: snapshot.saved_at_ms,
             player: snapshot.player.clone(),
+            player_effective,
             player_name: snapshot.player_name.clone(),
             mods: snapshot.mods.clone(),
             has_evolution: snapshot.has_evolution,
-            countries,
+            countries: resolved.len(),
         });
     }
 
@@ -249,13 +303,12 @@ pub fn build_evolution(store: &HistoryStore) -> io::Result<EvolutionContext> {
     let mut pop_types = BTreeSet::new();
     let mut culture_keys = BTreeSet::new();
     let mut religion_keys = BTreeSet::new();
-    for snapshot in &snapshots {
-        if let Some(eco) = &snapshot.economy {
-            for country in &eco.countries {
-                pop_types.extend(country.society.pop_types.keys().cloned());
-                culture_keys.extend(country.society.cultures.keys().cloned());
-                religion_keys.extend(country.society.religions.keys().cloned());
-            }
+    for resolved in &resolved_by_point {
+        for entry in resolved {
+            let country = &entry.country;
+            pop_types.extend(country.society.pop_types.keys().cloned());
+            culture_keys.extend(country.society.cultures.keys().cloned());
+            religion_keys.extend(country.society.religions.keys().cloned());
         }
     }
 
@@ -283,10 +336,34 @@ pub fn build_evolution(store: &HistoryStore) -> io::Result<EvolutionContext> {
         let Some(eco) = snapshot.economy.as_ref() else {
             continue;
         };
+        let resolved = &resolved_by_point[index];
         let summary: &EconomySummary = &eco.summary;
         let has_evo = snapshot.has_evolution;
-        let total_gdp = summary.total_gdp;
-        let total_population = summary.total_population;
+        let affects = lineage_affects_point(snapshot, lineages);
+        let (total_gdp, total_population, total_export, total_import, total_gold) = if affects {
+            let mut gdp = 0.0f64;
+            let mut population = 0i64;
+            let mut export = 0.0f64;
+            let mut import = 0.0f64;
+            let mut gold = 0i64;
+            for entry in resolved {
+                let country = &entry.country;
+                gdp += finite_or_zero(country.gdp);
+                population += country.population;
+                export += finite_or_zero(country.exported);
+                import += finite_or_zero(country.imported);
+                gold += country.gold_income;
+            }
+            (gdp, population, export, import, gold)
+        } else {
+            (
+                summary.total_gdp,
+                summary.total_population,
+                summary.total_export,
+                summary.total_import,
+                summary.gold_income,
+            )
+        };
 
         for (key, value) in &snapshot.culture_names {
             if !value.trim().is_empty() {
@@ -307,9 +384,9 @@ pub fn build_evolution(store: &HistoryStore) -> io::Result<EvolutionContext> {
         };
         push_metric(&mut world.gdp, Some(total_gdp));
         push_metric(&mut world.gdp_per_capita, Some(gdp_per_capita));
-        push_metric(&mut world.exports, Some(summary.total_export));
-        push_metric(&mut world.imports, Some(summary.total_import));
-        push_metric(&mut world.gold_income, Some(summary.gold_income as f64));
+        push_metric(&mut world.exports, Some(total_export));
+        push_metric(&mut world.imports, Some(total_import));
+        push_metric(&mut world.gold_income, Some(total_gold as f64));
         push_metric(&mut world.population, Some(total_population as f64));
 
         let (literacy, militancy, consciousness, army, navy) = if has_evo {
@@ -321,7 +398,8 @@ pub fn build_evolution(store: &HistoryStore) -> io::Result<EvolutionContext> {
             let mut army_strength = 0.0f64;
             let mut navy_ships = 0.0f64;
             let mut navy_strength = 0.0f64;
-            for country in &eco.countries {
+            for entry in resolved {
+                let country = &entry.country;
                 let w = country.population.max(0) as f64;
                 if w > 0.0 {
                     weight += w;
@@ -352,26 +430,24 @@ pub fn build_evolution(store: &HistoryStore) -> io::Result<EvolutionContext> {
         push_metric(&mut world.literacy, literacy);
         push_metric(&mut world.militancy, militancy);
         push_metric(&mut world.consciousness, consciousness);
-        push_metric(
-            &mut world.army_brigades,
-            army.map(|(brigades, _)| brigades),
-        );
-        push_metric(
-            &mut world.army_strength,
-            army.map(|(_, strength)| strength),
-        );
+        push_metric(&mut world.army_brigades, army.map(|(brigades, _)| brigades));
+        push_metric(&mut world.army_strength, army.map(|(_, strength)| strength));
         push_metric(&mut world.navy_ships, navy.map(|(ships, _)| ships));
-        push_metric(
-            &mut world.navy_strength,
-            navy.map(|(_, strength)| strength),
-        );
+        push_metric(&mut world.navy_strength, navy.map(|(_, strength)| strength));
 
         for (key, series) in &mut world.population_by_type {
             if has_evo {
-                let total: i64 = eco
-                    .countries
+                let total: i64 = resolved
                     .iter()
-                    .map(|c| c.society.pop_types.get(key).copied().unwrap_or(0))
+                    .map(|entry| {
+                        entry
+                            .country
+                            .society
+                            .pop_types
+                            .get(key)
+                            .copied()
+                            .unwrap_or(0)
+                    })
                     .sum();
                 series.push(Some(total as f64));
             } else {
@@ -380,10 +456,17 @@ pub fn build_evolution(store: &HistoryStore) -> io::Result<EvolutionContext> {
         }
         for (key, series) in &mut world.cultures {
             if has_evo {
-                let total: i64 = eco
-                    .countries
+                let total: i64 = resolved
                     .iter()
-                    .map(|c| c.society.cultures.get(key).copied().unwrap_or(0))
+                    .map(|entry| {
+                        entry
+                            .country
+                            .society
+                            .cultures
+                            .get(key)
+                            .copied()
+                            .unwrap_or(0)
+                    })
                     .sum();
                 series.push(Some(total as f64));
             } else {
@@ -392,10 +475,17 @@ pub fn build_evolution(store: &HistoryStore) -> io::Result<EvolutionContext> {
         }
         for (key, series) in &mut world.religions {
             if has_evo {
-                let total: i64 = eco
-                    .countries
+                let total: i64 = resolved
                     .iter()
-                    .map(|c| c.society.religions.get(key).copied().unwrap_or(0))
+                    .map(|entry| {
+                        entry
+                            .country
+                            .society
+                            .religions
+                            .get(key)
+                            .copied()
+                            .unwrap_or(0)
+                    })
                     .sum();
                 series.push(Some(total as f64));
             } else {
@@ -404,15 +494,25 @@ pub fn build_evolution(store: &HistoryStore) -> io::Result<EvolutionContext> {
         }
 
         // --- Countries ------------------------------------------------------
-        for country in &eco.countries {
-            let tag = country.tag.as_str();
-            let entry = countries.entry(tag.to_string()).or_insert_with(|| {
-                EvolutionCountrySeries::new(tag, &country.name, index)
-            });
-            if (entry.name == entry.tag || entry.name.trim().is_empty())
-                && !country.name.trim().is_empty()
-            {
-                entry.name = country.name.clone();
+        for resolved_country in resolved {
+            let country = &resolved_country.country;
+            let tag = resolved_country.tag.as_str();
+            let entry = countries
+                .entry(tag.to_string())
+                .or_insert_with(|| EvolutionCountrySeries::new(tag, &country.name, index));
+            let trimmed_name = country.name.trim();
+            if !trimmed_name.is_empty() {
+                if trimmed_name != entry.tag && !entry.aliases.iter().any(|n| n == trimmed_name) {
+                    entry.aliases.push(trimmed_name.to_string());
+                }
+                if trimmed_name != entry.tag {
+                    entry.name = trimmed_name.to_string();
+                } else if entry.name.trim().is_empty() {
+                    entry.name = trimmed_name.to_string();
+                }
+            }
+            if let Some(lineage) = &resolved_country.lineage {
+                entry.lineage = Some(lineage.clone());
             }
             if entry.gdp.len() < index + 1 {
                 // A new country discovered mid-timeline: pad the earlier dates.
@@ -435,7 +535,11 @@ pub fn build_evolution(store: &HistoryStore) -> io::Result<EvolutionContext> {
                 ] {
                     series.extend(std::iter::repeat_n(None, padding));
                 }
+                entry
+                    .original_tags
+                    .extend(std::iter::repeat_n(None, padding));
             }
+            entry.original_tags[index] = Some(resolved_country.original_tag.clone());
             let share = if total_gdp != 0.0 {
                 country.gdp / total_gdp * 100.0
             } else {
@@ -481,6 +585,9 @@ pub fn build_evolution(store: &HistoryStore) -> io::Result<EvolutionContext> {
                 ] {
                     series.extend(std::iter::repeat_n(None, padding));
                 }
+                entry
+                    .original_tags
+                    .extend(std::iter::repeat_n(None, padding));
             }
         }
     }
@@ -507,16 +614,13 @@ pub fn build_evolution(store: &HistoryStore) -> io::Result<EvolutionContext> {
             ] {
                 series.extend(std::iter::repeat_n(None, padding));
             }
+            entry
+                .original_tags
+                .extend(std::iter::repeat_n(None, padding));
         }
     }
     country_list.sort_by(|a, b| {
-        let last = |series: &[Option<f64>]| {
-            series
-                .iter()
-                .rev()
-                .find_map(|v| *v)
-                .unwrap_or(0.0)
-        };
+        let last = |series: &[Option<f64>]| series.iter().rev().find_map(|v| *v).unwrap_or(0.0);
         last(&b.gdp)
             .partial_cmp(&last(&a.gdp))
             .unwrap_or(std::cmp::Ordering::Equal)
@@ -544,27 +648,37 @@ pub fn build_evolution(store: &HistoryStore) -> io::Result<EvolutionContext> {
 
 /// Builds the breakdown series (POP types, cultures and religions) for one
 /// country across the evolution timeline.
-pub fn evolution_country_breakdown(
+pub fn evolution_country_breakdown(store: &HistoryStore, tag: &str) -> io::Result<BreakdownSeries> {
+    evolution_country_breakdown_with_lineages(store, tag, &LineageData::default())
+}
+
+/// Builds the breakdown series for one lineage anchor (or raw tag when no
+/// lineage applies), resolving every snapshot first.
+pub fn evolution_country_breakdown_with_lineages(
     store: &HistoryStore,
     tag: &str,
+    lineages: &LineageData,
 ) -> io::Result<BreakdownSeries> {
     let (snapshots, _, _) = select_evolution_snapshots(store)?;
     let tag_upper = tag.trim().to_ascii_uppercase();
     let n = snapshots.len();
+    let resolved_by_point: Vec<Vec<_>> = snapshots
+        .iter()
+        .map(|snapshot| resolve_snapshot(snapshot, Some(lineages)))
+        .collect();
 
     let mut type_keys = BTreeSet::new();
     let mut culture_keys = BTreeSet::new();
     let mut religion_keys = BTreeSet::new();
-    for snapshot in &snapshots {
+    for (snapshot, resolved) in snapshots.iter().zip(&resolved_by_point) {
         if !snapshot.has_evolution {
             continue;
         }
-        if let Some(eco) = &snapshot.economy {
-            if let Some(country) = eco.countries.iter().find(|c| c.tag == tag_upper) {
-                type_keys.extend(country.society.pop_types.keys().cloned());
-                culture_keys.extend(country.society.cultures.keys().cloned());
-                religion_keys.extend(country.society.religions.keys().cloned());
-            }
+        if let Some(entry) = resolved.iter().find(|r| r.tag == tag_upper) {
+            let country = &entry.country;
+            type_keys.extend(country.society.pop_types.keys().cloned());
+            culture_keys.extend(country.society.cultures.keys().cloned());
+            religion_keys.extend(country.society.religions.keys().cloned());
         }
     }
     let mut series = BreakdownSeries {
@@ -584,15 +698,15 @@ pub fn evolution_country_breakdown(
             .map(|k| (k.clone(), vec![None; n]))
             .collect(),
     };
-    for (index, snapshot) in snapshots.iter().enumerate() {
-        let Some(eco) = snapshot.economy.as_ref() else {
+    for (index, entry) in resolved_by_point.iter().enumerate() {
+        let snapshot = &snapshots[index];
+        let Some(resolved) = entry.iter().find(|r| r.tag == tag_upper) else {
             continue;
         };
-        let Some(country) = eco.countries.iter().find(|c| c.tag == tag_upper) else {
-            continue;
-        };
-        if series.name == series.tag && !country.name.trim().is_empty() {
-            series.name = country.name.clone();
+        let country = &resolved.country;
+        let name = country.name.trim();
+        if !name.is_empty() && name != series.tag {
+            series.name = name.to_string();
         }
         series.population[index] = Some(country.population as f64);
         if !snapshot.has_evolution {
@@ -662,12 +776,7 @@ pub fn evolution_world_csv(ctx: &EvolutionContext) -> String {
     ]));
     let w = &ctx.world;
     for i in 0..ctx.points.len() {
-        let lit = w
-            .literacy
-            .get(i)
-            .copied()
-            .flatten()
-            .map(|v| v * 100.0);
+        let lit = w.literacy.get(i).copied().flatten().map(|v| v * 100.0);
         out.push_str(&csv_row(&[
             ctx.points[i].game_date.clone(),
             opt_num(w.gdp.get(i).copied().flatten()),
@@ -696,6 +805,8 @@ pub fn evolution_countries_csv(ctx: &EvolutionContext) -> String {
         "fecha",
         "pais",
         "etiqueta",
+        "etiqueta_original",
+        "linaje",
         "pib",
         "pib_percapita",
         "cuota_pib_pct",
@@ -724,10 +835,18 @@ pub fn evolution_countries_csv(ctx: &EvolutionContext) -> String {
                 .flatten()
                 .map(|v| v * 100.0);
             let share = country.gdp_share.get(index).copied().flatten();
+            let original_tag = country
+                .original_tags
+                .get(index)
+                .and_then(|v| v.as_deref())
+                .unwrap_or(country.tag.as_str())
+                .to_string();
             out.push_str(&csv_row(&[
                 point.game_date.clone(),
                 country.name.clone(),
                 country.tag.clone(),
+                original_tag,
+                country.lineage.clone().unwrap_or_default(),
                 opt_num(country.gdp.get(index).copied().flatten()),
                 opt_num(country.gdp_per_capita.get(index).copied().flatten()),
                 opt_num(share),
@@ -763,7 +882,13 @@ pub fn evolution_breakdown_csv(
     };
     let mut out = String::new();
     out.push_str(&csv_row(&[
-        "fecha", "ambito", "categoria", "clave", "nombre", "poblacion", "porcentaje",
+        "fecha",
+        "ambito",
+        "categoria",
+        "clave",
+        "nombre",
+        "poblacion",
+        "porcentaje",
     ]));
     for (index, date) in dates.iter().enumerate() {
         let total = series.population.get(index).copied().flatten();
@@ -842,20 +967,34 @@ pub fn export_evolution(
     kind: EvolutionExportKind,
     tag: Option<&str>,
 ) -> io::Result<String> {
-    let ctx = build_evolution(store)?;
+    export_evolution_with_lineages(store, kind, tag, &LineageData::default())
+}
+
+/// Renders an evolution export applying the stored lineage links.
+pub fn export_evolution_with_lineages(
+    store: &HistoryStore,
+    kind: EvolutionExportKind,
+    tag: Option<&str>,
+    lineages: &LineageData,
+) -> io::Result<String> {
+    let ctx = build_evolution_with_lineages(store, lineages)?;
     match kind {
         EvolutionExportKind::Json => serde_json::to_string_pretty(&ctx)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("serialize: {e}"))),
         EvolutionExportKind::WorldCsv => Ok(evolution_world_csv(&ctx)),
         EvolutionExportKind::CountriesCsv => Ok(evolution_countries_csv(&ctx)),
         EvolutionExportKind::CulturesCsv => {
-            export_breakdown(&ctx, store, EvolutionExportKind::CulturesCsv, tag)
+            export_breakdown(&ctx, store, EvolutionExportKind::CulturesCsv, tag, lineages)
         }
-        EvolutionExportKind::ReligionsCsv => {
-            export_breakdown(&ctx, store, EvolutionExportKind::ReligionsCsv, tag)
-        }
+        EvolutionExportKind::ReligionsCsv => export_breakdown(
+            &ctx,
+            store,
+            EvolutionExportKind::ReligionsCsv,
+            tag,
+            lineages,
+        ),
         EvolutionExportKind::PopTypesCsv => {
-            export_breakdown(&ctx, store, EvolutionExportKind::PopTypesCsv, tag)
+            export_breakdown(&ctx, store, EvolutionExportKind::PopTypesCsv, tag, lineages)
         }
     }
 }
@@ -865,15 +1004,14 @@ fn export_breakdown(
     store: &HistoryStore,
     kind: EvolutionExportKind,
     tag: Option<&str>,
+    lineages: &LineageData,
 ) -> io::Result<String> {
     let tag = tag.map(str::trim).filter(|t| !t.is_empty());
     let (series, category, names) = match tag {
         Some(tag) => {
-            let series = evolution_country_breakdown(store, tag)?;
+            let series = evolution_country_breakdown_with_lineages(store, tag, lineages)?;
             match kind {
-                EvolutionExportKind::CulturesCsv => {
-                    (series, "cultures", ctx.culture_names.clone())
-                }
+                EvolutionExportKind::CulturesCsv => (series, "cultures", ctx.culture_names.clone()),
                 EvolutionExportKind::ReligionsCsv => {
                     (series, "religions", ctx.religion_names.clone())
                 }
@@ -883,9 +1021,7 @@ fn export_breakdown(
         None => {
             let series = world_breakdown(ctx);
             match kind {
-                EvolutionExportKind::CulturesCsv => {
-                    (series, "cultures", ctx.culture_names.clone())
-                }
+                EvolutionExportKind::CulturesCsv => (series, "cultures", ctx.culture_names.clone()),
                 EvolutionExportKind::ReligionsCsv => {
                     (series, "religions", ctx.religion_names.clone())
                 }
@@ -901,7 +1037,9 @@ fn export_breakdown(
 mod tests {
     use super::*;
     use crate::context::{CountryInfo, WarContext};
-    use crate::economy::{EconomyContext, EconomyCountry, EconomySummary, MilitaryStats, SocietyStats};
+    use crate::economy::{
+        EconomyContext, EconomyCountry, EconomySummary, MilitaryStats, SocietyStats,
+    };
     use crate::history::build_snapshot;
     use crate::model::SaveMetadata;
     use std::fs;
@@ -962,14 +1100,8 @@ mod tests {
             products: Vec::new(),
             mods: vec!["MyMod".to_string()],
             save_mod: Some("MyMod".to_string()),
-            culture_names: BTreeMap::from([(
-                "mexican".to_string(),
-                "Mexican".to_string(),
-            )]),
-            religion_names: BTreeMap::from([(
-                "catholic".to_string(),
-                "Catholic".to_string(),
-            )]),
+            culture_names: BTreeMap::from([("mexican".to_string(), "Mexican".to_string())]),
+            religion_names: BTreeMap::from([("catholic".to_string(), "Catholic".to_string())]),
         }
     }
 
@@ -1029,8 +1161,19 @@ mod tests {
         let eco_a = economy(
             "1841.1.1",
             vec![
-                country_snapshot("MEX", "México", 100.0, 100, "mexican", "catholic", "farmers", 2),
-                country_snapshot("USA", "Estados Unidos", 200.0, 200, "english", "protestant", "craftsmen", 3),
+                country_snapshot(
+                    "MEX", "México", 100.0, 100, "mexican", "catholic", "farmers", 2,
+                ),
+                country_snapshot(
+                    "USA",
+                    "Estados Unidos",
+                    200.0,
+                    200,
+                    "english",
+                    "protestant",
+                    "craftsmen",
+                    3,
+                ),
             ],
         );
         let war_a = war_ctx("1841.1.1");
@@ -1041,8 +1184,19 @@ mod tests {
         let eco_b = economy(
             "1842.1.1",
             vec![
-                country_snapshot("MEX", "México", 120.0, 110, "mexican", "catholic", "farmers", 4),
-                country_snapshot("USA", "Estados Unidos", 260.0, 220, "english", "protestant", "craftsmen", 5),
+                country_snapshot(
+                    "MEX", "México", 120.0, 110, "mexican", "catholic", "farmers", 4,
+                ),
+                country_snapshot(
+                    "USA",
+                    "Estados Unidos",
+                    260.0,
+                    220,
+                    "english",
+                    "protestant",
+                    "craftsmen",
+                    5,
+                ),
             ],
         );
         let war_b = war_ctx("1842.1.1");
@@ -1053,14 +1207,7 @@ mod tests {
         let eco_c = economy(
             "1842.1.1",
             vec![country_snapshot(
-                "MEX",
-                "México",
-                150.0,
-                120,
-                "mexican",
-                "catholic",
-                "farmers",
-                6,
+                "MEX", "México", 150.0, 120, "mexican", "catholic", "farmers", 6,
             )],
         );
         let save_c = root.join("c.v2");
@@ -1090,8 +1237,14 @@ mod tests {
             &vec![Some(200.0), Some(0.0)]
         );
         assert!(ctx.pop_types.contains(&"farmers".to_string()));
-        assert_eq!(ctx.pop_type_names.get("farmers").map(String::as_str), Some("Campesinos"));
-        assert_eq!(ctx.culture_names.get("mexican").map(String::as_str), Some("Mexican"));
+        assert_eq!(
+            ctx.pop_type_names.get("farmers").map(String::as_str),
+            Some("Campesinos")
+        );
+        assert_eq!(
+            ctx.culture_names.get("mexican").map(String::as_str),
+            Some("Mexican")
+        );
 
         let usa = ctx.countries.iter().find(|c| c.tag == "USA").unwrap();
         assert_eq!(usa.gdp, vec![Some(200.0), None]);
@@ -1119,9 +1272,12 @@ mod tests {
         assert!(csv.starts_with("fecha,pib_total,pib_percapita,"));
         assert!(csv.contains("1841.1.1,300,100000,100,300,"));
         let countries_csv = evolution_countries_csv(&ctx);
-        assert!(countries_csv.contains("1842.1.1,México,MEX,150,"));
+        assert!(countries_csv.contains("1842.1.1,México,MEX,MEX,,150,"));
         let breakdown_csv = evolution_breakdown_csv(
-            &ctx.points.iter().map(|p| p.game_date.clone()).collect::<Vec<_>>(),
+            &ctx.points
+                .iter()
+                .map(|p| p.game_date.clone())
+                .collect::<Vec<_>>(),
             &breakdown,
             "cultures",
             &ctx.culture_names,
@@ -1140,14 +1296,7 @@ mod tests {
         let eco = economy(
             "1841.1.1",
             vec![country_snapshot(
-                "MEX",
-                "México",
-                100.0,
-                100,
-                "mexican",
-                "catholic",
-                "farmers",
-                2,
+                "MEX", "México", 100.0, 100, "mexican", "catholic", "farmers", 2,
             )],
         );
         let snap = build_snapshot(
@@ -1174,7 +1323,14 @@ mod tests {
             c.remove("society");
             c.remove("military");
             c.remove("gdpPart");
-            for k in ["population", "gdp", "gdpPerCapita", "goldIncome", "exported", "imported"] {
+            for k in [
+                "population",
+                "gdp",
+                "gdpPerCapita",
+                "goldIncome",
+                "exported",
+                "imported",
+            ] {
                 assert!(c.contains_key(k));
             }
             c.insert("literacy".into(), serde_json::Value::Null);

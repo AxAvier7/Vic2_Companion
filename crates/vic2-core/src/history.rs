@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::context::WarContext;
 use crate::economy::{EconomyContext, EconomySummary, MilitaryStats, SocietyStats};
+use crate::lineage::{resolve_snapshot, LineageData, ResolvedCountry};
 
 /// Milliseconds since the UNIX epoch, saturating to 0 if the clock is before it.
 pub fn unix_ms_now() -> u64 {
@@ -343,9 +344,7 @@ pub fn build_snapshot(
         .save_mod
         .clone()
         .or_else(|| economy.and_then(|e| e.save_mod.clone()));
-    let culture_names = economy
-        .map(|e| e.culture_names.clone())
-        .unwrap_or_default();
+    let culture_names = economy.map(|e| e.culture_names.clone()).unwrap_or_default();
     let religion_names = economy
         .map(|e| e.religion_names.clone())
         .unwrap_or_default();
@@ -447,9 +446,8 @@ impl HistoryStore {
             ));
         }
         fs::create_dir_all(self.snapshots_dir())?;
-        let bytes = serde_json::to_vec(snapshot).map_err(|e| {
-            io::Error::new(io::ErrorKind::InvalidData, format!("serialize: {e}"))
-        })?;
+        let bytes = serde_json::to_vec(snapshot)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("serialize: {e}")))?;
         write_atomic(&self.snapshot_path(&snapshot.id), &bytes)?;
         let summary = SnapshotSummary::from(snapshot);
         let mut index = self.list()?;
@@ -460,9 +458,8 @@ impl HistoryStore {
                 .cmp(&a.saved_at_ms)
                 .then_with(|| b.id.cmp(&a.id))
         });
-        let index_bytes = serde_json::to_vec_pretty(&index).map_err(|e| {
-            io::Error::new(io::ErrorKind::InvalidData, format!("serialize: {e}"))
-        })?;
+        let index_bytes = serde_json::to_vec_pretty(&index)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("serialize: {e}")))?;
         write_atomic(&self.index_path(), &index_bytes)?;
         Ok(summary)
     }
@@ -659,6 +656,15 @@ pub struct TotalsComparison {
 pub struct CountryDelta {
     pub tag: String,
     pub name: String,
+    /// Original raw tag stored in the older snapshot, when present.
+    #[serde(default)]
+    pub from_tag: Option<String>,
+    /// Original raw tag stored in the newer snapshot, when present.
+    #[serde(default)]
+    pub to_tag: Option<String>,
+    /// Anchor tag of the lineage that resolved this row, if any.
+    #[serde(default)]
+    pub lineage: Option<String>,
     #[serde(default)]
     pub present_from: bool,
     #[serde(default)]
@@ -721,6 +727,9 @@ pub struct SnapshotComparison {
     pub wars_ended: Vec<SnapshotWar>,
     pub wars_ongoing: Vec<SnapshotWar>,
     pub has_economy: bool,
+    /// Anchor tags of lineages whose links affected either snapshot.
+    #[serde(default)]
+    pub applied_lineages: Vec<String>,
 }
 
 fn finite(n: f64) -> f64 {
@@ -747,27 +756,125 @@ fn per_capita(summary: &EconomySummary) -> f64 {
     }
 }
 
+fn resolved_countries(
+    snapshot: &Snapshot,
+    lineages: &LineageData,
+) -> BTreeMap<String, ResolvedCountry> {
+    resolve_snapshot(snapshot, Some(lineages))
+        .into_iter()
+        .map(|r| (r.tag.clone(), r))
+        .collect()
+}
+
+fn lineage_affects(snapshot: &Snapshot, lineages: &LineageData) -> bool {
+    lineages
+        .lineages
+        .iter()
+        .any(|l| !l.predecessors.is_empty() && l.predecessors.contains_key(&snapshot.id))
+}
+
+fn country_display_name(
+    primary: Option<&ResolvedCountry>,
+    fallback: Option<&ResolvedCountry>,
+    tag: &str,
+) -> String {
+    let mut candidates = Vec::new();
+    if let Some(c) = primary {
+        candidates.push(c.name.as_str());
+    }
+    if let Some(c) = fallback {
+        candidates.push(c.name.as_str());
+    }
+    for name in candidates {
+        let name = name.trim();
+        if !name.is_empty() && name != tag {
+            return name.to_string();
+        }
+    }
+    tag.to_string()
+}
+
 /// Compares two snapshots (`from` = older baseline, `to` = newer).
 pub fn compare_snapshots(from: &Snapshot, to: &Snapshot) -> SnapshotComparison {
+    compare_snapshots_with_lineages(from, to, &LineageData::default())
+}
+
+/// Compares two snapshots applying the stored lineage links: a predecessor tag
+/// resolved to its lineage anchor in one snapshot is compared against the
+/// anchor tag in the other, so the delta follows the same country.
+pub fn compare_snapshots_with_lineages(
+    from: &Snapshot,
+    to: &Snapshot,
+    lineages: &LineageData,
+) -> SnapshotComparison {
     let from_eco = from.economy.as_ref();
     let to_eco = to.economy.as_ref();
     let from_sum = from_eco.map(|e| &e.summary);
     let to_sum = to_eco.map(|e| &e.summary);
 
-    let gdp_from = finite(from_sum.map(|s| s.total_gdp).unwrap_or(0.0));
-    let gdp_to = finite(to_sum.map(|s| s.total_gdp).unwrap_or(0.0));
-    let pop_from = from_sum.map(|s| s.total_population).unwrap_or(0);
-    let pop_to = to_sum.map(|s| s.total_population).unwrap_or(0);
-    let gpc_from = from_sum.map(per_capita).map(finite).unwrap_or(0.0);
-    let gpc_to = to_sum.map(per_capita).map(finite).unwrap_or(0.0);
+    let from_resolved = resolved_countries(from, lineages);
+    let to_resolved = resolved_countries(to, lineages);
+    let from_lineage = lineage_affects(from, lineages);
+    let to_lineage = lineage_affects(to, lineages);
+
+    let resolved_totals = |map: &BTreeMap<String, ResolvedCountry>| {
+        let mut gdp = 0.0f64;
+        let mut pop = 0i64;
+        let mut export = 0.0f64;
+        let mut import = 0.0f64;
+        let mut gold = 0i64;
+        for resolved in map.values() {
+            let c = &resolved.country;
+            gdp += finite(c.gdp);
+            pop += c.population;
+            export += finite(c.exported);
+            import += finite(c.imported);
+            gold += c.gold_income;
+        }
+        (finite(gdp), pop, finite(export), finite(import), gold)
+    };
+
+    let (gdp_from, pop_from, exp_from, imp_from, gold_from) = if from_lineage {
+        resolved_totals(&from_resolved)
+    } else {
+        (
+            finite(from_sum.map(|s| s.total_gdp).unwrap_or(0.0)),
+            from_sum.map(|s| s.total_population).unwrap_or(0),
+            finite(from_sum.map(|s| s.total_export).unwrap_or(0.0)),
+            finite(from_sum.map(|s| s.total_import).unwrap_or(0.0)),
+            from_sum.map(|s| s.gold_income).unwrap_or(0),
+        )
+    };
+    let (gdp_to, pop_to, exp_to, imp_to, gold_to) = if to_lineage {
+        resolved_totals(&to_resolved)
+    } else {
+        (
+            finite(to_sum.map(|s| s.total_gdp).unwrap_or(0.0)),
+            to_sum.map(|s| s.total_population).unwrap_or(0),
+            finite(to_sum.map(|s| s.total_export).unwrap_or(0.0)),
+            finite(to_sum.map(|s| s.total_import).unwrap_or(0.0)),
+            to_sum.map(|s| s.gold_income).unwrap_or(0),
+        )
+    };
+    let per_capita_from = |gdp: f64, pop: i64| {
+        if pop > 0 {
+            gdp / pop as f64 * 100000.0
+        } else {
+            0.0
+        }
+    };
+    let gpc_from = if from_lineage {
+        per_capita_from(gdp_from, pop_from)
+    } else {
+        from_sum.map(per_capita).map(finite).unwrap_or(0.0)
+    };
+    let gpc_to = if to_lineage {
+        per_capita_from(gdp_to, pop_to)
+    } else {
+        to_sum.map(per_capita).map(finite).unwrap_or(0.0)
+    };
     let cons_from = finite(from_sum.map(|s| s.total_consumption).unwrap_or(0.0));
     let cons_to = finite(to_sum.map(|s| s.total_consumption).unwrap_or(0.0));
-    let exp_from = finite(from_sum.map(|s| s.total_export).unwrap_or(0.0));
-    let exp_to = finite(to_sum.map(|s| s.total_export).unwrap_or(0.0));
-    let imp_from = finite(from_sum.map(|s| s.total_import).unwrap_or(0.0));
-    let imp_to = finite(to_sum.map(|s| s.total_import).unwrap_or(0.0));
-    let gold_from = from_sum.map(|s| s.gold_income).unwrap_or(0);
-    let gold_to = to_sum.map(|s| s.gold_income).unwrap_or(0);
     let price_from = finite(from_sum.map(|s| s.world_avg_price).unwrap_or(0.0));
     let price_to = finite(to_sum.map(|s| s.world_avg_price).unwrap_or(0.0));
 
@@ -817,51 +924,31 @@ pub fn compare_snapshots(from: &Snapshot, to: &Snapshot) -> SnapshotComparison {
 
     // --- Countries ---------------------------------------------------------
     let mut country_tags: BTreeSet<String> = BTreeSet::new();
-    if let Some(eco) = from_eco {
-        country_tags.extend(eco.countries.iter().map(|c| c.tag.clone()));
-    }
-    if let Some(eco) = to_eco {
-        country_tags.extend(eco.countries.iter().map(|c| c.tag.clone()));
-    }
-    let from_countries: BTreeMap<&str, &SnapshotCountry> = from_eco
-        .map(|e| e.countries.iter().map(|c| (c.tag.as_str(), c)).collect())
-        .unwrap_or_default();
-    let to_countries: BTreeMap<&str, &SnapshotCountry> = to_eco
-        .map(|e| e.countries.iter().map(|c| (c.tag.as_str(), c)).collect())
-        .unwrap_or_default();
-
-    let name_for = |tag: &str| -> String {
-        let candidates = [
-            to_countries.get(tag).map(|c| c.name.as_str()),
-            from_countries.get(tag).map(|c| c.name.as_str()),
-            to.country_names.get(tag).map(|s| s.as_str()),
-            from.country_names.get(tag).map(|s| s.as_str()),
-        ];
-        for name in candidates.into_iter().flatten() {
-            if !name.trim().is_empty() && name != tag {
-                return name.to_string();
-            }
-        }
-        tag.to_string()
-    };
+    country_tags.extend(from_resolved.keys().cloned());
+    country_tags.extend(to_resolved.keys().cloned());
 
     let mut countries: Vec<CountryDelta> = country_tags
         .into_iter()
         .map(|tag| {
-            let a = from_countries.get(tag.as_str()).copied();
-            let b = to_countries.get(tag.as_str()).copied();
-            let gdp_from = finite(a.map(|c| c.gdp).unwrap_or(0.0));
-            let gdp_to = finite(b.map(|c| c.gdp).unwrap_or(0.0));
-            let gpc_from = finite(a.map(|c| c.gdp_per_capita).unwrap_or(0.0));
-            let gpc_to = finite(b.map(|c| c.gdp_per_capita).unwrap_or(0.0));
-            let pop_from = a.map(|c| c.population).unwrap_or(0);
-            let pop_to = b.map(|c| c.population).unwrap_or(0);
+            let a = from_resolved.get(&tag);
+            let b = to_resolved.get(&tag);
+            let gdp_from = finite(a.map(|r| r.country.gdp).unwrap_or(0.0));
+            let gdp_to = finite(b.map(|r| r.country.gdp).unwrap_or(0.0));
+            let gpc_from = finite(a.map(|r| r.country.gdp_per_capita).unwrap_or(0.0));
+            let gpc_to = finite(b.map(|r| r.country.gdp_per_capita).unwrap_or(0.0));
+            let pop_from = a.map(|r| r.country.population).unwrap_or(0);
+            let pop_to = b.map(|r| r.country.population).unwrap_or(0);
             CountryDelta {
-                name: name_for(&tag),
+                name: country_display_name(b, a, &tag),
+                from_tag: a.map(|r| r.original_tag.clone()),
+                to_tag: b.map(|r| r.original_tag.clone()),
+                lineage: b
+                    .and_then(|r| r.lineage.clone())
+                    .or_else(|| a.and_then(|r| r.lineage.clone())),
                 present_from: a.is_some(),
                 present_to: b.is_some(),
-                rank_from: a.map(|c| c.rank),
-                rank_to: b.map(|c| c.rank),
+                rank_from: a.map(|r| r.country.rank),
+                rank_to: b.map(|r| r.country.rank),
                 gdp_from,
                 gdp_to,
                 gdp_delta: gdp_to - gdp_from,
@@ -998,6 +1085,16 @@ pub fn compare_snapshots(from: &Snapshot, to: &Snapshot) -> SnapshotComparison {
     wars_ended.sort_by(by_start);
     wars_ongoing.sort_by(by_start);
 
+    let mut applied: BTreeSet<String> = BTreeSet::new();
+    for lineage in &lineages.lineages {
+        if lineage.predecessors.is_empty() {
+            continue;
+        }
+        if lineage.predecessors.contains_key(&from.id) || lineage.predecessors.contains_key(&to.id)
+        {
+            applied.insert(lineage.anchor_tag.to_ascii_uppercase());
+        }
+    }
     SnapshotComparison {
         from: SnapshotSummary::from(from),
         to: SnapshotSummary::from(to),
@@ -1009,6 +1106,7 @@ pub fn compare_snapshots(from: &Snapshot, to: &Snapshot) -> SnapshotComparison {
         wars_ended,
         wars_ongoing,
         has_economy: from_eco.is_some() && to_eco.is_some(),
+        applied_lineages: applied.into_iter().collect(),
     }
 }
 
@@ -1088,7 +1186,11 @@ mod tests {
 
     fn war_context(date: &str, wars: Vec<War>) -> WarContext {
         let mut countries = BTreeMap::new();
-        for (tag, name) in [("MEX", "México"), ("TEX", "Texas"), ("USA", "Estados Unidos")] {
+        for (tag, name) in [
+            ("MEX", "México"),
+            ("TEX", "Texas"),
+            ("USA", "Estados Unidos"),
+        ] {
             countries.insert(
                 tag.to_string(),
                 CountryInfo {
@@ -1338,7 +1440,10 @@ mod tests {
                 ("MEX", "México", 1, 1200.0, 110, 25.0, 12.0),
                 ("USA", "Estados Unidos", 2, 800.0, 80, 15.0, 2.0),
             ],
-            &[("timber", "Madera", 2.5, 25.0), ("coffee", "Café", 1.5, 0.0)],
+            &[
+                ("timber", "Madera", 2.5, 25.0),
+                ("coffee", "Café", 1.5, 0.0),
+            ],
         );
         eco_b.summary.world_avg_price = 3.0;
         let b = build_snapshot("b".into(), 2000, Path::new("b.v2"), &war_b, Some(&eco_b));

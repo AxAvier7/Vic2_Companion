@@ -8,6 +8,7 @@ Aplicación de escritorio ligera y portable para analizar partidas de **Victoria
 - **Economía:** PIB, PIB per cápita, mercado mundial, precios e inflación, productos, países, empleo, salarios, ingresos de oro, comercio e iconos reales de productos.
 - **Historial y comparación:** guarda cada save analizado como snapshot, compara dos fechas y muestra los cambios por país, producto y guerra.
 - **Evolución:** línea temporal por fecha de juego con series del mundo, del país del jugador y de cualquier país (con buscador); permite listar los `.v2` de una carpeta y elegir qué saves analizar, conservando la selección al cambiar de pestaña. Incluye desgloses de tipos de POP, culturas/etnias y religiones.
+- **Linajes por save:** asigna manualmente como máximo un país con tag distinto por save para representar a un país en fechas anteriores (predecesores de formables o cambios de tag). La app propone sugerencias con su motivo y permite elegir cualquier país presente en la save; los vínculos se guardan por snapshot, nunca se fusionan tags automáticamente y cada save cuenta un solo tag por linaje. Se aplican en Evolución, comparaciones y exportaciones.
 - **Gráficas:** líneas por fecha, rankings de barras o pastel y tablas filtrables.
 - **Multi-mod:** carga varios mods con prioridad configurable, detecta el mod del save y aplica sus dependencias.
 - **Exportación:** JSON, CSV y gráficas en PNG.
@@ -31,7 +32,7 @@ Requisitos: Windows 10/11 con WebView2 (incluido de serie).
 
 ## Datos y exportaciones
 
-- El historial se guarda en `%APPDATA%\com.vic2companion.app\history` (`index.json` y `snapshots\`).
+- El historial se guarda en `%APPDATA%\com.vic2companion.app\history` (`index.json` y `snapshots\`). Los linajes manuales se guardan aparte en `history\lineages.json` y se limpian al borrar sus snapshots.
 - El watcher vigila la carpeta de saves y puede avisar o recargar automáticamente al aparecer un save nuevo.
 - Las exportaciones CSV están preparadas para hojas de cálculo (UTF-8 con BOM, CRLF y punto decimal).
 - En la página de Releases se mantiene únicamente la versión más reciente.

@@ -268,7 +268,9 @@
     const q = countryQuery.trim().toLowerCase();
     const rows = comparison.countries.filter((c) => {
       if (!q) return true;
-      return `${c.tag} ${c.name}`.toLowerCase().includes(q);
+      return `${c.tag} ${c.name} ${c.fromTag ?? ""} ${c.toTag ?? ""} ${c.lineage ?? ""}`
+        .toLowerCase()
+        .includes(q);
     });
     return showAllCountries ? rows : rows.slice(0, 12);
   });
@@ -482,6 +484,14 @@
         </p>
       {/if}
 
+      {#if comparison.appliedLineages.length > 0}
+        <p class="warn">
+          Linajes aplicados en esta comparación: {comparison.appliedLineages.join(", ")}. Cada
+          predecesor elegido sustituye al tag crudo de esa save (si el tag actual y el predecesor
+          coexisten, solo se cuenta el predecesor).
+        </p>
+      {/if}
+
       <section class="panel">
         <div class="panel-head">
           <h3>Países con mayores cambios de PIB</h3>
@@ -513,6 +523,14 @@
                       <Flag tag={c.tag} />
                       <span>{c.name}</span>
                       <small class="muted">{c.tag}</small>
+                      {#if c.lineage}
+                        <span
+                          class="badge lineage"
+                          title={`Linaje ${c.lineage}: tag original ${c.fromTag ?? "—"} → ${c.toTag ?? "—"}`}
+                        >
+                          antes {c.fromTag ?? "—"} → {c.toTag ?? "—"}
+                        </span>
+                      {/if}
                       {#if !c.presentFrom}
                         <span class="badge active">nuevo</span>
                       {:else if !c.presentTo}
@@ -972,6 +990,10 @@
     padding: 0.5rem 0.65rem;
     font-size: 0.82rem;
     margin: 0;
+  }
+  .badge.lineage {
+    background: rgba(201, 162, 39, 0.18);
+    color: #f0d780;
   }
   .table-wrap {
     overflow: auto;

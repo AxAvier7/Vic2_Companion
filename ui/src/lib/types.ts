@@ -368,6 +368,12 @@ export interface TotalsComparison {
 export interface CountryDelta {
   tag: string;
   name: string;
+  /** Raw tag in the older snapshot, when present. */
+  fromTag: string | null;
+  /** Raw tag in the newer snapshot, when present. */
+  toTag: string | null;
+  /** Anchor tag of the applied lineage, if any. */
+  lineage: string | null;
   presentFrom: boolean;
   presentTo: boolean;
   rankFrom: number | null;
@@ -419,6 +425,8 @@ export interface SnapshotComparison {
   warsEnded: SnapshotWar[];
   warsOngoing: SnapshotWar[];
   hasEconomy: boolean;
+  /** Anchor tags of lineages whose links affected either snapshot. */
+  appliedLineages: string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -433,6 +441,8 @@ export interface EvolutionPoint {
   dateDays: number | null;
   savedAtMs: number;
   player: string;
+  /** Effective tag of the player's country after applying lineages. */
+  playerEffective: string;
   playerName: string;
   mods: string[];
   hasEvolution: boolean;
@@ -461,6 +471,12 @@ export interface EvolutionWorldSeries {
 export interface EvolutionCountrySeries {
   tag: string;
   name: string;
+  /** Historical names seen for this series/lineage (oldest first). */
+  aliases: string[];
+  /** Anchor tag of the lineage that resolved this series, if any. */
+  lineage: string | null;
+  /** Raw tag stored in each snapshot for this series. */
+  originalTags: Array<string | null>;
   gdp: NumSeries;
   gdpPerCapita: NumSeries;
   gdpShare: NumSeries;
@@ -496,6 +512,53 @@ export interface BreakdownSeries {
   popTypes: Record<string, NumSeries>;
   cultures: Record<string, NumSeries>;
   religions: Record<string, NumSeries>;
+}
+
+// ---------------------------------------------------------------------------
+// Manual per-save predecessors (lineages)
+// ---------------------------------------------------------------------------
+
+export interface LineageCountryOption {
+  tag: string;
+  name: string;
+  rank: number;
+  gdp: number;
+  population: number;
+}
+
+export interface LineageSuggestion {
+  tag: string;
+  name: string;
+  score: number;
+  reasons: string[];
+  gdp: number;
+  population: number;
+}
+
+export interface LineageSnapshotView {
+  snapshotId: string;
+  gameDate: string;
+  player: string;
+  playerName: string;
+  anchorPresent: boolean;
+  anchorName: string;
+  assignedPredecessor: string | null;
+  effectiveTag: string | null;
+  coexists: boolean;
+  suggestions: LineageSuggestion[];
+  countries: LineageCountryOption[];
+}
+
+export interface LineageView {
+  anchorTag: string;
+  anchorName: string;
+  anchorAliases: string[];
+  anchorPresentAnywhere: boolean;
+  previousTags: string[];
+  hasLinks: boolean;
+  snapshots: LineageSnapshotView[];
+  warnings: string[];
+  aliases: Record<string, string[]>;
 }
 
 export interface FolderSaveOutcome {

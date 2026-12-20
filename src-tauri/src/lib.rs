@@ -10,13 +10,14 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 use vic2_core::{
-    analyze_economy_with, analyze_wars_with, build_evolution, compare_snapshots,
-    evolution_country_breakdown, export_analysis, export_comparison, export_evolution,
-    export_snapshot_json, list_folder_saves_for_store, read_governments_from_path,
-    scan_folder_saves_with, scan_save_files_with, unix_ms_now, world_breakdown, BreakdownSeries,
-    EvolutionContext, EvolutionExportKind, ExportKind, FlagProvider, FolderSaveListing,
-    FolderScanReport, GameConfig, HistoryExportKind, HistoryStore, ProductIconProvider,
-    RecordOutcome, SnapshotComparison, SnapshotSummary, WarContext,
+    analyze_economy_with, analyze_wars_with, build_evolution_with_lineages,
+    compare_snapshots_with_lineages, evolution_country_breakdown_with_lineages,
+    export_analysis, export_comparison, export_evolution_with_lineages, export_snapshot_json,
+    lineage_view, list_folder_saves_for_store, read_governments_from_path, scan_folder_saves_with,
+    scan_save_files_with, unix_ms_now, world_breakdown, BreakdownSeries, EvolutionContext,
+    EvolutionExportKind, ExportKind, FlagProvider, FolderSaveListing, FolderScanReport, GameConfig,
+    HistoryExportKind, HistoryStore, LineageStore, LineageView, ProductIconProvider, RecordOutcome,
+    SnapshotComparison, SnapshotSummary, WarContext,
 };
 
 /// State that survives between Tauri commands. The flag index is expensive to
@@ -188,6 +189,14 @@ fn history_store(app: &AppHandle) -> Result<HistoryStore, String> {
     Ok(HistoryStore::new(dir.join("history")))
 }
 
+fn lineage_store(app: &AppHandle) -> Result<LineageStore, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("No se pudo obtener la carpeta de datos de la app: {e}"))?;
+    Ok(LineageStore::new(dir.join("history").join("lineages.json")))
+}
+
 /// Reads a Victoria II save file and returns metadata, wars and the localised
 /// country info (names, government, flag availability) for the active mods.
 #[tauri::command]
@@ -342,9 +351,16 @@ fn history_delete(
     state: tauri::State<'_, AppState>,
 ) -> Result<bool, String> {
     let _history = state.history_guard()?;
-    history_store(&app)?
+    let store = history_store(&app)?;
+    let deleted = store
         .delete(&id)
-        .map_err(|e| format!("No se pudo borrar el snapshot {id}: {e}"))
+        .map_err(|e| format!("No se pudo borrar el snapshot {id}: {e}"))?;
+    if deleted {
+        lineage_store(&app)?
+            .remove_snapshot(&id)
+            .map_err(|e| format!("No se pudieron limpiar los linajes del snapshot {id}: {e}"))?;
+    }
+    Ok(deleted)
 }
 
 #[tauri::command]
@@ -371,7 +387,101 @@ fn compare_history(
     let to = store
         .get(&to_id)
         .map_err(|e| format!("No se pudo leer el snapshot {to_id}: {e}"))?;
-    Ok(compare_snapshots(&from, &to))
+    let lineages = lineage_store(&app)?
+        .load()
+        .map_err(|e| format!("No se pudieron leer los linajes: {e}"))?;
+    Ok(compare_snapshots_with_lineages(&from, &to, &lineages))
+}
+
+#[tauri::command(rename_all = "camelCase")]
+async fn lineage_get(
+    anchor_tag: Option<String>,
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<LineageView, String> {
+    let store = history_store(&app)?;
+    let lineage_store = lineage_store(&app)?;
+    let history = state.history_arc();
+    let anchor = anchor_tag
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty());
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = history
+            .lock()
+            .map_err(|_| "El estado del historial está bloqueado.".to_string())?;
+        let lineages = lineage_store
+            .load()
+            .map_err(|e| format!("No se pudieron leer los linajes: {e}"))?;
+        lineage_view(&store, &lineages, anchor.as_deref())
+            .map_err(|e| format!("No se pudo construir el linaje: {e}"))
+    })
+    .await
+    .map_err(|e| format!("La lectura del linaje falló: {e}"))?
+}
+
+/// Assigns (`predecessorTag`) or clears (`null`) the predecessor of one
+/// snapshot inside a lineage and returns the refreshed editor view.
+#[tauri::command(rename_all = "camelCase")]
+async fn lineage_set(
+    anchor_tag: String,
+    snapshot_id: String,
+    predecessor_tag: Option<String>,
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<LineageView, String> {
+    let store = history_store(&app)?;
+    let lineage_store = lineage_store(&app)?;
+    let history = state.history_arc();
+    let predecessor = predecessor_tag
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty());
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = history
+            .lock()
+            .map_err(|_| "El estado del historial está bloqueado.".to_string())?;
+        lineage_store
+            .set_predecessor(
+                &store,
+                &anchor_tag,
+                &snapshot_id,
+                predecessor.as_deref(),
+            )
+            .map_err(|e| format!("No se pudo guardar el predecesor: {e}"))?;
+        let lineages = lineage_store
+            .load()
+            .map_err(|e| format!("No se pudieron leer los linajes: {e}"))?;
+        lineage_view(&store, &lineages, Some(&anchor_tag))
+            .map_err(|e| format!("No se pudo actualizar el linaje: {e}"))
+    })
+    .await
+    .map_err(|e| format!("El guardado del linaje falló: {e}"))?
+}
+
+/// Clears every predecessor link of one lineage anchor.
+#[tauri::command(rename_all = "camelCase")]
+async fn lineage_clear(
+    anchor_tag: String,
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<LineageView, String> {
+    let store = history_store(&app)?;
+    let lineage_store = lineage_store(&app)?;
+    let history = state.history_arc();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = history
+            .lock()
+            .map_err(|_| "El estado del historial está bloqueado.".to_string())?;
+        lineage_store
+            .clear_lineage(&anchor_tag)
+            .map_err(|e| format!("No se pudo limpiar el linaje: {e}"))?;
+        let lineages = lineage_store
+            .load()
+            .map_err(|e| format!("No se pudieron leer los linajes: {e}"))?;
+        lineage_view(&store, &lineages, Some(&anchor_tag))
+            .map_err(|e| format!("No se pudo actualizar el linaje: {e}"))
+    })
+    .await
+    .map_err(|e| format!("La limpieza del linaje falló: {e}"))?
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -486,7 +596,10 @@ fn export_comparison_file(
     let to = store
         .get(&to_id)
         .map_err(|e| format!("No se pudo leer el snapshot {to_id}: {e}"))?;
-    let comparison = compare_snapshots(&from, &to);
+    let lineages = lineage_store(&app)?
+        .load()
+        .map_err(|e| format!("No se pudieron leer los linajes: {e}"))?;
+    let comparison = compare_snapshots_with_lineages(&from, &to, &lineages);
     let text = export_comparison(parsed, &comparison)?;
     let bytes = write_export_file(&output_path, &text, parsed.is_csv())?;
     Ok(ExportResult {
@@ -640,12 +753,17 @@ async fn evolution_get(
     state: tauri::State<'_, AppState>,
 ) -> Result<EvolutionContext, String> {
     let store = history_store(&app)?;
+    let lineage_store = lineage_store(&app)?;
     let history = state.history_arc();
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = history
             .lock()
             .map_err(|_| "El estado del historial está bloqueado.".to_string())?;
-        build_evolution(&store).map_err(|e| format!("No se pudo construir la evolución: {e}"))
+        let lineages = lineage_store
+            .load()
+            .map_err(|e| format!("No se pudieron leer los linajes: {e}"))?;
+        build_evolution_with_lineages(&store, &lineages)
+            .map_err(|e| format!("No se pudo construir la evolución: {e}"))
     })
     .await
     .map_err(|e| format!("La lectura de la evolución falló: {e}"))?
@@ -660,6 +778,7 @@ async fn evolution_breakdown(
     state: tauri::State<'_, AppState>,
 ) -> Result<BreakdownSeries, String> {
     let store = history_store(&app)?;
+    let lineage_store = lineage_store(&app)?;
     let history = state.history_arc();
     let tag = tag
         .map(|t| t.trim().to_string())
@@ -668,11 +787,14 @@ async fn evolution_breakdown(
         let _guard = history
             .lock()
             .map_err(|_| "El estado del historial está bloqueado.".to_string())?;
+        let lineages = lineage_store
+            .load()
+            .map_err(|e| format!("No se pudieron leer los linajes: {e}"))?;
         match tag.as_deref() {
-            Some(tag) => evolution_country_breakdown(&store, tag)
+            Some(tag) => evolution_country_breakdown_with_lineages(&store, tag, &lineages)
                 .map_err(|e| format!("No se pudo leer el desglose de {tag}: {e}")),
             None => {
-                let ctx = build_evolution(&store)
+                let ctx = build_evolution_with_lineages(&store, &lineages)
                     .map_err(|e| format!("No se pudo construir la evolución: {e}"))?;
                 Ok(world_breakdown(&ctx))
             }
@@ -695,6 +817,7 @@ async fn export_evolution_file(
     let parsed = EvolutionExportKind::parse(&kind)
         .ok_or_else(|| format!("Tipo de exportación de evolución desconocido: {kind}"))?;
     let store = history_store(&app)?;
+    let lineage_store = lineage_store(&app)?;
     let history = state.history_arc();
     let tag = tag
         .map(|t| t.trim().to_string())
@@ -703,7 +826,10 @@ async fn export_evolution_file(
         let _guard = history
             .lock()
             .map_err(|_| "El estado del historial está bloqueado.".to_string())?;
-        let text = export_evolution(&store, parsed, tag.as_deref())
+        let lineages = lineage_store
+            .load()
+            .map_err(|e| format!("No se pudieron leer los linajes: {e}"))?;
+        let text = export_evolution_with_lineages(&store, parsed, tag.as_deref(), &lineages)
             .map_err(|e| format!("No se pudo exportar la evolución: {e}"))?;
         let bytes = write_export_file(&output_path, &text, parsed.is_csv())?;
         Ok(ExportResult {
@@ -996,6 +1122,9 @@ pub fn run() {
             evolution_get,
             evolution_breakdown,
             export_evolution_file,
+            lineage_get,
+            lineage_set,
+            lineage_clear,
             save_png_file,
             start_save_watch,
             stop_save_watch,
