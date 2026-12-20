@@ -27,8 +27,7 @@
     FolderScanReport,
     GameConfig,
     LineageCountryOption,
-    LineageFillOption,
-    LineageFillResult,
+    LineageSetResult,
     LineageSnapshotView,
     LineageView,
     NumSeries,
@@ -847,19 +846,24 @@
     lineageError = "";
     lineageNotice = "";
     try {
-      const result = await invoke<LineageView>("lineage_set", {
+      const result = await invoke<LineageSetResult>("lineage_set", {
         anchorTag,
         snapshotId,
         predecessorTag,
       });
-      lineage = result;
+      lineage = result.view;
       lineagePickOpen = { ...lineagePickOpen, [snapshotId]: false };
       lineagePickQuery = { ...lineagePickQuery, [snapshotId]: "" };
       lineagePickTag = { ...lineagePickTag, [snapshotId]: "" };
-      const snap = result.snapshots.find((s) => s.snapshotId === snapshotId);
+      const snap = result.view.snapshots.find((s) => s.snapshotId === snapshotId);
+      const date = snap?.gameDate ?? "la save";
       lineageNotice = predecessorTag
-        ? `Predecesor ${predecessorTag} asignado en ${snap?.gameDate ?? "la save"}.`
-        : `Predecesor quitado en ${snap?.gameDate ?? "la save"}.`;
+        ? `Predecesor ${predecessorTag} asignado en ${date}.${
+            result.applied > 0
+              ? ` Aplicado automáticamente en ${result.applied} save(s) más con ese tag.`
+              : ""
+          }`
+        : `Predecesor quitado en ${date}.`;
       if (onHistoryChanged) onHistoryChanged();
       else await loadEvolution();
     } catch (e) {
@@ -879,33 +883,6 @@
       const result = await invoke<LineageView>("lineage_clear", { anchorTag });
       lineage = result;
       lineageNotice = `Linaje de ${anchorTag} sin predecesores.`;
-      if (onHistoryChanged) onHistoryChanged();
-      else await loadEvolution();
-    } catch (e) {
-      lineageError = String(e);
-    } finally {
-      lineageBusy = "";
-    }
-  }
-
-  async function extendLineagePredecessor(
-    anchorTag: string,
-    option: LineageFillOption,
-  ) {
-    if (!desktop || lineageBusy) return;
-    lineageBusy = `fill:${option.tag}`;
-    lineageError = "";
-    lineageNotice = "";
-    try {
-      const result = await invoke<LineageFillResult>("lineage_fill", {
-        anchorTag,
-        predecessorTag: option.tag,
-      });
-      lineage = result.view;
-      lineageNotice =
-        result.applied > 0
-          ? `Predecesor ${option.tag} aplicado en ${result.applied} save(s) compatible(s) adicional(es).`
-          : `No hay más saves compatibles para ${option.tag}.`;
       if (onHistoryChanged) onHistoryChanged();
       else await loadEvolution();
     } catch (e) {
@@ -1539,33 +1516,17 @@
               <p class="muted small">
                 Asigna como máximo un país con etiqueta distinta por save para representar a este
                 país en fechas anteriores. Las sugerencias son solo propuestas con su motivo: no se
-                aplican solas y puedes elegir cualquier otro país presente en esa save. Si el tag
-                actual ya existe en una save, esa save no admite predecesor y se cuenta a sí misma
-                (cualquier vínculo guardado ahí se ignora).
+                aplican solas y puedes elegir cualquier otro país presente en esa save. Al asignar
+                un predecesor, su tag se aplica automáticamente en las demás saves anteriores o
+                posteriores donde exista ese tag y falte el actual, sin reemplazar otro predecesor
+                explícito ni saltarse conflictos. Si el tag actual ya existe en una save, esa save
+                no admite predecesor y se cuenta a sí misma (cualquier vínculo guardado ahí se
+                ignora).
               </p>
               {#if lineage && lineage.warnings.length > 0}
                 <div class="lineage-warnings">
                   {#each lineage.warnings as warning}
                     <p class="banner warn small-banner">{warning}</p>
-                  {/each}
-                </div>
-              {/if}
-              {#if lineage && lineage.fillOptions && lineage.fillOptions.length > 0}
-                <div class="lineage-fill-row">
-                  <span class="muted small">
-                    Reutilizar un predecesor ya elegido en otras saves sin {lineage.anchorTag}:
-                  </span>
-                  {#each lineage.fillOptions as option (option.tag)}
-                    <button
-                      class="secondary tiny"
-                      onclick={() => void extendLineagePredecessor(activeLineageAnchor, option)}
-                      disabled={lineageBusy !== ""}
-                      title={`Asignar ${option.tag} como predecesor en ${option.snapshotIds.length} save(s) donde falta ${lineage.anchorTag}`}
-                    >
-                      {lineageBusy === `fill:${option.tag}`
-                        ? "Aplicando…"
-                        : `Aplicar ${option.tag} en ${option.snapshotIds.length} save(s)`}
-                    </button>
                   {/each}
                 </div>
               {/if}
@@ -2765,19 +2726,6 @@
     flex-direction: column;
     gap: 0.45rem;
     min-width: 0;
-  }
-  .lineage-fill-row {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 0.35rem;
-    padding: 0.35rem 0.45rem;
-    border: 1px dashed rgba(201, 162, 39, 0.4);
-    border-radius: 6px;
-    background: rgba(201, 162, 39, 0.05);
-  }
-  .lineage-fill-row > .muted {
-    flex: 1 1 100%;
   }
   .lineage-warnings {
     display: flex;

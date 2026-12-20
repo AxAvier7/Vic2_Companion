@@ -165,6 +165,28 @@ impl LineageStore {
         Ok(data)
     }
 
+    /// Assigns or clears one predecessor and, when assigning, automatically
+    /// extends the predecessor tag to every earlier or later save where the
+    /// anchor tag is absent, the predecessor tag exists and no explicit
+    /// different predecessor is already stored. Returns the refreshed data
+    /// and how many extra snapshots were filled.
+    pub fn set_predecessor_and_fill(
+        &self,
+        history: &HistoryStore,
+        anchor_tag: &str,
+        snapshot_id: &str,
+        predecessor_tag: Option<&str>,
+    ) -> io::Result<(LineageData, usize)> {
+        let mut data = self.load()?;
+        apply_predecessor(history, &mut data, anchor_tag, snapshot_id, predecessor_tag)?;
+        self.save(&data)?;
+        let applied = match predecessor_tag.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(tag) => self.fill_predecessor(history, anchor_tag, tag)?,
+            None => 0,
+        };
+        Ok((self.load()?, applied))
+    }
+
     /// Assigns `predecessor_tag` to every save where the anchor tag is absent,
     /// the predecessor is present and no valid predecessor is already stored.
     /// Saves conflicting with another lineage are skipped. Returns the number
@@ -598,16 +620,6 @@ pub struct LineageSnapshotView {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct LineageFillOption {
-    pub tag: String,
-    pub name: String,
-    /// Saves where this predecessor can be assigned without replacing an
-    /// explicit one and without conflicting with another lineage.
-    pub snapshot_ids: Vec<String>,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct LineageView {
     pub anchor_tag: String,
     pub anchor_name: String,
@@ -619,10 +631,6 @@ pub struct LineageView {
     pub warnings: Vec<String>,
     /// Historical names observed per raw tag in the timeline (for searching).
     pub aliases: BTreeMap<String, Vec<String>>,
-    /// Predecessor tags already used in this lineage that can be extended to
-    /// other compatible saves in one action.
-    #[serde(default)]
-    pub fill_options: Vec<LineageFillOption>,
 }
 
 fn push_name(map: &mut BTreeMap<String, Vec<String>>, tag: &str, name: &str) {
@@ -789,7 +797,6 @@ fn suggestions_for(
     anchor: &str,
     anchor_names: &[String],
     raw_aliases: &BTreeMap<String, Vec<String>>,
-    known_predecessors: &[String],
     excluded: &BTreeSet<String>,
 ) -> Vec<LineageSuggestion> {
     let snapshot = &snapshots[index];
@@ -817,10 +824,6 @@ fn suggestions_for(
         }
         let mut score = 0.0f64;
         let mut reasons: Vec<String> = Vec::new();
-        let reused = known_predecessors.iter().any(|p| p == tag);
-        if reused {
-            score += 45.0;
-        }
 
         // 1. Player tag changes between consecutive saves / same player tag.
         if snapshot_player == tag {
@@ -905,12 +908,6 @@ fn suggestions_for(
             }
         }
 
-        if reused {
-            reasons.insert(
-                0,
-                "Ya se usó como predecesor de este linaje en otra save".to_string(),
-            );
-        }
         if score > 0.0 && !reasons.is_empty() {
             out.push(LineageSuggestion {
                 tag: tag.to_string(),
@@ -1081,7 +1078,6 @@ pub fn lineage_view(
                 &anchor,
                 &anchor_names,
                 &raw_aliases,
-                &previous_tags,
                 &excluded,
             )
         } else {
@@ -1104,44 +1100,6 @@ pub fn lineage_view(
         });
     }
 
-    // Predecessor tags already picked in this lineage that can be extended to
-    // other saves lacking the anchor tag.
-    let mut fill_options = Vec::new();
-    if !previous_tags.is_empty() {
-        for tag in &previous_tags {
-            let mut snapshot_ids = Vec::new();
-            for snapshot in &snapshots {
-                let Some(_) = snapshot.economy.as_ref() else {
-                    continue;
-                };
-                let raw_tags = economy_tags(snapshot);
-                if raw_tags.contains(&anchor) || !raw_tags.contains(tag) {
-                    continue;
-                }
-                let existing = stored_missing.predecessors.get(&snapshot.id);
-                if let Some(current) = existing {
-                    if current == tag {
-                        continue;
-                    }
-                    if current != &anchor && raw_tags.contains(current) {
-                        // Preserve an explicit different predecessor.
-                        continue;
-                    }
-                }
-                if validate_predecessor_assignment(&data, snapshot, &anchor, tag).is_ok() {
-                    snapshot_ids.push(snapshot.id.clone());
-                }
-            }
-            if !snapshot_ids.is_empty() {
-                fill_options.push(LineageFillOption {
-                    tag: tag.clone(),
-                    name: latest_name(&raw_aliases, tag),
-                    snapshot_ids,
-                });
-            }
-        }
-    }
-
     Ok(LineageView {
         anchor_tag: anchor,
         anchor_name,
@@ -1152,7 +1110,6 @@ pub fn lineage_view(
         snapshots: snapshot_views,
         warnings,
         aliases: raw_aliases,
-        fill_options,
     })
 }
 
@@ -1424,10 +1381,19 @@ mod tests {
     }
 
     #[test]
-    fn suggests_previously_used_predecessor_and_fills_compatible_saves() {
+    fn assigning_predecessor_auto_fills_earlier_and_later_compatible_saves() {
         let (root, history) = store_with_snapshots(
             "fill",
             vec![
+                snapshot(
+                    "s0",
+                    "1830.1.1",
+                    "PRU",
+                    vec![
+                        country("PRU", "Prusia", 80.0, 80, 2),
+                        country("BAV", "Baviera", 8.0, 10, 1),
+                    ],
+                ),
                 snapshot(
                     "s1",
                     "1840.1.1",
@@ -1455,48 +1421,52 @@ mod tests {
                         country("PRU", "Prusia", 30.0, 40, 1),
                     ],
                 ),
+                snapshot(
+                    "s4",
+                    "1870.1.1",
+                    "PRU",
+                    vec![
+                        country("PRU", "Prusia", 35.0, 45, 1),
+                        country("BAV", "Baviera", 14.0, 24, 1),
+                    ],
+                ),
             ],
         );
         let store = LineageStore::new(root.join("lineages.json"));
+        // An explicit different predecessor must be preserved.
         store
-            .set_predecessor(&history, "GER", "s1", Some("PRU"))
+            .set_predecessor(&history, "GER", "s2", Some("BAV"))
             .unwrap();
-        let view = store.view(&history, Some("GER")).unwrap();
-        let s2 = &view.snapshots[1];
-        assert!(s2.can_assign);
-        assert_eq!(s2.assigned_predecessor, None);
-        let reused = s2
-            .suggestions
-            .iter()
-            .find(|s| s.tag == "PRU")
-            .expect("reused predecessor suggested");
-        assert!(reused
-            .reasons
-            .iter()
-            .any(|r| r.contains("Ya se usó como predecesor")));
-        let fill = view
-            .fill_options
-            .iter()
-            .find(|o| o.tag == "PRU")
-            .expect("fill option for reused predecessor");
-        assert_eq!(fill.name, "Prusia");
-        assert_eq!(fill.snapshot_ids, vec!["s2".to_string()]);
 
-        let applied = store.fill_predecessor(&history, "GER", "PRU").unwrap();
-        assert_eq!(applied, 1);
+        let (data, applied) = store
+            .set_predecessor_and_fill(&history, "GER", "s1", Some("PRU"))
+            .unwrap();
+        assert_eq!(applied, 2);
+        let links = &data.lineage("GER").unwrap().predecessors;
+        assert_eq!(links.get("s0").map(String::as_str), Some("PRU"));
+        assert_eq!(links.get("s1").map(String::as_str), Some("PRU"));
+        assert_eq!(links.get("s2").map(String::as_str), Some("BAV"));
+        assert!(!links.contains_key("s3"));
+        assert_eq!(links.get("s4").map(String::as_str), Some("PRU"));
+
         let view = store.view(&history, Some("GER")).unwrap();
-        assert!(view.fill_options.is_empty());
+        let assigned: Vec<_> = view
+            .snapshots
+            .iter()
+            .map(|s| (s.game_date.as_str(), s.assigned_predecessor.as_deref()))
+            .collect();
         assert_eq!(
-            view.snapshots[0].assigned_predecessor.as_deref(),
-            Some("PRU")
-        );
-        assert_eq!(
-            view.snapshots[1].assigned_predecessor.as_deref(),
-            Some("PRU")
+            assigned,
+            vec![
+                ("1830.1.1", Some("PRU")),
+                ("1840.1.1", Some("PRU")),
+                ("1850.1.1", Some("BAV")),
+                ("1860.1.1", None),
+                ("1870.1.1", Some("PRU")),
+            ]
         );
         // The save where the anchor tag exists is never assigned a predecessor.
-        assert!(!view.snapshots[2].can_assign);
-        assert_eq!(view.snapshots[2].assigned_predecessor, None);
+        assert!(!view.snapshots[3].can_assign);
         assert_eq!(store.fill_predecessor(&history, "GER", "PRU").unwrap(), 0);
         let _ = fs::remove_dir_all(&root);
     }

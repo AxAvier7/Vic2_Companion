@@ -11,9 +11,9 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use vic2_core::{
     analyze_economy_with, analyze_wars_with, build_evolution_with_lineages,
-    compare_snapshots_with_lineages, evolution_country_breakdown_with_lineages,
-    export_analysis, export_comparison, export_evolution_with_lineages, export_snapshot_json,
-    lineage_view, list_folder_saves_for_store, read_governments_from_path, scan_folder_saves_with,
+    compare_snapshots_with_lineages, evolution_country_breakdown_with_lineages, export_analysis,
+    export_comparison, export_evolution_with_lineages, export_snapshot_json, lineage_view,
+    list_folder_saves_for_store, read_governments_from_path, scan_folder_saves_with,
     scan_save_files_with, unix_ms_now, world_breakdown, BreakdownSeries, EvolutionContext,
     EvolutionExportKind, ExportKind, FlagProvider, FolderSaveListing, FolderScanReport, GameConfig,
     HistoryExportKind, HistoryStore, LineageStore, LineageView, ProductIconProvider, RecordOutcome,
@@ -420,7 +420,9 @@ async fn lineage_get(
 }
 
 /// Assigns (`predecessorTag`) or clears (`null`) the predecessor of one
-/// snapshot inside a lineage and returns the refreshed editor view.
+/// snapshot inside a lineage. When assigning, the tag is automatically applied
+/// to every other compatible earlier/later save; returns how many extra saves
+/// were filled and the refreshed editor view.
 #[tauri::command(rename_all = "camelCase")]
 async fn lineage_set(
     anchor_tag: String,
@@ -428,7 +430,7 @@ async fn lineage_set(
     predecessor_tag: Option<String>,
     app: AppHandle,
     state: tauri::State<'_, AppState>,
-) -> Result<LineageView, String> {
+) -> Result<LineageSetResult, String> {
     let store = history_store(&app)?;
     let lineage_store = lineage_store(&app)?;
     let history = state.history_arc();
@@ -439,19 +441,15 @@ async fn lineage_set(
         let _guard = history
             .lock()
             .map_err(|_| "El estado del historial está bloqueado.".to_string())?;
-        lineage_store
-            .set_predecessor(
-                &store,
-                &anchor_tag,
-                &snapshot_id,
-                predecessor.as_deref(),
-            )
+        let (_, applied) = lineage_store
+            .set_predecessor_and_fill(&store, &anchor_tag, &snapshot_id, predecessor.as_deref())
             .map_err(|e| format!("No se pudo guardar el predecesor: {e}"))?;
         let lineages = lineage_store
             .load()
             .map_err(|e| format!("No se pudieron leer los linajes: {e}"))?;
-        lineage_view(&store, &lineages, Some(&anchor_tag))
-            .map_err(|e| format!("No se pudo actualizar el linaje: {e}"))
+        let view = lineage_view(&store, &lineages, Some(&anchor_tag))
+            .map_err(|e| format!("No se pudo actualizar el linaje: {e}"))?;
+        Ok(LineageSetResult { applied, view })
     })
     .await
     .map_err(|e| format!("El guardado del linaje falló: {e}"))?
@@ -484,39 +482,9 @@ async fn lineage_clear(
     .map_err(|e| format!("La limpieza del linaje falló: {e}"))?
 }
 
-/// Extends an already used predecessor tag to every other compatible save
-/// lacking the current anchor tag, returning how many snapshots changed.
-#[tauri::command(rename_all = "camelCase")]
-async fn lineage_fill(
-    anchor_tag: String,
-    predecessor_tag: String,
-    app: AppHandle,
-    state: tauri::State<'_, AppState>,
-) -> Result<LineageFillResult, String> {
-    let store = history_store(&app)?;
-    let lineage_store = lineage_store(&app)?;
-    let history = state.history_arc();
-    tauri::async_runtime::spawn_blocking(move || {
-        let _guard = history
-            .lock()
-            .map_err(|_| "El estado del historial está bloqueado.".to_string())?;
-        let applied = lineage_store
-            .fill_predecessor(&store, &anchor_tag, &predecessor_tag)
-            .map_err(|e| format!("No se pudo extender el predecesor: {e}"))?;
-        let lineages = lineage_store
-            .load()
-            .map_err(|e| format!("No se pudieron leer los linajes: {e}"))?;
-        let view = lineage_view(&store, &lineages, Some(&anchor_tag))
-            .map_err(|e| format!("No se pudo actualizar el linaje: {e}"))?;
-        Ok(LineageFillResult { applied, view })
-    })
-    .await
-    .map_err(|e| format!("La extensión del linaje falló: {e}"))?
-}
-
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct LineageFillResult {
+struct LineageSetResult {
     applied: usize,
     view: LineageView,
 }
@@ -533,9 +501,8 @@ fn write_export_file(output_path: &str, text: &str, bom: bool) -> Result<usize, 
     let path = Path::new(output_path);
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent).map_err(|e| {
-                format!("No se pudo crear la carpeta {}: {e}", parent.display())
-            })?;
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("No se pudo crear la carpeta {}: {e}", parent.display()))?;
         }
     }
     let payload = if bom {
@@ -817,9 +784,7 @@ async fn evolution_breakdown(
     let store = history_store(&app)?;
     let lineage_store = lineage_store(&app)?;
     let history = state.history_arc();
-    let tag = tag
-        .map(|t| t.trim().to_string())
-        .filter(|t| !t.is_empty());
+    let tag = tag.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = history
             .lock()
@@ -856,9 +821,7 @@ async fn export_evolution_file(
     let store = history_store(&app)?;
     let lineage_store = lineage_store(&app)?;
     let history = state.history_arc();
-    let tag = tag
-        .map(|t| t.trim().to_string())
-        .filter(|t| !t.is_empty());
+    let tag = tag.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = history
             .lock()
@@ -1066,13 +1029,7 @@ fn start_save_watch(
     state.stop_watcher();
     let stop = Arc::new(AtomicBool::new(false));
     let last_event: Arc<Mutex<Option<WatchEvent>>> = Arc::new(Mutex::new(None));
-    let join = spawn_watcher(
-        app,
-        path,
-        interval,
-        stop.clone(),
-        last_event.clone(),
-    )?;
+    let join = spawn_watcher(app, path, interval, stop.clone(), last_event.clone())?;
     let status = WatchStatus {
         running: true,
         folder: trimmed.clone(),
@@ -1162,7 +1119,6 @@ pub fn run() {
             lineage_get,
             lineage_set,
             lineage_clear,
-            lineage_fill,
             save_png_file,
             start_save_watch,
             stop_save_watch,
@@ -1179,10 +1135,7 @@ mod tests {
     #[test]
     fn decodes_png_data_urls() {
         assert_eq!(decode_base64("aGVsbG8=").unwrap(), b"hello");
-        assert_eq!(
-            decode_base64("AAEC").unwrap(),
-            vec![0u8, 1, 2]
-        );
+        assert_eq!(decode_base64("AAEC").unwrap(), vec![0u8, 1, 2]);
         assert!(decode_base64("not base64 !").is_err());
     }
 

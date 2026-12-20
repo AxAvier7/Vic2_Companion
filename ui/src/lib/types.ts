@@ -550,12 +550,6 @@ export interface LineageSnapshotView {
   countries: LineageCountryOption[];
 }
 
-export interface LineageFillOption {
-  tag: string;
-  name: string;
-  snapshotIds: string[];
-}
-
 export interface LineageView {
   anchorTag: string;
   anchorName: string;
@@ -566,10 +560,9 @@ export interface LineageView {
   snapshots: LineageSnapshotView[];
   warnings: string[];
   aliases: Record<string, string[]>;
-  fillOptions?: LineageFillOption[];
 }
 
-export interface LineageFillResult {
+export interface LineageSetResult {
   applied: number;
   view: LineageView;
 }

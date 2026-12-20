@@ -136,10 +136,10 @@ watcher solo funcionan en la app Tauri.
      fechas anteriores, usando una sugerencia (con su motivo) o el selector libre
      con buscador de cualquier país presente en la save. Si el tag actual ya
      existe en una save, esa save no permite elegir predecesor y se cuenta a sí
-     misma (se ignora con aviso cualquier vínculo guardado ahí). Al elegir un
-     predecesor, las demás saves lo priorizan en sus sugerencias y puedes
-     aplicarlo de una vez en las saves compatibles que no contengan el tag
-     actual (sin reemplazar otro predecesor explícito ni saltarte conflictos).
+     misma (se ignora con aviso cualquier vínculo guardado ahí). Al asignar un
+     predecesor, su tag se aplica automáticamente en todas las saves anteriores
+     o posteriores donde exista ese tag y falte el actual (sin reemplazar otro
+     predecesor explícito ni saltarse conflictos con otros linajes).
      Los vínculos se guardan por id de snapshot en `history\lineages.json`, no
      modifican los snapshots y solo afectan a la partida/mod del historial; se
      aplican a las series, totales mundiales, desgloses, comparaciones y
