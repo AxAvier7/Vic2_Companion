@@ -10,10 +10,12 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 use vic2_core::{
-    analyze_economy_with, analyze_wars_with, compare_snapshots, export_analysis,
-    export_comparison, export_snapshot_json, read_governments_from_path, unix_ms_now, ExportKind,
-    FlagProvider, GameConfig, HistoryExportKind, HistoryStore, ProductIconProvider,
-    RecordOutcome, SnapshotComparison, SnapshotSummary, WarContext,
+    analyze_economy_with, analyze_wars_with, build_evolution, compare_snapshots,
+    evolution_country_breakdown, export_analysis, export_comparison, export_evolution,
+    export_snapshot_json, read_governments_from_path, scan_folder_saves_with, unix_ms_now,
+    world_breakdown, BreakdownSeries, EvolutionContext, EvolutionExportKind, ExportKind,
+    FlagProvider, FolderScanReport, GameConfig, HistoryExportKind, HistoryStore,
+    ProductIconProvider, RecordOutcome, SnapshotComparison, SnapshotSummary, WarContext,
 };
 
 /// State that survives between Tauri commands. The flag index is expensive to
@@ -100,8 +102,9 @@ struct AppState {
     analysis: Mutex<AnalysisCache>,
     watcher: Mutex<Option<WatcherRuntime>>,
     /// Serialises history mutations (record/upgrade/delete/export reads) so
-    /// the index cannot lose an update when two commands overlap.
-    history: Mutex<()>,
+    /// the index cannot lose an update when two commands overlap. Shared via
+    /// `Arc` so blocking folder scans can lock per recorded file.
+    history: Arc<Mutex<()>>,
 }
 
 impl AppState {
@@ -162,6 +165,10 @@ impl AppState {
         self.history
             .lock()
             .map_err(|_| "El estado del historial está bloqueado.".to_string())
+    }
+
+    fn history_arc(&self) -> Arc<Mutex<()>> {
+        Arc::clone(&self.history)
     }
 
     fn stop_watcher(&self) {
@@ -488,6 +495,136 @@ fn export_comparison_file(
     })
 }
 
+/// Analyses every `.v2` file directly inside `folder` with the active game/mod
+/// configuration and records each one in the history. Emits
+/// `evolution-scan-progress` events with a `FolderSaveOutcome` per file.
+#[tauri::command(rename_all = "camelCase")]
+async fn scan_saves_folder(
+    folder: String,
+    config: Option<GameConfig>,
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<FolderScanReport, String> {
+    let trimmed = folder.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("Indica una carpeta que contenga saves (.v2).".to_string());
+    }
+    let task_folder = PathBuf::from(&trimmed);
+    if !task_folder.is_dir() {
+        return Err(format!(
+            "La carpeta no existe o no es un directorio: {trimmed}"
+        ));
+    }
+    let config = config.unwrap_or_default();
+    let store = history_store(&app)?;
+    let history = state.history_arc();
+    let emit_app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        scan_folder_saves_with(
+            &task_folder,
+            &config,
+            |path, war, economy| {
+                let _guard = history.lock().map_err(|_| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::Other,
+                        "El estado del historial está bloqueado.",
+                    )
+                })?;
+                store.record(path, war, economy)
+            },
+            |outcome| {
+                let _ = emit_app.emit("evolution-scan-progress", outcome.clone());
+            },
+        )
+    })
+    .await
+    .map_err(|e| format!("El escaneo de la carpeta falló: {e}"))?
+    .map_err(|e| format!("No se pudo analizar la carpeta: {e}"))
+}
+
+/// Builds the evolution timeline from every eligible snapshot in the history.
+#[tauri::command]
+async fn evolution_get(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<EvolutionContext, String> {
+    let store = history_store(&app)?;
+    let history = state.history_arc();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = history
+            .lock()
+            .map_err(|_| "El estado del historial está bloqueado.".to_string())?;
+        build_evolution(&store).map_err(|e| format!("No se pudo construir la evolución: {e}"))
+    })
+    .await
+    .map_err(|e| format!("La lectura de la evolución falló: {e}"))?
+}
+
+/// Population breakdown (POP types, cultures, religions) across the evolution
+/// timeline for one country, or for the whole world when `tag` is empty.
+#[tauri::command]
+async fn evolution_breakdown(
+    tag: Option<String>,
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<BreakdownSeries, String> {
+    let store = history_store(&app)?;
+    let history = state.history_arc();
+    let tag = tag
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty());
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = history
+            .lock()
+            .map_err(|_| "El estado del historial está bloqueado.".to_string())?;
+        match tag.as_deref() {
+            Some(tag) => evolution_country_breakdown(&store, tag)
+                .map_err(|e| format!("No se pudo leer el desglose de {tag}: {e}")),
+            None => {
+                let ctx = build_evolution(&store)
+                    .map_err(|e| format!("No se pudo construir la evolución: {e}"))?;
+                Ok(world_breakdown(&ctx))
+            }
+        }
+    })
+    .await
+    .map_err(|e| format!("La lectura del desglose falló: {e}"))?
+}
+
+/// Exports the evolution timeline as JSON or CSV (world, countries or a
+/// population breakdown for the world/one country).
+#[tauri::command(rename_all = "camelCase")]
+async fn export_evolution_file(
+    kind: String,
+    tag: Option<String>,
+    output_path: String,
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<ExportResult, String> {
+    let parsed = EvolutionExportKind::parse(&kind)
+        .ok_or_else(|| format!("Tipo de exportación de evolución desconocido: {kind}"))?;
+    let store = history_store(&app)?;
+    let history = state.history_arc();
+    let tag = tag
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty());
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = history
+            .lock()
+            .map_err(|_| "El estado del historial está bloqueado.".to_string())?;
+        let text = export_evolution(&store, parsed, tag.as_deref())
+            .map_err(|e| format!("No se pudo exportar la evolución: {e}"))?;
+        let bytes = write_export_file(&output_path, &text, parsed.is_csv())?;
+        Ok(ExportResult {
+            path: output_path,
+            bytes,
+            kind: parsed.as_str().to_string(),
+        })
+    })
+    .await
+    .map_err(|e| format!("La exportación de la evolución falló: {e}"))?
+}
+
 /// Minimal base64 decoder for PNG data URLs produced by the chart canvases.
 fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
     let mut out = Vec::with_capacity(input.len() * 3 / 4);
@@ -762,6 +899,10 @@ pub fn run() {
             export_analysis_file,
             export_snapshot_file,
             export_comparison_file,
+            scan_saves_folder,
+            evolution_get,
+            evolution_breakdown,
+            export_evolution_file,
             save_png_file,
             start_save_watch,
             stop_save_watch,

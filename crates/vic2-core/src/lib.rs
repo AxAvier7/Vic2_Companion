@@ -7,6 +7,7 @@ pub mod config;
 pub mod context;
 pub mod dds;
 pub mod economy;
+pub mod evolution;
 pub mod export;
 pub mod flags;
 pub mod history;
@@ -16,6 +17,7 @@ pub mod model;
 pub mod mods;
 pub mod product_icons;
 pub mod save;
+pub mod scan;
 pub mod tga;
 pub mod value;
 pub mod wars;
@@ -27,7 +29,13 @@ pub use context::{
 };
 pub use economy::{
     analyze_economy, analyze_economy_with, EconomyContext, EconomyCountry, EconomyProduct,
-    EconomySummary, ProductStorageInfo,
+    EconomySummary, MilitaryStats, ProductStorageInfo, SocietyStats,
+};
+pub use evolution::{
+    build_evolution, evolution_breakdown_csv, evolution_countries_csv,
+    evolution_country_breakdown, evolution_world_csv, export_evolution, world_breakdown,
+    BreakdownSeries, EvolutionContext, EvolutionCountrySeries, EvolutionExportKind,
+    EvolutionPoint, EvolutionWorldSeries, pop_type_label,
 };
 pub use export::{
     battles_csv, comparison_countries_csv, comparison_products_csv, comparison_summary_csv,
@@ -46,3 +54,6 @@ pub use model::*;
 pub use mods::{resolve_mods, ModResolution};
 pub use product_icons::{IconImage, ProductIconProvider};
 pub use save::{SaveData, SaveFile};
+pub use scan::{
+    scan_folder_saves, scan_folder_saves_with, FolderSaveOutcome, FolderScanReport,
+};

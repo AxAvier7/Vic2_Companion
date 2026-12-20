@@ -96,6 +96,34 @@ export interface ProductStorageInfo {
   maxDemand: number;
 }
 
+/** Population structure and social indicators of a country (or the world). */
+export interface SocietyStats {
+  /** Population-weighted literacy rate in 0..1. */
+  literacy: number;
+  /** Population-weighted militancy in 0..10. */
+  militancy: number;
+  /** Population-weighted consciousness in 0..10. */
+  consciousness: number;
+  /** Lower-case POP type (farmers, craftsmen…) -> people. */
+  popTypes: Record<string, number>;
+  /** Culture key (north_german, russian…) -> people. */
+  cultures: Record<string, number>;
+  /** Religion key (catholic, orthodox…) -> people. */
+  religions: Record<string, number>;
+}
+
+/** Land and naval forces of a country. */
+export interface MilitaryStats {
+  armyBrigades: number;
+  /** Men: strength * 1000 * count summed over every regiment. */
+  armyStrength: number;
+  armyTypes: Record<string, number>;
+  navyShips: number;
+  /** Full-strength ship equivalents. */
+  navyStrength: number;
+  navyTypes: Record<string, number>;
+}
+
 export interface EconomyCountry {
   tag: string;
   name: string;
@@ -123,6 +151,8 @@ export interface EconomyCountry {
   imported: number;
   /** Product internal name -> market figures. */
   storage: Record<string, ProductStorageInfo>;
+  society: SocietyStats;
+  military: MilitaryStats;
 }
 
 export interface EconomyProduct {
@@ -174,6 +204,8 @@ export interface EconomyContext {
   products: EconomyProduct[];
   mods: string[];
   saveMod: string | null;
+  cultureNames: Record<string, string>;
+  religionNames: Record<string, string>;
 }
 
 /** Paths used by the backend to resolve mods, localisation and flags. */
@@ -218,6 +250,10 @@ export interface SnapshotCountry {
   goldIncome: number;
   exported: number;
   imported: number;
+  /** Share of world GDP in percent. */
+  gdpPart: number;
+  society: SocietyStats;
+  military: MilitaryStats;
 }
 
 export interface SnapshotProduct {
@@ -260,6 +296,7 @@ export interface SnapshotSummary {
   totalGdp: number;
   totalPopulation: number;
   hasEconomy: boolean;
+  hasEvolution: boolean;
 }
 
 export interface Snapshot {
@@ -277,11 +314,15 @@ export interface Snapshot {
   countryNames: Record<string, string>;
   wars: SnapshotWar[];
   economy: SnapshotEconomy | null;
+  cultureNames: Record<string, string>;
+  religionNames: Record<string, string>;
+  hasEvolution: boolean;
 }
 
 export interface RecordOutcome {
   snapshot: SnapshotSummary;
   created: boolean;
+  updated: boolean;
 }
 
 export interface TotalsComparison {
@@ -378,6 +419,104 @@ export interface SnapshotComparison {
   warsEnded: SnapshotWar[];
   warsOngoing: SnapshotWar[];
   hasEconomy: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Evolution timeline (world + per-country series across every history date)
+// ---------------------------------------------------------------------------
+
+export type NumSeries = Array<number | null>;
+
+export interface EvolutionPoint {
+  snapshotId: string;
+  gameDate: string;
+  dateDays: number | null;
+  savedAtMs: number;
+  player: string;
+  playerName: string;
+  mods: string[];
+  hasEvolution: boolean;
+  countries: number;
+}
+
+export interface EvolutionWorldSeries {
+  gdp: NumSeries;
+  gdpPerCapita: NumSeries;
+  exports: NumSeries;
+  imports: NumSeries;
+  goldIncome: NumSeries;
+  population: NumSeries;
+  literacy: NumSeries;
+  militancy: NumSeries;
+  consciousness: NumSeries;
+  armyBrigades: NumSeries;
+  armyStrength: NumSeries;
+  navyShips: NumSeries;
+  navyStrength: NumSeries;
+  populationByType: Record<string, NumSeries>;
+  cultures: Record<string, NumSeries>;
+  religions: Record<string, NumSeries>;
+}
+
+export interface EvolutionCountrySeries {
+  tag: string;
+  name: string;
+  gdp: NumSeries;
+  gdpPerCapita: NumSeries;
+  gdpShare: NumSeries;
+  exports: NumSeries;
+  imports: NumSeries;
+  goldIncome: NumSeries;
+  population: NumSeries;
+  literacy: NumSeries;
+  militancy: NumSeries;
+  consciousness: NumSeries;
+  armyBrigades: NumSeries;
+  armyStrength: NumSeries;
+  navyShips: NumSeries;
+  navyStrength: NumSeries;
+}
+
+export interface EvolutionContext {
+  points: EvolutionPoint[];
+  world: EvolutionWorldSeries;
+  countries: EvolutionCountrySeries[];
+  cultureNames: Record<string, string>;
+  religionNames: Record<string, string>;
+  popTypeNames: Record<string, string>;
+  popTypes: string[];
+  skippedSnapshots: number;
+  mergedDuplicates: number;
+}
+
+export interface BreakdownSeries {
+  tag: string;
+  name: string;
+  population: NumSeries;
+  popTypes: Record<string, NumSeries>;
+  cultures: Record<string, NumSeries>;
+  religions: Record<string, NumSeries>;
+}
+
+export interface FolderSaveOutcome {
+  path: string;
+  fileName: string;
+  status: "created" | "updated" | "unchanged" | "error" | string;
+  gameDate: string;
+  player: string;
+  playerName: string;
+  snapshotId: string | null;
+  error: string | null;
+}
+
+export interface FolderScanReport {
+  folder: string;
+  files: number;
+  created: number;
+  updated: number;
+  unchanged: number;
+  failed: number;
+  snapshots: FolderSaveOutcome[];
 }
 
 // ---------------------------------------------------------------------------

@@ -2,15 +2,15 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use vic2_core::{
-    analyze_economy, analyze_economy_with, analyze_wars, analyze_wars_with, compare_snapshots,
-    export_analysis, export_comparison, export_snapshot_json, resolve_mods,
-    with_utf8_bom, ExportKind, FlagProvider, GameConfig, HistoryExportKind, HistoryStore,
-    ProductIconProvider, SaveFile,
+    analyze_economy, analyze_economy_with, analyze_wars, analyze_wars_with, build_evolution,
+    compare_snapshots, export_analysis, export_comparison, export_evolution, export_snapshot_json,
+    resolve_mods, scan_folder_saves_with, with_utf8_bom, EvolutionExportKind, ExportKind,
+    FlagProvider, GameConfig, HistoryExportKind, HistoryStore, ProductIconProvider, SaveFile,
 };
 
 fn print_usage() {
     eprintln!(
-        "Usage:\n  vic2-cli summary <save.v2>\n  vic2-cli wars-json <save.v2> [--output file]\n  vic2-cli context-json <save.v2> [--game-dir dir] [--mod path]... [--output file]\n  vic2-cli economy-json <save.v2> [--game-dir dir] [--mod path]... [--output file]\n  vic2-cli flag <TAG> [--government name] [--game-dir dir] [--mod path]... [--output file.png]\n  vic2-cli product-icon <good> [--game-dir dir] [--mod path]... [--output file.png]\n  vic2-cli export <save.v2> --kind <kind> [--game-dir dir] [--mod path]... [--output file]\n      kinds: wars-json, wars-csv, battles-csv, countries-csv, economy-json,\n             economy-summary-csv, economy-countries-csv, economy-products-csv\n  vic2-cli history-record <save.v2> --data-dir <dir> [--game-dir dir] [--mod path]... [--no-economy] [--output file]\n  vic2-cli history-list --data-dir <dir> [--output file]\n  vic2-cli history-compare <from-id> <to-id> --data-dir <dir> [--kind <kind>] [--output file]\n      kinds: comparison-json, comparison-summary-csv, comparison-countries-csv,\n             comparison-products-csv, comparison-wars-csv\n  vic2-cli history-export <id> --data-dir <dir> [--kind snapshot-json] [--output file]\n  vic2-cli history-delete <id> --data-dir <dir>"
+        "Usage:\n  vic2-cli summary <save.v2>\n  vic2-cli wars-json <save.v2> [--output file]\n  vic2-cli context-json <save.v2> [--game-dir dir] [--mod path]... [--output file]\n  vic2-cli economy-json <save.v2> [--game-dir dir] [--mod path]... [--output file]\n  vic2-cli flag <TAG> [--government name] [--game-dir dir] [--mod path]... [--output file.png]\n  vic2-cli product-icon <good> [--game-dir dir] [--mod path]... [--output file.png]\n  vic2-cli export <save.v2> --kind <kind> [--game-dir dir] [--mod path]... [--output file]\n      kinds: wars-json, wars-csv, battles-csv, countries-csv, economy-json,\n             economy-summary-csv, economy-countries-csv, economy-products-csv\n  vic2-cli history-record <save.v2> --data-dir <dir> [--game-dir dir] [--mod path]... [--no-economy] [--output file]\n  vic2-cli history-scan <folder> --data-dir <dir> [--game-dir dir] [--mod path]... [--output file]\n  vic2-cli history-list --data-dir <dir> [--output file]\n  vic2-cli history-compare <from-id> <to-id> --data-dir <dir> [--kind <kind>] [--output file]\n      kinds: comparison-json, comparison-summary-csv, comparison-countries-csv,\n             comparison-products-csv, comparison-wars-csv\n  vic2-cli history-export <id> --data-dir <dir> [--kind snapshot-json] [--output file]\n  vic2-cli history-delete <id> --data-dir <dir>\n  vic2-cli evolution-json --data-dir <dir> [--output file]\n  vic2-cli evolution-export --kind <kind> --data-dir <dir> [--tag TAG] [--output file]\n      kinds: evolution-json, evolution-world-csv, evolution-countries-csv,\n             evolution-cultures-csv, evolution-religions-csv, evolution-pop-types-csv"
     );
 }
 
@@ -31,10 +31,13 @@ fn main() -> ExitCode {
         "product-icon" => run_product_icon(&rest),
         "export" => run_export(&rest),
         "history-record" => run_history_record(&rest),
+        "history-scan" => run_history_scan(&rest),
         "history-list" => run_history_list(&rest),
         "history-compare" => run_history_compare(&rest),
         "history-export" => run_history_export(&rest),
         "history-delete" => run_history_delete(&rest),
+        "evolution-json" => run_evolution_json(&rest),
+        "evolution-export" => run_evolution_export(&rest),
         _ => {
             eprintln!("Unknown command: {cmd}");
             print_usage();
@@ -49,6 +52,7 @@ struct Options {
     data_dir: Option<String>,
     kind: Option<String>,
     government: Option<String>,
+    tag: Option<String>,
     no_economy: bool,
     config: GameConfig,
 }
@@ -60,6 +64,7 @@ fn parse_options(args: &[String]) -> Options {
         data_dir: None,
         kind: None,
         government: None,
+        tag: None,
         no_economy: false,
         config: GameConfig::default(),
     };
@@ -88,6 +93,12 @@ fn parse_options(args: &[String]) -> Options {
                 i += 1;
                 if i < args.len() {
                     opts.government = Some(args[i].clone());
+                }
+            }
+            "--tag" => {
+                i += 1;
+                if i < args.len() {
+                    opts.tag = Some(args[i].clone());
                 }
             }
             "--no-economy" => opts.no_economy = true,
@@ -472,6 +483,118 @@ fn run_history_record(args: &[String]) -> ExitCode {
         println!("{json}");
         ExitCode::SUCCESS
     }
+}
+
+fn run_history_scan(args: &[String]) -> ExitCode {
+    let opts = parse_options(args);
+    let Some(folder) = opts.positional.first() else {
+        eprintln!("Missing saves folder path");
+        return ExitCode::from(2);
+    };
+    let data_dir = match require_data_dir(&opts) {
+        Ok(d) => d,
+        Err(code) => return code,
+    };
+    let store = HistoryStore::new(&data_dir);
+    let started = std::time::Instant::now();
+    let report = match scan_folder_saves_with(
+        &PathBuf::from(folder),
+        &opts.config,
+        |path, war, economy| store.record(path, war, economy),
+        |outcome| {
+            eprintln!(
+                "[{}] {} {}{}",
+                outcome.status,
+                outcome.file_name,
+                outcome.game_date,
+                outcome
+                    .error
+                    .as_deref()
+                    .map(|e| format!(": {e}"))
+                    .unwrap_or_default()
+            );
+        },
+    ) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("Could not scan {folder}: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let json = match serde_json::to_string_pretty(&report) {
+        Ok(j) => j,
+        Err(e) => {
+            eprintln!("Serialization failed: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    eprintln!(
+        "{} files: {} nuevos, {} actualizados, {} sin cambios, {} errores",
+        report.files, report.created, report.updated, report.unchanged, report.failed
+    );
+    write_text(&json, opts.output.as_deref(), false, "scan", elapsed_ms)
+}
+
+fn run_evolution_json(args: &[String]) -> ExitCode {
+    let opts = parse_options(args);
+    let data_dir = match require_data_dir(&opts) {
+        Ok(d) => d,
+        Err(code) => return code,
+    };
+    let store = HistoryStore::new(&data_dir);
+    let started = std::time::Instant::now();
+    let ctx = match build_evolution(&store) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("Could not build evolution: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let json = match serde_json::to_string_pretty(&ctx) {
+        Ok(j) => j,
+        Err(e) => {
+            eprintln!("Serialization failed: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    write_text(&json, opts.output.as_deref(), false, "evolution", elapsed_ms)
+}
+
+fn run_evolution_export(args: &[String]) -> ExitCode {
+    let opts = parse_options(args);
+    let data_dir = match require_data_dir(&opts) {
+        Ok(d) => d,
+        Err(code) => return code,
+    };
+    let kind = match opts.kind.as_deref() {
+        Some(text) => match EvolutionExportKind::parse(text) {
+            Some(k) => k,
+            None => {
+                eprintln!("Unknown evolution export kind: {text}");
+                return ExitCode::from(2);
+            }
+        },
+        None => EvolutionExportKind::Json,
+    };
+    let store = HistoryStore::new(&data_dir);
+    let started = std::time::Instant::now();
+    let text = match export_evolution(&store, kind, opts.tag.as_deref()) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("Could not export evolution: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    write_text(
+        &text,
+        opts.output.as_deref(),
+        kind.is_csv(),
+        kind.as_str(),
+        elapsed_ms,
+    )
 }
 
 fn run_history_list(args: &[String]) -> ExitCode {

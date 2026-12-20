@@ -1,6 +1,6 @@
-# Cómo ejecutar Victoria II Companion (estado actual, Fases 1–4)
+# Cómo ejecutar Victoria II Companion (estado actual, Fases 1–6)
 
-Guía breve para compilar, arrancar y probar la app con lo implementado hasta la Fase 4 (guerras, economía, multi-mod/banderas, historial, comparación, watcher y exportación).
+Guía breve para compilar, arrancar y probar la app con lo implementado hasta la Fase 6 (guerras, economía, multi-mod/banderas, historial, comparación, evolución, watcher y exportación).
 
 ## 1. Requisitos
 
@@ -100,7 +100,21 @@ watcher solo funcionan en la app Tauri.
      países, productos y guerras.
    - Exporta la comparativa a JSON/CSV o elimina snapshots.
    - Datos en: `%APPDATA%\com.vic2companion.app\history`.
-5. **Watcher**
+5. **Evolución**
+   - La línea temporal usa los snapshots con economía del historial (un punto
+     por fecha de juego; los duplicados se combinan).
+   - En «Analizar carpeta de saves» elige la carpeta con `.v2` y pulsa
+     **Analizar carpeta**: se analizan todos con el juego/mods de Ajustes y se
+     registran ordenados por fecha, mostrando el resultado por archivo.
+   - Alterna entre **Mundo** y un país (selector con bandera) para ver PIB,
+     PIB per cápita, cuota mundial, comercio, oro, población, crecimiento,
+     alfabetización, militancia/conciencia, tipos de POP, culturas/etnias,
+     religiones, ejército y marina en gráficas de línea por fecha, rankings de
+     barras, tablas y comparación mundial.
+   - «Exportar ▾» guarda JSON/CSV (mundo, países o desglose del ámbito
+     seleccionado) y el botón **PNG** de cada gráfica clave la exporta como
+     imagen.
+6. **Watcher**
    - En Ajustes pulsa **Iniciar vigilancia** sobre la carpeta de saves.
    - Al guardar la partida, espera a que el `.v2` esté estable y avisa;
      recarga solo si la recarga automática está activada.
@@ -150,6 +164,35 @@ cargo run -p vic2-cli -- history-compare s1700000000000 s1700001000000 `
 cargo run -p vic2-cli -- history-export s1700000000000 `
     --data-dir C:\temp\vic2-history --output snapshot.json
 cargo run -p vic2-cli -- history-delete s1700000000000 --data-dir C:\temp\vic2-history
+
+# Evolución: analizar todos los .v2 de una carpeta (--mod repetible y --game-dir)
+cargo run -p vic2-cli -- history-scan "ruta\a\save games" `
+    --game-dir "D:\...\Victoria.II.v3.04.Incl.All.DLCs" --mod "D:\...\mod\GFM" `
+    --data-dir C:\temp\vic2-history --output escaneo.json
+
+# Timeline completo en JSON y exportaciones CSV (mundo, países o desglose)
+cargo run -p vic2-cli -- evolution-json --data-dir C:\temp\vic2-history `
+    --output evolucion.json
+cargo run -p vic2-cli -- evolution-export --kind evolution-world-csv `
+    --data-dir C:\temp\vic2-history --output mundo.csv
+cargo run -p vic2-cli -- evolution-export --kind evolution-cultures-csv `
+    --tag MUS --data-dir C:\temp\vic2-history --output culturas-mus.csv
+
+# kinds de evolution-export: evolution-json, evolution-world-csv,
+# evolution-countries-csv, evolution-cultures-csv, evolution-religions-csv,
+# evolution-pop-types-csv (--tag elige país en los tres desgloses; sin --tag, mundo)
 ```
+
+## 7. Créditos y atribuciones
+
+Este proyecto forkifica, unifica y mejora dos herramientas originales:
+
+- **VickyWarAnalyzer** — https://github.com/TKasekamp/VickyWarAnalyzer
+  (MIT, © Tõnis Kasekamp; incluye las mejoras de VickyWarAnalyzer-plus-Mods).
+- **vic2_economy_analyzer** — https://github.com/aekrylov/vic2_economy_analyzer
+  (BSD, © Nashetovich y colaboradores).
+
+Atribuciones conservadas bajo `MIT OR BSD-3-Clause`; también aparecen en
+**Ajustes → Créditos y atribuciones**.
 
 Más detalle en `README.md`.

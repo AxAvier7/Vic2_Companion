@@ -936,6 +936,8 @@ mod tests {
             }],
             mods: vec![],
             save_mod: None,
+            culture_names: BTreeMap::new(),
+            religion_names: BTreeMap::new(),
         }
     }
 

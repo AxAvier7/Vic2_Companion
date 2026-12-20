@@ -53,6 +53,18 @@ export async function exportComparison(
   });
 }
 
+export async function exportEvolutionFile(
+  kind: string,
+  tag: string | null,
+  outputPath: string,
+): Promise<ExportResult> {
+  return invoke<ExportResult>("export_evolution_file", {
+    kind,
+    tag: tag || null,
+    outputPath,
+  });
+}
+
 export async function savePngDataUrl(dataUrl: string, outputPath: string): Promise<ExportResult> {
   return invoke<ExportResult>("save_png_file", { outputPath, dataUrl });
 }

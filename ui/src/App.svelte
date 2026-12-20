@@ -14,13 +14,14 @@
   import { persistSettings, settings } from "./lib/settings.svelte";
   import { noteWatcherEvent, refreshWatcher, startWatcher } from "./lib/watcher.svelte";
   import EconomyTab from "./components/EconomyTab.svelte";
+  import EvolutionTab from "./components/EvolutionTab.svelte";
   import Flag from "./components/Flag.svelte";
   import HistoryTab from "./components/HistoryTab.svelte";
   import OverviewTab from "./components/OverviewTab.svelte";
   import SettingsTab from "./components/SettingsTab.svelte";
   import WarsTab from "./components/WarsTab.svelte";
 
-  type Tab = "overview" | "wars" | "economy" | "history" | "settings";
+  type Tab = "overview" | "wars" | "economy" | "history" | "evolution" | "settings";
 
   const MAX_TAB_HISTORY = 50;
   const LAST_SAVE_KEY = "vic2-companion.lastSave";
@@ -313,6 +314,7 @@
     <button class:active={tab === "wars"} onclick={() => selectTab("wars")}>Guerras</button>
     <button class:active={tab === "economy"} onclick={() => selectTab("economy")}>Economía</button>
     <button class:active={tab === "history"} onclick={() => selectTab("history")}>Historial</button>
+    <button class:active={tab === "evolution"} onclick={() => selectTab("evolution")}>Evolución</button>
     <button class:active={tab === "settings"} onclick={() => selectTab("settings")}>Ajustes</button>
     {#if context}
       <span class="context-hint muted">
@@ -393,6 +395,13 @@
       {/if}
     {:else if tab === "history"}
       <HistoryTab refreshKey={historyVersion} />
+    {:else if tab === "evolution"}
+      <EvolutionTab
+        refreshKey={historyVersion}
+        onHistoryChanged={() => {
+          historyVersion += 1;
+        }}
+      />
     {:else}
       <SettingsTab {context} />
     {/if}

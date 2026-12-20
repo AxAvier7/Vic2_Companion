@@ -15,7 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::context::WarContext;
-use crate::economy::{EconomyContext, EconomySummary};
+use crate::economy::{EconomyContext, EconomySummary, MilitaryStats, SocietyStats};
 
 /// Milliseconds since the UNIX epoch, saturating to 0 if the clock is before it.
 pub fn unix_ms_now() -> u64 {
@@ -78,6 +78,15 @@ pub struct SnapshotCountry {
     pub gold_income: i64,
     pub exported: f64,
     pub imported: f64,
+    /// Share of world GDP in percent.
+    #[serde(default)]
+    pub gdp_part: f64,
+    /// Population structure, literacy and militancy/consciousness.
+    #[serde(default)]
+    pub society: SocietyStats,
+    /// Land and naval forces.
+    #[serde(default)]
+    pub military: MilitaryStats,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -126,6 +135,16 @@ pub struct Snapshot {
     pub wars: Vec<SnapshotWar>,
     #[serde(default)]
     pub economy: Option<SnapshotEconomy>,
+    /// Localised culture and religion display names for the keys in `economy`.
+    #[serde(default)]
+    pub culture_names: BTreeMap<String, String>,
+    #[serde(default)]
+    pub religion_names: BTreeMap<String, String>,
+    /// True when this snapshot was built with the extended evolution data
+    /// (POP types, cultures, religions, literacy and military). Older
+    /// snapshots deserialize as false and are upgraded when re-recorded.
+    #[serde(default)]
+    pub has_evolution: bool,
 }
 
 /// Lightweight metadata shown in the history list.
@@ -153,6 +172,9 @@ pub struct SnapshotSummary {
     pub total_gdp: f64,
     pub total_population: i64,
     pub has_economy: bool,
+    /// True when the snapshot carries evolution data (society, military).
+    #[serde(default)]
+    pub has_evolution: bool,
 }
 
 impl From<&Snapshot> for SnapshotSummary {
@@ -190,6 +212,7 @@ impl From<&Snapshot> for SnapshotSummary {
             total_gdp,
             total_population,
             has_economy: s.economy.is_some(),
+            has_evolution: s.has_evolution && s.economy.is_some(),
         }
     }
 }
@@ -201,6 +224,10 @@ pub struct RecordOutcome {
     /// False when an identical snapshot already existed (e.g. reloading the
     /// same save file and game date).
     pub created: bool,
+    /// True when an existing snapshot was upgraded in place with economy or
+    /// evolution data.
+    #[serde(default)]
+    pub updated: bool,
 }
 
 /// Source file metadata captured with a snapshot.
@@ -270,6 +297,9 @@ pub fn build_snapshot(
                 gold_income: c.gold_income,
                 exported: c.exported,
                 imported: c.imported,
+                gdp_part: c.gdp_part,
+                society: c.society.clone(),
+                military: c.military.clone(),
             });
         }
         let products = eco
@@ -313,6 +343,13 @@ pub fn build_snapshot(
         .save_mod
         .clone()
         .or_else(|| economy.and_then(|e| e.save_mod.clone()));
+    let culture_names = economy
+        .map(|e| e.culture_names.clone())
+        .unwrap_or_default();
+    let religion_names = economy
+        .map(|e| e.religion_names.clone())
+        .unwrap_or_default();
+    let has_evolution = snapshot_economy.is_some();
 
     Snapshot {
         id,
@@ -329,6 +366,9 @@ pub fn build_snapshot(
         country_names,
         wars: war.wars.iter().map(SnapshotWar::from_war).collect(),
         economy: snapshot_economy,
+        culture_names,
+        religion_names,
+        has_evolution,
     }
 }
 
@@ -491,13 +531,14 @@ impl HistoryStore {
                 && s.save_modified_ms == meta.modified_ms
                 && s.mods == mods
         }) {
-            if existing.has_economy || economy.is_none() {
+            if economy.is_none() || (existing.has_economy && existing.has_evolution) {
                 return Ok(RecordOutcome {
                     snapshot: existing.clone(),
                     created: false,
+                    updated: false,
                 });
             }
-            // Upgrade an economy-less snapshot in place.
+            // Upgrade an economy-less or pre-evolution snapshot in place.
             let mut upgraded = build_snapshot(
                 existing.id.clone(),
                 existing.saved_at_ms,
@@ -510,6 +551,7 @@ impl HistoryStore {
             return Ok(RecordOutcome {
                 snapshot: summary,
                 created: false,
+                updated: true,
             });
         }
 
@@ -532,6 +574,7 @@ impl HistoryStore {
         Ok(RecordOutcome {
             snapshot: summary,
             created: true,
+            updated: false,
         })
     }
 }
@@ -697,7 +740,8 @@ fn pct_change(from: f64, to: f64, present_from: bool) -> Option<f64> {
 
 fn per_capita(summary: &EconomySummary) -> f64 {
     if summary.total_population > 0 {
-        summary.total_gdp / summary.total_population as f64
+        // Same scale as `EconomyCountry::gdp_per_capita`.
+        summary.total_gdp / summary.total_population as f64 * 100000.0
     } else {
         0.0
     }
@@ -999,7 +1043,7 @@ pub fn game_days_between(from: &str, to: &str) -> Option<i64> {
 mod tests {
     use super::*;
     use crate::context::CountryInfo;
-    use crate::economy::{EconomyCountry, EconomyProduct};
+    use crate::economy::{EconomyCountry, EconomyProduct, MilitaryStats, SocietyStats};
     use crate::model::{SaveMetadata, War};
 
     fn war(name: &str, attacker: &str, defender: &str, active: bool, start: &str) -> War {
@@ -1109,6 +1153,8 @@ mod tests {
                     exported: *exported,
                     imported: *imported,
                     storage: BTreeMap::new(),
+                    society: SocietyStats::default(),
+                    military: MilitaryStats::default(),
                 }
             })
             .collect();
@@ -1157,6 +1203,8 @@ mod tests {
             products: eco_products,
             mods: vec!["MyMod".to_string()],
             save_mod: Some("MyMod".to_string()),
+            culture_names: BTreeMap::new(),
+            religion_names: BTreeMap::new(),
         }
     }
 

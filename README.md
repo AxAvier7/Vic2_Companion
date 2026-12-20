@@ -28,7 +28,7 @@ ui/               frontend Svelte + TypeScript
 baseline/         (ignorado por git) salidas de referencia de las apps Java
 ```
 
-## Estado actual (Fases 1–4 completas)
+## Estado actual (Fases 1–6 completas)
 
 - [x] Tokenizer Rust zero-copy con soporte de comentarios, cadenas y cp1252.
 - [x] Extracción de metadatos (`date`, `player`, `start_date`) y guerras
@@ -133,6 +133,31 @@ baseline/         (ignorado por git) salidas de referencia de las apps Java
   El script también genera `vic2-companion-v<versión>-windows-x64.zip` con el
   ejecutable y `WebView2Loader.dll`: la toolchain GNU enlaza ese DLL
   dinámicamente y el `.exe` suelto no arranca si no está junto a él.
+- [x] **Fase 6 — Evolución** (`crates/vic2-core/src/evolution.rs`,
+  `scan.rs`, pestaña «Evolución»):
+  - Línea temporal construida con todos los snapshots con economía del
+    historial, un punto por fecha de juego; los duplicados de fecha se
+    combinan prefiriendo el snapshot extendido y el más reciente. La pestaña
+    permite analizar automáticamente todos los `.v2` de una carpeta con la
+    configuración de juego/mods de Ajustes, registrar cada uno ordenado por
+    fecha y ver el progreso por archivo (un error no aborta el resto).
+  - Series mundiales y por país: PIB total, PIB per cápita, cuota mundial del
+    PIB, exportaciones, importaciones, ingresos de oro, población,
+    crecimiento demográfico, alfabetización, militancia, conciencia, brigadas
+    y fuerza militar (hombres), barcos y fuerza naval.
+  - Desgloses por país y mundo de tipos de POP (`farmers`, `craftsmen`…),
+    culturas/etnias y religiones con población y porcentaje por fecha; los
+    nombres de culturas/religiones se localizan desde `localisation/text.csv`.
+    Los snapshots antiguos sin estos datos siguen cargando
+    (`hasEvolution=false`) y se completan al volver a analizarlos.
+  - Vista **Mundo** o selector de país con bandera, tarjetas de indicadores,
+    gráficos de línea uPlot por fecha, rankings de barras, tablas filtrables,
+    comparación mundial en la última fecha (PIB, población, ejército y
+    marina, con salto directo a cada país) y exportación JSON/CSV/PNG.
+  - CLI: `history-scan`, `evolution-json` y `evolution-export` (kinds
+    `evolution-json`, `evolution-world-csv`, `evolution-countries-csv`,
+    `evolution-cultures-csv`, `evolution-religions-csv`,
+    `evolution-pop-types-csv`, con `--tag` para el ámbito de país).
 
 ### Desviaciones deliberadas respecto a `vic2_economy_analyzer`
 
@@ -253,6 +278,15 @@ cargo run -p vic2-cli -- history-export s1700000000000 `
     --data-dir C:\temp\vic2-history --output snapshot.json
 cargo run -p vic2-cli -- history-delete s1700000000000 --data-dir C:\temp\vic2-history
 
+# Evolución: analizar una carpeta de saves, construir el timeline y exportar
+cargo run -p vic2-cli -- history-scan "ruta\a\save games" `
+    --game-dir "D:\...\Victoria.II.v3.04.Incl.All.DLCs" `
+    --data-dir C:\temp\vic2-history --output escaneo.json
+cargo run -p vic2-cli -- evolution-json --data-dir C:\temp\vic2-history `
+    --output evolucion.json
+cargo run -p vic2-cli -- evolution-export --kind evolution-cultures-csv `
+    --tag MUS --data-dir C:\temp\vic2-history --output culturas-mus.csv
+
 # Interfaz (desde ui/)
 cd ui
 npm install
@@ -288,6 +322,15 @@ como `C:\Users\<usuario>\...`; úsalo para preparar releases públicos.
 
 ## Licencias y atribuciones
 
-El código original de VickyWarAnalyzer-plus-Mods es MIT (© Tõnis Kasekamp) y
-el de vic2_economy_analyzer es BSD (© Nashetovich y colaboradores). Este
-proyecto conserva esas atribuciones bajo `MIT OR BSD-3-Clause`.
+Victoria II Companion forkifica, unifica y mejora dos herramientas originales
+de análisis de Victoria II, cuyos créditos se muestran también en la pestaña
+**Ajustes**:
+
+- **VickyWarAnalyzer** — [TKasekamp/VickyWarAnalyzer](https://github.com/TKasekamp/VickyWarAnalyzer)
+  (y sus mejoras VickyWarAnalyzer-plus-Mods): base del análisis de guerras,
+  batallas, bajas y objetivos de guerra. Licencia MIT, © Tõnis Kasekamp.
+- **vic2_economy_analyzer** — [aekrylov/vic2_economy_analyzer](https://github.com/aekrylov/vic2_economy_analyzer):
+  base del análisis económico, mercado mundial, PIB, población y productos.
+  Licencia BSD, © Nashetovich y colaboradores.
+
+Este proyecto conserva esas atribuciones bajo `MIT OR BSD-3-Clause`.

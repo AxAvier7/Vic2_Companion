@@ -289,6 +289,38 @@
       {/if}
     </section>
   {/if}
+
+  <section class="panel">
+    <h2>Créditos y atribuciones</h2>
+    <p class="muted intro">
+      Victoria II Companion forkifica, unifica y amplía dos herramientas originales de análisis de
+      Victoria II:
+    </p>
+    <ul class="credits">
+      <li>
+        <strong>VickyWarAnalyzer</strong> — base del análisis de guerras, batallas, bajas y
+        objetivos de guerra (con las mejoras de VickyWarAnalyzer-plus-Mods):
+        <a
+          href="https://github.com/TKasekamp/VickyWarAnalyzer"
+          target="_blank"
+          rel="noreferrer">github.com/TKasekamp/VickyWarAnalyzer</a
+        >. Licencia MIT, © Tõnis Kasekamp.
+      </li>
+      <li>
+        <strong>vic2_economy_analyzer</strong> — base del análisis económico, mercado mundial, PIB,
+        población y productos:
+        <a
+          href="https://github.com/aekrylov/vic2_economy_analyzer"
+          target="_blank"
+          rel="noreferrer">github.com/aekrylov/vic2_economy_analyzer</a
+        >. Licencia BSD, © Nashetovich y colaboradores.
+      </li>
+    </ul>
+    <p class="hint muted">
+      Este proyecto conserva ambas atribuciones y se distribuye bajo licencia
+      <code>MIT OR BSD-3-Clause</code>.
+    </p>
+  </section>
 </div>
 
 <style>
@@ -445,5 +477,21 @@
   .watch-status.on .dot {
     background: #7ec48a;
     box-shadow: 0 0 6px rgba(126, 196, 138, 0.7);
+  }
+  .credits {
+    margin: 0.15rem 0;
+    padding-left: 1.1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    font-size: 0.82rem;
+    line-height: 1.4;
+  }
+  .credits a {
+    color: var(--accent-2);
+    overflow-wrap: anywhere;
+  }
+  .credits a:hover {
+    text-decoration: underline;
   }
 </style>

@@ -9,7 +9,7 @@
 //! is kept only as an internal bucket for unowned provinces and real
 //! countries are ranked cleanly from 1.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -49,6 +49,45 @@ pub struct ProductStorageInfo {
     pub max_demand: f64,
 }
 
+/// Population structure and social indicators of a country (or of the world
+/// once aggregated), extracted from every POP in the country's provinces.
+/// Population figures are people (`size * 4`, like `population`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SocietyStats {
+    /// Population-weighted literacy rate in `0..=1`.
+    pub literacy: f64,
+    /// Population-weighted militancy in `0..=10`.
+    pub militancy: f64,
+    /// Population-weighted consciousness in `0..=10`.
+    pub consciousness: f64,
+    /// Lower-case POP type (`farmers`, `craftsmen`…) -> people.
+    pub pop_types: BTreeMap<String, i64>,
+    /// Culture key as stored in the save (`north_german`, `russian`…) -> people.
+    pub cultures: BTreeMap<String, i64>,
+    /// Religion key as stored in the save (`catholic`, `orthodox`…) -> people.
+    pub religions: BTreeMap<String, i64>,
+}
+
+/// Land and naval forces of a country, extracted from the `army` and `navy`
+/// blocks of its savegame entry.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MilitaryStats {
+    /// Regiments/brigades: sum of each regiment entry's `count`.
+    pub army_brigades: i64,
+    /// Men: `strength * 1000 * count` summed over every regiment.
+    pub army_strength: f64,
+    /// Brigades by lower-case unit type (`infantry`, `artillery`…).
+    pub army_types: BTreeMap<String, i64>,
+    /// Ships: sum of each ship entry's `count` (defaults to 1).
+    pub navy_ships: i64,
+    /// Full-strength ship equivalents: `strength * count / 100`.
+    pub navy_strength: f64,
+    /// Ships by lower-case unit type (`manowar`, `frigate`…).
+    pub navy_types: BTreeMap<String, i64>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EconomyCountry {
@@ -78,6 +117,12 @@ pub struct EconomyCountry {
     pub imported: f64,
     /// product name -> market figures (zero-only entries are omitted).
     pub storage: BTreeMap<String, ProductStorageInfo>,
+    /// Population structure, literacy, militancy/consciousness and cultures/religions.
+    #[serde(default)]
+    pub society: SocietyStats,
+    /// Land and naval forces.
+    #[serde(default)]
+    pub military: MilitaryStats,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -137,6 +182,12 @@ pub struct EconomyContext {
     pub products: Vec<EconomyProduct>,
     pub mods: Vec<String>,
     pub save_mod: Option<String>,
+    /// Localised display names for every culture key found in the save.
+    #[serde(default)]
+    pub culture_names: BTreeMap<String, String>,
+    /// Localised display names for every religion key found in the save.
+    #[serde(default)]
+    pub religion_names: BTreeMap<String, String>,
 }
 
 pub fn analyze_economy(save_path: &Path, config: &GameConfig) -> io::Result<EconomyContext> {
@@ -394,6 +445,21 @@ struct CountryState {
     wages_factory: f64,
     gold_income: f64,
     storage: BTreeMap<String, StorageState>,
+    // Demography and society from province POPs.
+    pop_types: BTreeMap<String, i64>,
+    cultures: BTreeMap<String, i64>,
+    religions: BTreeMap<String, i64>,
+    pop_weight: i64,
+    literacy_sum: f64,
+    militancy_sum: f64,
+    consciousness_sum: f64,
+    // Land and naval forces from country army/navy blocks.
+    army_brigades: i64,
+    army_strength: f64,
+    army_types: BTreeMap<String, i64>,
+    navy_ships: i64,
+    navy_strength: f64,
+    navy_types: BTreeMap<String, i64>,
     // Computed after parsing.
     total_supply: f64,
     sold: f64,
@@ -595,6 +661,56 @@ fn load_country(tag: &str, block: &Block, countries: &mut BTreeMap<String, Count
     }
 
     for (key, value) in &block.fields {
+        if !key.eq_ignore_ascii_case("army") && !key.eq_ignore_ascii_case("navy") {
+            continue;
+        }
+        let Value::Block(container) = value else {
+            continue;
+        };
+        let is_army = key.eq_ignore_ascii_case("army");
+        let unit_key = if is_army { "regiment" } else { "ship" };
+        for (child_key, child_value) in &container.fields {
+            if !child_key.eq_ignore_ascii_case(unit_key) {
+                continue;
+            }
+            let Value::Block(unit) = child_value else {
+                continue;
+            };
+            let count = unit
+                .get_scalar("count")
+                .map(parse_i64)
+                .filter(|n| *n > 0)
+                .unwrap_or(1);
+            let strength = unit
+                .get_scalar("strength")
+                .map(parse_f64)
+                .unwrap_or(0.0)
+                .max(0.0);
+            let raw_type = unit
+                .get_scalar("type")
+                .map(str::trim)
+                .unwrap_or("");
+            let unit_type = if raw_type.is_empty() {
+                "unknown".to_string()
+            } else {
+                raw_type.to_ascii_lowercase()
+            };
+            if is_army {
+                // `strength` is in thousands of men per brigade; `count` is the
+                // number of brigades grouped in this entry.
+                country.army_brigades += count;
+                country.army_strength += strength * count as f64 * 1000.0;
+                *country.army_types.entry(unit_type).or_default() += count;
+            } else {
+                // Ship `strength` is hull strength (0..=100), not men.
+                country.navy_ships += count;
+                country.navy_strength += strength * count as f64 / 100.0;
+                *country.navy_types.entry(unit_type).or_default() += count;
+            }
+        }
+    }
+
+    for (key, value) in &block.fields {
         if key != "state" {
             continue;
         }
@@ -634,6 +750,89 @@ fn load_country(tag: &str, block: &Block, countries: &mut BTreeMap<String, Count
     }
 }
 
+/// Fields of a POP block that are never the `<culture>=<religion>` line.
+const POP_META_FIELDS: &[&str] = &[
+    "id",
+    "size",
+    "money",
+    "literacy",
+    "mil",
+    "militancy",
+    "con",
+    "consciousness",
+    "bank",
+    "con_factor",
+    "everyday_needs",
+    "luxury_needs",
+    "life_needs",
+    "random",
+    "promoted",
+    "demoted",
+    "production_type",
+    "stockpile",
+    "need",
+    "days_of_loss",
+    "converted",
+    "faction",
+    "size_changes",
+    "movement_tag",
+    "movement_issue",
+    "last_spending",
+    "current_producing",
+    "percent_afforded",
+    "percent_sold_domestic",
+    "percent_sold_export",
+    "leftover",
+    "throttle",
+    "needs_cost",
+    "production_income",
+    "type",
+    "ideology",
+    "issues",
+    "culture",
+    "religion",
+];
+
+/// Extracts `(culture, religion)` from a POP block. Vanilla saves encode them
+/// as a single scalar line such as `russian=orthodox`; explicit `culture=` and
+/// `religion=` fields are accepted as a fallback for modded saves.
+fn pop_culture_religion(child: &Block) -> Option<(String, String)> {
+    if let (Some(culture), Some(religion)) = (
+        child.get_scalar("culture"),
+        child.get_scalar("religion"),
+    ) {
+        let culture = culture.trim().to_ascii_lowercase();
+        let religion = religion.trim().to_ascii_lowercase();
+        if !culture.is_empty() && !religion.is_empty() {
+            return Some((culture, religion));
+        }
+    }
+    for (key, value) in &child.fields {
+        if key.is_empty()
+            || POP_META_FIELDS
+                .iter()
+                .any(|known| key.eq_ignore_ascii_case(known))
+        {
+            continue;
+        }
+        let Value::Scalar(raw) = value else {
+            continue;
+        };
+        let religion = raw.trim();
+        if religion.is_empty()
+            || religion.starts_with('"')
+            || religion.parse::<f64>().is_ok()
+        {
+            continue;
+        }
+        return Some((
+            key.trim().to_ascii_lowercase(),
+            religion.to_ascii_lowercase(),
+        ));
+    }
+    None
+}
+
 fn load_province(
     block: &Block,
     countries: &mut BTreeMap<String, CountryState>,
@@ -654,8 +853,35 @@ fn load_province(
         if let Some(size_s) = child.get_scalar("size") {
             pops_here += 1;
             let size = parse_i64(size_s);
-            owner.population += size * 4;
+            let people = size * 4;
+            owner.population += people;
             let lname = child_name.to_ascii_lowercase();
+            let weight = size.max(0) as f64;
+            if weight > 0.0 {
+                owner.pop_weight += size.max(0);
+                *owner.pop_types.entry(lname.clone()).or_default() += people;
+                if let Some((culture, religion)) = pop_culture_religion(child) {
+                    *owner.cultures.entry(culture).or_default() += people;
+                    *owner.religions.entry(religion).or_default() += people;
+                }
+                let literacy = child
+                    .get_scalar("literacy")
+                    .map(parse_f64)
+                    .unwrap_or(0.0);
+                let militancy = child
+                    .get_scalar("mil")
+                    .or_else(|| child.get_scalar("militancy"))
+                    .map(parse_f64)
+                    .unwrap_or(0.0);
+                let consciousness = child
+                    .get_scalar("con")
+                    .or_else(|| child.get_scalar("consciousness"))
+                    .map(parse_f64)
+                    .unwrap_or(0.0);
+                owner.literacy_sum += literacy * weight;
+                owner.militancy_sum += militancy * weight;
+                owner.consciousness_sum += consciousness * weight;
+            }
             if POPS_RGO.contains(&lname.as_str()) {
                 owner.workforce_rgo += size;
             } else if POPS_FACTORY.contains(&lname.as_str()) {
@@ -936,6 +1162,30 @@ fn build_context(
     );
     let flags = FlagProvider::new(&resolution.mods, resolution.game_dir.as_deref());
 
+    // Localised culture and religion names (mods first, base game fallback).
+    let mut culture_keys: BTreeSet<String> = BTreeSet::new();
+    let mut religion_keys: BTreeSet<String> = BTreeSet::new();
+    for tag in &real_tags {
+        let c = &raw.countries[tag];
+        culture_keys.extend(c.cultures.keys().cloned());
+        religion_keys.extend(c.religions.keys().cloned());
+    }
+    let mut wanted: Vec<String> = culture_keys.union(&religion_keys).cloned().collect();
+    wanted.sort();
+    let loc_names = load_localisation_values(
+        &resolution.mods,
+        resolution.game_dir.as_deref(),
+        &wanted,
+    );
+    let culture_names: BTreeMap<String, String> = culture_keys
+        .iter()
+        .filter_map(|k| loc_names.get(k).map(|v| (k.clone(), v.clone())))
+        .collect();
+    let religion_names: BTreeMap<String, String> = religion_keys
+        .iter()
+        .filter_map(|k| loc_names.get(k).map(|v| (k.clone(), v.clone())))
+        .collect();
+
     let mut countries: Vec<EconomyCountry> = real_tags
         .iter()
         .map(|tag| {
@@ -1003,6 +1253,34 @@ fn build_context(
                 exported: c.exported,
                 imported: c.imported,
                 storage,
+                society: SocietyStats {
+                    literacy: if c.pop_weight > 0 {
+                        c.literacy_sum / c.pop_weight as f64
+                    } else {
+                        0.0
+                    },
+                    militancy: if c.pop_weight > 0 {
+                        c.militancy_sum / c.pop_weight as f64
+                    } else {
+                        0.0
+                    },
+                    consciousness: if c.pop_weight > 0 {
+                        c.consciousness_sum / c.pop_weight as f64
+                    } else {
+                        0.0
+                    },
+                    pop_types: c.pop_types.clone(),
+                    cultures: c.cultures.clone(),
+                    religions: c.religions.clone(),
+                },
+                military: MilitaryStats {
+                    army_brigades: c.army_brigades,
+                    army_strength: c.army_strength,
+                    army_types: c.army_types.clone(),
+                    navy_ships: c.navy_ships,
+                    navy_strength: c.navy_strength,
+                    navy_types: c.navy_types.clone(),
+                },
             }
         })
         .collect();
@@ -1035,6 +1313,8 @@ fn build_context(
         products,
         mods: resolution.mod_names(),
         save_mod: resolution.save_mod_name.clone(),
+        culture_names,
+        religion_names,
     }
 }
 
@@ -1300,10 +1580,20 @@ worldmarket = {
 1 = {
     name="One"
     owner="AAA"
-    farmers = { size = 100 }
+    farmers = {
+        size = 100
+        literacy = 0.6
+        mil = 2.0
+        con = 3.0
+        russian = orthodox
+    }
     artisans = {
         id = 1
         size = 20
+        literacy = 0.3
+        mil = 4.0
+        con = 1.0
+        mexican = catholic
         production_type="artisan_steel"
         stockpile = { coal = 5 }
     }
@@ -1323,6 +1613,28 @@ AAA = {
     saved_country_supply = { grain = 100 }
     domestic_demand_pool = { grain = 80 }
     actual_sold_domestic = { grain = 60 }
+    army = {
+        regiment = {
+            count = 2
+            strength = 3.0
+            type = infantry
+        }
+        regiment = {
+            strength = 1.5
+            type = artillery
+        }
+    }
+    navy = {
+        ship = {
+            strength = 100.0
+            type = frigate
+        }
+        ship = {
+            count = 3
+            strength = 50.0
+            type = manowar
+        }
+    }
     state = {
         state_buildings = {
             building="steel_mill"
@@ -1376,6 +1688,23 @@ AAA = {
         assert_eq!(coal_storage.gdp, 0.0);
         assert_eq!(grain_storage.max_demand, 80.0);
         assert_eq!(grain_storage.sold_domestic, 60.0);
+        assert_eq!(country.society.pop_types.get("farmers"), Some(&400));
+        assert_eq!(country.society.pop_types.get("artisans"), Some(&80));
+        assert_eq!(country.society.cultures.get("russian"), Some(&400));
+        assert_eq!(country.society.cultures.get("mexican"), Some(&80));
+        assert_eq!(country.society.religions.get("orthodox"), Some(&400));
+        assert_eq!(country.society.religions.get("catholic"), Some(&80));
+        assert!((country.society.literacy - 0.55).abs() < 1e-9);
+        assert!((country.society.militancy - 280.0 / 120.0).abs() < 1e-9);
+        assert!((country.society.consciousness - 320.0 / 120.0).abs() < 1e-9);
+        assert_eq!(country.military.army_brigades, 3);
+        assert_eq!(country.military.army_strength, 7500.0);
+        assert_eq!(country.military.army_types.get("infantry"), Some(&2));
+        assert_eq!(country.military.army_types.get("artillery"), Some(&1));
+        assert_eq!(country.military.navy_ships, 4);
+        assert_eq!(country.military.navy_strength, 2.5);
+        assert_eq!(country.military.navy_types.get("frigate"), Some(&1));
+        assert_eq!(country.military.navy_types.get("manowar"), Some(&3));
         assert_eq!(country.gdp, 420.0); // 140 pieces * 3 pounds
         assert_eq!(country.total_supply, 300.0);
         assert_eq!(country.sold, 420.0);
