@@ -197,10 +197,10 @@ cargo run -p vic2-cli -- evolution-export --kind evolution-cultures-csv `
 
 ## 7. Créditos y atribuciones
 
-Este proyecto forkifica, unifica y mejora dos herramientas originales:
+Este proyecto integra y amplía dos proyectos originales:
 
 - **VickyWarAnalyzer** — https://github.com/TKasekamp/VickyWarAnalyzer
-  (MIT, © Tõnis Kasekamp; incluye las mejoras de VickyWarAnalyzer-plus-Mods).
+  (MIT, © Tõnis Kasekamp).
 - **vic2_economy_analyzer** — https://github.com/aekrylov/vic2_economy_analyzer
   (BSD, © Nashetovich y colaboradores).
 

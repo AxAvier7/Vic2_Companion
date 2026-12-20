@@ -293,13 +293,12 @@
   <section class="panel">
     <h2>Créditos y atribuciones</h2>
     <p class="muted intro">
-      Victoria II Companion forkifica, unifica y amplía dos herramientas originales de análisis de
-      Victoria II:
+      Victoria II Companion integra y amplía dos proyectos originales de análisis de Victoria II:
     </p>
     <ul class="credits">
       <li>
         <strong>VickyWarAnalyzer</strong> — base del análisis de guerras, batallas, bajas y
-        objetivos de guerra (con las mejoras de VickyWarAnalyzer-plus-Mods):
+        objetivos de guerra:
         <a
           href="https://github.com/TKasekamp/VickyWarAnalyzer"
           target="_blank"
