@@ -35,6 +35,64 @@ impl SaveFile {
         &self.data
     }
 
+    /// Reads only the top-level metadata (`date`, `player`, `start_date`).
+    ///
+    /// This is much cheaper than [`parse_wars`](Self::parse_wars) when the goal
+    /// is just listing saves in a folder before deciding which ones to analyse.
+    pub fn parse_metadata(&self) -> SaveMetadata {
+        let mut cursor = TokenCursor::new(&self.data);
+        let mut meta = SaveMetadata::default();
+        let mut depth = 0usize;
+
+        loop {
+            match cursor.next() {
+                Token::Eof => break,
+                Token::LBrace => depth += 1,
+                Token::RBrace => depth = depth.saturating_sub(1),
+                Token::Eq => {}
+                Token::Word(key_bytes) => {
+                    if depth != 0 {
+                        continue;
+                    }
+                    let key = crate::lexer::decode_scalar(key_bytes);
+                    if cursor.peek() != Token::Eq {
+                        continue;
+                    }
+                    cursor.next(); // consume '='
+                    match key.as_str() {
+                        "date" => {
+                            if let Some(v) = cursor.read_scalar() {
+                                if meta.date.is_empty() {
+                                    meta.date = v;
+                                }
+                            }
+                        }
+                        "player" => {
+                            if let Some(v) = cursor.read_scalar() {
+                                meta.player = v;
+                            }
+                        }
+                        "start_date" => {
+                            if let Some(v) = cursor.read_scalar() {
+                                if meta.start_date.is_empty() {
+                                    meta.start_date = v;
+                                }
+                            }
+                        }
+                        _ => cursor.skip_value(),
+                    }
+                    if !meta.date.is_empty()
+                        && !meta.player.is_empty()
+                        && !meta.start_date.is_empty()
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+        meta
+    }
+
     /// Parses metadata and (optionally) all wars in a single pass.
     pub fn parse_wars(&self) -> WarReport {
         let mut cursor = TokenCursor::new(&self.data);
@@ -105,5 +163,44 @@ impl SaveData {
         Ok(Self {
             wars: file.parse_wars(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_only_top_level_metadata_and_stops_early() {
+        let data = br#"
+            date="1849.4.7"
+            player="MUS"
+            flags=
+            {
+                date="9999.1.1"
+                player="FRA"
+            }
+            something=
+            {
+                start_date="1900.1.1"
+            }
+            start_date="1836.1.1"
+            history=
+            {
+                date="1850.1.1"
+            }
+        "#;
+        let meta = SaveFile::from_bytes(data.to_vec()).parse_metadata();
+        assert_eq!(meta.date, "1849.4.7");
+        assert_eq!(meta.player, "MUS");
+        assert_eq!(meta.start_date, "1836.1.1");
+    }
+
+    #[test]
+    fn metadata_defaults_when_missing() {
+        let meta = SaveFile::from_bytes(b"alpha=1\nbeta={ x=2 }\n".to_vec()).parse_metadata();
+        assert!(meta.date.is_empty());
+        assert!(meta.player.is_empty());
+        assert!(meta.start_date.is_empty());
     }
 }

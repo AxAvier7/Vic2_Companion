@@ -21,6 +21,8 @@
     BreakdownSeries,
     EvolutionContext,
     ExportOption,
+    FolderSaveCandidate,
+    FolderSaveListing,
     FolderSaveOutcome,
     FolderScanReport,
     GameConfig,
@@ -28,7 +30,9 @@
   } from "../lib/types";
   import BreakdownSection from "./BreakdownSection.svelte";
   import EvolutionLineChart from "./EvolutionLineChart.svelte";
+  import EcoBarChart from "./EcoBarChart.svelte";
   import Flag from "./Flag.svelte";
+  import PieChart from "./PieChart.svelte";
 
   let {
     refreshKey = 0,
@@ -122,9 +126,19 @@
 
   let scanFolder = $state("");
   let scanning = $state(false);
+  let listing = $state(false);
   let scanError = $state("");
+  let folderListing = $state<FolderSaveListing | null>(null);
+  let selectedPaths = $state<Record<string, boolean>>({});
+  let saveQuery = $state("");
   let scanReport = $state<FolderScanReport | null>(null);
   let scanLive = $state<FolderSaveOutcome[]>([]);
+
+  let rankModes = $state<Record<string, "bars" | "pie">>({});
+  let rankCharts = $state<Record<string, ChartHandle | null>>({});
+  let rankPngBusy = $state("");
+  let rankPngMsg = $state("");
+  let rankPngError = $state("");
 
   let exportOpen = $state(false);
   let exportBusy = $state("");
@@ -433,12 +447,113 @@
   const armyRanking = $derived(buildRanking("army"));
   const navyRanking = $derived(buildRanking("navy"));
 
-  const rankings = $derived([
-    { key: "gdp", title: "PIB", rows: gdpRanking },
-    { key: "population", title: "Población", rows: populationRanking },
-    { key: "army", title: "Fuerza militar", rows: armyRanking },
-    { key: "navy", title: "Fuerza naval", rows: navyRanking },
+  const rankings = $derived<RankingDef[]>([
+    { key: "gdp", title: "PIB", rows: gdpRanking, formatter: formatMoney },
+    {
+      key: "population",
+      title: "Población",
+      rows: populationRanking,
+      formatter: formatCompact,
+    },
+    {
+      key: "army",
+      title: "Fuerza militar",
+      rows: armyRanking,
+      formatter: formatCompact,
+    },
+    {
+      key: "navy",
+      title: "Fuerza naval",
+      rows: navyRanking,
+      formatter: formatCompact,
+    },
   ]);
+
+  interface RankingDef {
+    key: RankMetric;
+    title: string;
+    rows: RankRow[];
+    formatter: (n: number) => string;
+  }
+
+  function rankMode(key: RankMetric): "bars" | "pie" {
+    return rankModes[key] ?? "bars";
+  }
+
+  function setRankMode(key: RankMetric, mode: "bars" | "pie") {
+    rankModes = { ...rankModes, [key]: mode };
+  }
+
+  function rankPieItems(
+    metric: RankMetric,
+    rows: RankRow[],
+  ): Array<{ label: string; value: number; detail?: string; color?: string }> {
+    const c = ctx;
+    if (!c || c.points.length === 0) return [];
+    const index = c.points.length - 1;
+    let total = 0;
+    let count = 0;
+    for (const country of c.countries) {
+      const value =
+        metric === "gdp"
+          ? country.gdp[index]
+          : metric === "population"
+            ? country.population[index]
+            : metric === "army"
+              ? country.armyStrength[index]
+              : country.navyStrength[index];
+      if (finite(value) && value > 0) {
+        total += value;
+        count++;
+      }
+    }
+    const items = rows.map((row, i) => ({
+      label: row.name,
+      value: row.value,
+      detail: row.tag,
+      color: PALETTE[i % PALETTE.length],
+    }));
+    const shown = rows.reduce((sum, row) => sum + row.value, 0);
+    const restCount = Math.max(0, count - rows.length);
+    const restValue = total - shown;
+    if (restCount > 0 && restValue > 0) {
+      items.push({
+        label: `Resto del mundo (${restCount})`,
+        value: restValue,
+        detail: "otros países",
+        color: "#6b7280",
+      });
+    }
+    return items;
+  }
+
+  async function exportRankingPng(rank: RankingDef) {
+    rankPngMsg = "";
+    rankPngError = "";
+    const handle = rankCharts[rank.key];
+    const dataUrl = handle?.pngDataUrl(
+      `${rank.title} · ${latestDate}`,
+    );
+    if (!dataUrl) {
+      rankPngError = "La gráfica aún no está lista.";
+      return;
+    }
+    rankPngBusy = rank.key;
+    try {
+      const path = await pickExportPath(
+        exportFileName(`vic2-evolucion-ranking-${rank.key}`, latestDate || "timeline", "png"),
+        "png",
+        "Imagen PNG",
+      );
+      if (!path) return;
+      const result = await savePngDataUrl(dataUrl, path);
+      rankPngMsg = `PNG exportado: ${result.path}`;
+    } catch (e) {
+      rankPngError = String(e);
+    } finally {
+      rankPngBusy = "";
+    }
+  }
 
   function rankWidth(value: number, rows: RankRow[]): string {
     const max = rows[0]?.value ?? 0;
@@ -474,6 +589,62 @@
   });
 
   const scanOutcomes = $derived(scanReport ? scanReport.snapshots : scanLive);
+
+  const candidates = $derived(folderListing?.saves ?? []);
+  const eligibleCandidates = $derived(candidates.filter((c) => !c.error));
+  const recordedCount = $derived(candidates.filter((c) => c.recorded).length);
+  const selectedCandidates = $derived(
+    candidates.filter((c) => !c.error && selectedPaths[c.path] === true),
+  );
+  const selectedCount = $derived(selectedCandidates.length);
+  const filteredCandidates = $derived.by(() => {
+    const q = saveQuery.trim().toLowerCase();
+    if (!q) return candidates;
+    return candidates.filter((c) =>
+      [
+        c.fileName,
+        c.gameDate,
+        c.player,
+        c.playerName,
+        c.saveMod ?? "",
+        c.mods.join(" "),
+        c.error ?? "",
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(q),
+    );
+  });
+
+  const selectionWarning = $derived.by(() => {
+    if (selectedCandidates.length < 2) return "";
+    const players = [...new Set(selectedCandidates.map((c) => c.player || "?"))];
+    const campaigns = [...new Set(selectedCandidates.map((c) => c.saveMod ?? ""))];
+    const parts: string[] = [];
+    if (players.length > 1) {
+      parts.push(`países/partidas distintos (${players.join(", ")})`);
+    }
+    if (campaigns.length > 1) {
+      parts.push(
+        `mods de partida distintos (${campaigns.map((m) => m || "vanilla").join(", ")})`,
+      );
+    }
+    return parts.length > 0
+      ? `Atención: has marcado saves de ${parts.join(" y ")}. Se combinarán en la misma línea temporal; deja marcados solo los de una partida si quieres una evolución limpia.`
+      : "";
+  });
+
+  function toggleCandidate(path: string) {
+    selectedPaths = { ...selectedPaths, [path]: !selectedPaths[path] };
+  }
+
+  function selectCandidates(filter: (c: FolderSaveCandidate) => boolean) {
+    const next: Record<string, boolean> = {};
+    for (const c of eligibleCandidates) {
+      if (filter(c)) next[c.path] = true;
+    }
+    selectedPaths = next;
+  }
 
   const configSummary = $derived.by(() => {
     const game = settings.gameDir.trim();
@@ -558,6 +729,13 @@
     }
   }
 
+  function currentConfig(): GameConfig {
+    return {
+      gameDir: settings.gameDir.trim(),
+      modPaths: settings.modPaths.map((p) => p.trim()).filter(Boolean),
+    };
+  }
+
   async function pickScanFolder() {
     if (!isTauri()) return;
     try {
@@ -567,13 +745,16 @@
         multiple: false,
         title: "Elegir carpeta con saves de Victoria II (.v2)",
       });
-      if (typeof picked === "string" && picked.trim()) scanFolder = picked;
+      if (typeof picked === "string" && picked.trim()) {
+        scanFolder = picked;
+        await loadFolderSaves();
+      }
     } catch {
       // Dialog cancelled or unavailable.
     }
   }
 
-  async function scanSavesFolder() {
+  async function loadFolderSaves() {
     if (!isTauri()) {
       scanError = "El escaneo de carpetas solo está disponible en la app de escritorio.";
       return;
@@ -587,19 +768,59 @@
     notice = "";
     scanReport = null;
     scanLive = [];
+    listing = true;
+    try {
+      const result = await invoke<FolderSaveListing>("list_folder_saves", {
+        folder,
+        config: currentConfig(),
+      });
+      folderListing = result;
+      scanFolder = result.folder || folder;
+      selectedPaths = {};
+      saveQuery = "";
+    } catch (e) {
+      folderListing = null;
+      selectedPaths = {};
+      scanError = String(e);
+    } finally {
+      listing = false;
+    }
+  }
+
+  async function analyzeSelectedSaves() {
+    if (!isTauri()) {
+      scanError = "El escaneo de carpetas solo está disponible en la app de escritorio.";
+      return;
+    }
+    const paths = selectedCandidates.map((c) => c.path);
+    if (paths.length === 0) {
+      scanError = "Marca al menos un save (.v2) de la lista para analizar.";
+      return;
+    }
+    scanError = "";
+    notice = "";
+    scanReport = null;
+    scanLive = [];
     scanning = true;
     try {
-      const config: GameConfig = {
-        gameDir: settings.gameDir.trim(),
-        modPaths: settings.modPaths.map((p) => p.trim()).filter(Boolean),
-      };
-      const report = await invoke<FolderScanReport>("scan_saves_folder", {
-        folder,
+      const config = currentConfig();
+      const report = await invoke<FolderScanReport>("scan_save_files", {
+        paths,
         config,
       });
       scanReport = report;
-      scanFolder = report.folder || folder;
-      notice = `Carpeta analizada: ${report.files} archivos .v2 · ${report.created} nuevos · ${report.updated} actualizados · ${report.unchanged} sin cambios · ${report.failed} errores.`;
+      notice = `Análisis completado: ${report.files} save(s) seleccionados · ${report.created} nuevos · ${report.updated} actualizados · ${report.unchanged} sin cambios · ${report.failed} errores.`;
+      // Refresh the listing so "en historial" badges reflect the new snapshots,
+      // keeping the user's selection and the per-file result visible.
+      try {
+        const refreshed = await invoke<FolderSaveListing>("list_folder_saves", {
+          folder: scanFolder.trim(),
+          config,
+        });
+        folderListing = refreshed;
+      } catch {
+        // The scan result is still valid even if the refresh fails.
+      }
       if (onHistoryChanged) onHistoryChanged();
       else await loadEvolution();
     } catch (e) {
@@ -743,41 +964,162 @@
     <section class="panel scan-panel">
       <div class="panel-head">
         <h3>Analizar carpeta de saves</h3>
-        <span class="muted small">añade fechas al historial automáticamente</span>
+        <span class="muted small">elige qué saves .v2 incluir en el historial</span>
       </div>
       <p class="muted small">
-        Analiza todos los archivos <code>.v2</code> que haya directamente en la carpeta y registra
-        cada uno como snapshot ordenado por fecha de juego. Los errores de un archivo no detienen el
-        resto.
+        Lista los archivos <code>.v2</code> que haya directamente en la carpeta con su fecha de
+        juego, país y mods, y marca solo los saves de la partida que quieras incluir. Los
+        seleccionados se analizan y registran como snapshots ordenados por fecha de juego; un
+        error en un archivo no detiene el resto.
       </p>
       <div class="scan-row">
         <input
           type="search"
           placeholder="C:\...\Documents\Paradox Interactive\Victoria II\save games"
           bind:value={scanFolder}
-          disabled={scanning}
+          disabled={scanning || listing}
           aria-label="Carpeta de saves a analizar"
           onkeydown={(e) => {
-            if (e.key === "Enter") void scanSavesFolder();
+            if (e.key === "Enter") void loadFolderSaves();
           }}
         />
-        <button class="secondary" onclick={() => void pickScanFolder()} disabled={scanning}>
+        <button
+          class="secondary"
+          onclick={() => void pickScanFolder()}
+          disabled={scanning || listing}
+          title="Elegir carpeta"
+        >
           …
         </button>
         <button
-          class="primary"
-          onclick={() => void scanSavesFolder()}
-          disabled={scanning || !scanFolder.trim()}
+          class="secondary"
+          onclick={() => void loadFolderSaves()}
+          disabled={scanning || listing || !scanFolder.trim()}
         >
-          {scanning ? "Analizando…" : "Analizar carpeta"}
+          {listing ? "Listando…" : "Listar saves"}
+        </button>
+        <button
+          class="primary"
+          onclick={() => void analyzeSelectedSaves()}
+          disabled={scanning || listing || selectedCount === 0}
+        >
+          {scanning ? "Analizando…" : `Analizar seleccionados (${selectedCount})`}
         </button>
       </div>
       <p class="muted small config-note">{configSummary}</p>
       {#if scanError}
         <p class="banner error">{scanError}</p>
       {/if}
+      {#if listing}
+        <p class="scan-progress"><span class="dot"></span> Leyendo cabeceras de los saves…</p>
+      {/if}
+      {#if folderListing}
+        <div class="candidate-box">
+          <div class="candidate-summary">
+            <span class="muted small">
+              {folderListing.files} archivo(s) .v2 · {eligibleCandidates.length} legibles ·
+              {recordedCount} ya en el historial · {selectedCount} seleccionado(s)
+            </span>
+            <div class="candidate-actions">
+              <button
+                class="secondary tiny"
+                onclick={() => selectCandidates(() => true)}
+                disabled={scanning || eligibleCandidates.length === 0}
+              >
+                Seleccionar todos
+              </button>
+              <button
+                class="secondary tiny"
+                onclick={() => selectCandidates((c) => !c.recorded)}
+                disabled={scanning || eligibleCandidates.length === 0}
+                title="Marca solo los saves que aún no tienen un snapshot actualizado"
+              >
+                Solo pendientes
+              </button>
+              <button
+                class="secondary tiny"
+                onclick={() => selectCandidates(() => false)}
+                disabled={scanning || selectedCount === 0}
+              >
+                Ninguno
+              </button>
+              <input
+                type="search"
+                class="candidate-filter"
+                placeholder="Filtrar por archivo, fecha, país o mod…"
+                bind:value={saveQuery}
+                aria-label="Filtrar saves de la carpeta"
+              />
+            </div>
+          </div>
+          {#if selectionWarning}
+            <p class="banner warn small-banner">{selectionWarning}</p>
+          {/if}
+          <ul class="candidate-list">
+            {#each filteredCandidates as c (c.path)}
+              <li
+                class="candidate"
+                class:selected={selectedPaths[c.path] === true}
+                class:error={!!c.error}
+                class:recorded={c.recorded}
+              >
+                <label
+                  class="candidate-check"
+                  title={c.error ?? c.path}
+                >
+                  <input
+                    type="checkbox"
+                    checked={selectedPaths[c.path] === true}
+                    disabled={scanning || !!c.error}
+                    onchange={() => toggleCandidate(c.path)}
+                    aria-label={`Incluir ${c.fileName}`}
+                  />
+                  <span class="file">{c.fileName}</span>
+                </label>
+                <span class="cand-date">{c.gameDate || "sin fecha"}</span>
+                {#if c.player || c.playerName}
+                  <span class="cand-player" title={`País jugado: ${c.player}`}>
+                    {#if c.player}
+                      <Flag tag={c.player} width={16} />
+                    {/if}
+                    <span>{c.playerName || c.player}</span>
+                    {#if c.player && c.playerName}
+                      <span class="muted">({c.player})</span>
+                    {/if}
+                  </span>
+                {/if}
+                {#if c.recorded}
+                  <span class="badge recorded">en historial</span>
+                {:else if !c.error}
+                  <span class="badge pending">pendiente</span>
+                {/if}
+                {#if c.mods.length > 0}
+                  <span class="cand-meta muted" title={c.mods.join(", ")}>
+                    mods: {c.mods.join(", ")}
+                  </span>
+                {/if}
+                {#if c.saveMod}
+                  <span class="cand-meta muted">partida: {c.saveMod}</span>
+                {/if}
+                {#if c.startDate}
+                  <span class="cand-meta muted">inicio {c.startDate}</span>
+                {/if}
+                {#if c.error}
+                  <span class="candidate-error">{c.error}</span>
+                {/if}
+              </li>
+            {:else}
+              <li class="candidate muted small">
+                {saveQuery.trim()
+                  ? "Ningún save coincide con el filtro."
+                  : "No se encontraron archivos .v2 en esta carpeta."}
+              </li>
+            {/each}
+          </ul>
+        </div>
+      {/if}
       {#if scanning && scanOutcomes.length === 0}
-        <p class="scan-progress"><span class="dot"></span> Leyendo saves de la carpeta…</p>
+        <p class="scan-progress"><span class="dot"></span> Analizando los saves seleccionados…</p>
       {/if}
       {#if scanOutcomes.length > 0}
         <div class="scan-results">
@@ -827,8 +1169,9 @@
       <div class="empty-panel panel">
         <h3>Sin snapshots con economía en el historial</h3>
         <p class="muted small">
-          Carga saves con la app o pulsa «Analizar carpeta» para poblar la línea temporal. Cada
-          fecha de juego con análisis económico se convierte en un punto de las series.
+          Carga saves con la app o pulsa «Listar saves» y analiza los seleccionados para poblar la
+          línea temporal. Cada fecha de juego con análisis económico se convierte en un punto de
+          las series.
         </p>
         {#if ctx.skippedSnapshots > 0}
           <p class="muted small">
@@ -1228,18 +1571,71 @@
           <span class="muted small">Última fecha: {latestDate}</span>
         </div>
         <p class="muted small">
-          Mayores países en la última fecha del timeline. Pulsa un país para ver su evolución
-          individual (bandera y series por fecha).
+          Mayores países en la última fecha del timeline. Alterna entre barras y pastel; en barras,
+          pulsa un país para ver su evolución individual (bandera y series por fecha); en pastel,
+          pulsa una porción de la leyenda.
         </p>
+        {#if rankPngError}
+          <p class="banner error">{rankPngError}</p>
+        {:else if rankPngMsg}
+          <p class="banner small-banner">{rankPngMsg}</p>
+        {/if}
         <div class="rank-grid">
           {#each rankings as rank (rank.key)}
             <div class="rank-panel">
               <div class="panel-head">
-                <h4>{rank.title}</h4>
-                <span class="muted small">Top {rank.rows.length}</span>
+                <div class="rank-title">
+                  <h4>{rank.title}</h4>
+                  <span class="muted small">Top {rank.rows.length}</span>
+                </div>
+                <div class="rank-actions">
+                  <div
+                    class="mode-switch"
+                    role="group"
+                    aria-label={`Tipo de gráfica para ${rank.title}`}
+                  >
+                    <button
+                      type="button"
+                      class:active={rankMode(rank.key) === "bars"}
+                      aria-pressed={rankMode(rank.key) === "bars"}
+                      onclick={() => setRankMode(rank.key, "bars")}
+                    >
+                      Barras
+                    </button>
+                    <button
+                      type="button"
+                      class:active={rankMode(rank.key) === "pie"}
+                      aria-pressed={rankMode(rank.key) === "pie"}
+                      onclick={() => setRankMode(rank.key, "pie")}
+                    >
+                      Pastel
+                    </button>
+                  </div>
+                  <button
+                    class="secondary rank-png"
+                    onclick={() => void exportRankingPng(rank)}
+                    disabled={rankPngBusy !== "" || rank.rows.length === 0}
+                    title="Exportar esta gráfica como PNG"
+                  >
+                    {rankPngBusy === rank.key ? "…" : "PNG"}
+                  </button>
+                </div>
               </div>
               {#if rank.rows.length === 0}
                 <p class="muted small empty-rank">Sin datos en la última fecha.</p>
+              {:else if rankMode(rank.key) === "pie"}
+                <PieChart
+                  bind:this={rankCharts[rank.key]}
+                  items={rankPieItems(rank.key, rank.rows)}
+                  height={250}
+                  valueFormatter={rank.formatter}
+                  ariaLabel={`Distribución mundial de ${rank.title} en pastel`}
+                  emptyText="Sin datos en la última fecha."
+                  onselect={(index) => {
+                    const row = rank.rows[index];
+                    if (row) selectedTag = row.tag;
+                  }}
+                />
               {:else}
                 <div class="rank-list">
                   {#each rank.rows as row, index (row.tag)}
@@ -1680,5 +2076,150 @@
   }
   .empty-rank {
     margin: 0;
+  }
+  .candidate-box {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    min-width: 0;
+  }
+  .candidate-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+  }
+  .candidate-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+    flex-wrap: wrap;
+  }
+  .candidate-filter {
+    min-width: 190px;
+    font-size: 0.76rem;
+    padding: 0.24rem 0.45rem;
+  }
+  .tiny {
+    padding: 0.22rem 0.45rem;
+    font-size: 0.72rem;
+  }
+  .candidate-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: 300px;
+    overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg);
+  }
+  .candidate {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem 0.55rem;
+    flex-wrap: wrap;
+    padding: 0.3rem 0.45rem;
+    border-bottom: 1px solid var(--border);
+    font-size: 0.76rem;
+    border-left: 3px solid transparent;
+  }
+  .candidate:last-child {
+    border-bottom: none;
+  }
+  .candidate.selected {
+    background: rgba(201, 162, 39, 0.1);
+    border-left-color: var(--accent);
+  }
+  .candidate.error {
+    border-left-color: var(--danger);
+  }
+  .candidate-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex: 1 1 220px;
+    cursor: pointer;
+    min-width: 0;
+  }
+  .candidate-check input:disabled + .file {
+    color: var(--muted);
+    text-decoration: line-through;
+  }
+  .candidate .file {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .cand-date {
+    font-variant-numeric: tabular-nums;
+    min-width: 74px;
+  }
+  .cand-player {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+  }
+  .cand-meta {
+    font-size: 0.7rem;
+    max-width: 260px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .badge {
+    font-size: 0.65rem;
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+    border-radius: 4px;
+    padding: 0.04rem 0.32rem;
+    white-space: nowrap;
+  }
+  .badge.recorded {
+    background: rgba(127, 179, 138, 0.18);
+    color: #9fd3aa;
+  }
+  .badge.pending {
+    background: rgba(127, 179, 213, 0.16);
+    color: #a9d4ee;
+  }
+  .candidate-error {
+    color: #ffb4a8;
+    flex-basis: 100%;
+    overflow-wrap: anywhere;
+  }
+  .rank-title {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.4rem;
+  }
+  .rank-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    flex-wrap: wrap;
+  }
+  .mode-switch {
+    display: inline-flex;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    overflow: hidden;
+    background: var(--bg);
+  }
+  .mode-switch button {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-size: 0.7rem;
+    padding: 0.16rem 0.45rem;
+    border-radius: 0;
+  }
+  .mode-switch button.active {
+    background: rgba(201, 162, 39, 0.22);
+    color: #f0d780;
+  }
+  .rank-png {
+    padding: 0.16rem 0.45rem;
+    font-size: 0.7rem;
   }
 </style>

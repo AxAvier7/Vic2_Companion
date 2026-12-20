@@ -519,6 +519,28 @@ export interface FolderScanReport {
   snapshots: FolderSaveOutcome[];
 }
 
+export interface FolderSaveCandidate {
+  path: string;
+  fileName: string;
+  modifiedMs: number | null;
+  size: number;
+  gameDate: string;
+  startDate: string;
+  player: string;
+  playerName: string;
+  mods: string[];
+  saveMod: string | null;
+  recorded: boolean;
+  snapshotId: string | null;
+  error: string | null;
+}
+
+export interface FolderSaveListing {
+  folder: string;
+  files: number;
+  saves: FolderSaveCandidate[];
+}
+
 // ---------------------------------------------------------------------------
 // Watcher / export commands
 // ---------------------------------------------------------------------------

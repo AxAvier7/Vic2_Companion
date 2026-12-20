@@ -9,6 +9,7 @@
   import { formatNumber } from "../lib/format";
   import EcoBarChart from "./EcoBarChart.svelte";
   import EvolutionLineChart from "./EvolutionLineChart.svelte";
+  import PieChart from "./PieChart.svelte";
 
   const PALETTE = [
     "#c9a227",
@@ -54,12 +55,18 @@
   }
 
   let chart = $state<{ pngDataUrl: (title?: string) => string | null } | null>(null);
+  let rankBarChart = $state<{ pngDataUrl: (title?: string) => string | null } | null>(null);
+  let rankPieChart = $state<{ pngDataUrl: (title?: string) => string | null } | null>(null);
+  let rankMode = $state<"bars" | "pie">("bars");
   let limit = $state(8);
   let query = $state("");
   let showAll = $state(false);
   let pngBusy = $state(false);
   let pngMsg = $state("");
   let pngError = $state("");
+  let rankPngBusy = $state(false);
+  let rankPngMsg = $state("");
+  let rankPngError = $state("");
 
   function displayName(key: string): string {
     const localised = names[key]?.trim();
@@ -105,6 +112,35 @@
 
   const barEntries = $derived(entries.slice(0, 10));
 
+  const PIE_TOP = 9;
+
+  const pieItems = $derived.by(() => {
+    const top = entries.slice(0, PIE_TOP);
+    const rest = entries.slice(PIE_TOP);
+    const items: Array<{
+      label: string;
+      value: number;
+      detail: string;
+      color?: string;
+    }> = top.map((e) => ({
+      label: e.name,
+      value: e.latest,
+      detail: e.key,
+    }));
+    if (rest.length > 0) {
+      const restValue = rest.reduce((sum, e) => sum + e.latest, 0);
+      if (restValue > 0) {
+        items.push({
+          label: `Otros (${rest.length})`,
+          value: restValue,
+          detail: "resto de grupos",
+          color: "#6b7280",
+        });
+      }
+    }
+    return items;
+  });
+
   const filteredEntries = $derived.by(() => {
     const q = query.trim().toLowerCase();
     const rows = q
@@ -129,6 +165,34 @@
   function changeClass(entry: Entry): string {
     if (entry.first === null || entry.first === entry.latest) return "muted";
     return entry.latest > entry.first ? "pos" : "neg";
+  }
+
+  async function exportRankingPng() {
+    rankPngMsg = "";
+    rankPngError = "";
+    const handle = rankMode === "pie" ? rankPieChart : rankBarChart;
+    const dataUrl = handle?.pngDataUrl(
+      `${title} · ranking · ${scopeLabel}${gameDate ? ` · ${gameDate}` : ""}`,
+    );
+    if (!dataUrl) {
+      rankPngError = "La gráfica aún no está lista.";
+      return;
+    }
+    rankPngBusy = true;
+    try {
+      const path = await pickExportPath(
+        exportFileName(`${prefix}-ranking`, gameDate || "evolucion", "png"),
+        "png",
+        "Imagen PNG",
+      );
+      if (!path) return;
+      const result = await savePngDataUrl(dataUrl, path);
+      rankPngMsg = `PNG exportado: ${result.path}`;
+    } catch (e) {
+      rankPngError = String(e);
+    } finally {
+      rankPngBusy = false;
+    }
   }
 
   async function exportPng() {
@@ -212,21 +276,70 @@
     </div>
 
     <div class="chart-block">
-      <h4>Ranking en la última fecha</h4>
-      <EcoBarChart
-        categories={barEntries.map((e) => e.name)}
-        fullLabels={barEntries.map(
-          (e) =>
-            `${e.name} · ${formatNumber(e.latest)} hab.${
-              e.share !== null ? ` · ${formatPercent(e.share)}` : ""
-            }`,
-        )}
-        values={barEntries.map((e) => e.latest)}
-        formatter={formatCompact}
-        height={210}
-        ariaLabel={`Ranking de ${title}`}
-        emptyText={emptyText}
-      />
+      <div class="rank-head">
+        <h4>Ranking en la última fecha</h4>
+        <div
+          class="mode-switch"
+          role="group"
+          aria-label={`Tipo de gráfica para ${title}`}
+        >
+          <button
+            type="button"
+            class:active={rankMode === "bars"}
+            aria-pressed={rankMode === "bars"}
+            onclick={() => (rankMode = "bars")}
+          >
+            Barras
+          </button>
+          <button
+            type="button"
+            class:active={rankMode === "pie"}
+            aria-pressed={rankMode === "pie"}
+            onclick={() => (rankMode = "pie")}
+          >
+            Pastel
+          </button>
+        </div>
+        <button
+          class="secondary rank-png"
+          onclick={() => void exportRankingPng()}
+          disabled={rankPngBusy}
+          title="Exportar esta gráfica como PNG"
+        >
+          {rankPngBusy ? "Exportando…" : "PNG"}
+        </button>
+      </div>
+      {#if rankMode === "pie"}
+        <PieChart
+          bind:this={rankPieChart}
+          items={pieItems}
+          height={250}
+          valueFormatter={formatCompact}
+          ariaLabel={`Distribución de ${title} en pastel`}
+          emptyText={emptyText}
+        />
+      {:else}
+        <EcoBarChart
+          bind:this={rankBarChart}
+          categories={barEntries.map((e) => e.name)}
+          fullLabels={barEntries.map(
+            (e) =>
+              `${e.name} · ${formatNumber(e.latest)} hab.${
+                e.share !== null ? ` · ${formatPercent(e.share)}` : ""
+              }`,
+          )}
+          values={barEntries.map((e) => e.latest)}
+          formatter={formatCompact}
+          height={210}
+          ariaLabel={`Ranking de ${title}`}
+          emptyText={emptyText}
+        />
+      {/if}
+      {#if rankPngError}
+        <p class="msg error">{rankPngError}</p>
+      {:else if rankPngMsg}
+        <p class="msg muted">{rankPngMsg}</p>
+      {/if}
     </div>
 
     <div class="table-block">
@@ -340,6 +453,38 @@
     align-items: center;
     justify-content: space-between;
     gap: 0.5rem;
+  }
+  .rank-head {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+  }
+  .rank-head h4 {
+    margin-right: auto;
+  }
+  .rank-png {
+    padding: 0.18rem 0.5rem;
+    font-size: 0.74rem;
+  }
+  .mode-switch {
+    display: inline-flex;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    overflow: hidden;
+    background: var(--bg);
+  }
+  .mode-switch button {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-size: 0.72rem;
+    padding: 0.18rem 0.5rem;
+    border-radius: 0;
+  }
+  .mode-switch button.active {
+    background: rgba(201, 162, 39, 0.22);
+    color: #f0d780;
   }
   .table-block {
     display: flex;

@@ -4,17 +4,22 @@
 //! configuration and recorded as a history snapshot. Failures are reported per
 //! file and never abort the rest of the folder.
 
-use std::fs;
-use std::io;
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 
 use crate::config::GameConfig;
 use crate::context::analyze_wars_with;
-use crate::economy::{analyze_economy_with, EconomyContext};
-use crate::history::{game_date_to_days, HistoryStore, RecordOutcome};
 use crate::context::WarContext;
+use crate::economy::{analyze_economy_with, EconomyContext};
+use crate::history::{game_date_to_days, HistoryStore, RecordOutcome, SnapshotSummary};
+use crate::localisation::load_country_names;
+use crate::mods::resolve_mods;
+use crate::save::SaveFile;
 
 /// Result for one save file found during a folder scan.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -42,6 +47,214 @@ pub struct FolderScanReport {
     pub unchanged: usize,
     pub failed: usize,
     pub snapshots: Vec<FolderSaveOutcome>,
+}
+
+/// One `.v2` file found in a folder before choosing which saves to analyse.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderSaveCandidate {
+    pub path: String,
+    pub file_name: String,
+    pub modified_ms: Option<u64>,
+    pub size: u64,
+    pub game_date: String,
+    pub start_date: String,
+    pub player: String,
+    pub player_name: String,
+    pub mods: Vec<String>,
+    pub save_mod: Option<String>,
+    /// True when an up-to-date snapshot (with economy and evolution data)
+    /// already exists for this file in the history.
+    pub recorded: bool,
+    pub snapshot_id: Option<String>,
+    pub error: Option<String>,
+}
+
+/// Listing of the `.v2` files directly inside a folder.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderSaveListing {
+    pub folder: String,
+    pub files: usize,
+    pub saves: Vec<FolderSaveCandidate>,
+}
+
+fn file_meta(path: &Path) -> (u64, Option<u64>) {
+    match fs::metadata(path) {
+        Ok(meta) => (
+            meta.len(),
+            meta.modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64),
+        ),
+        Err(_) => (0, None),
+    }
+}
+
+const HEADER_READ_LIMIT: u64 = 512 * 1024;
+
+fn read_save_metadata(path: &Path) -> io::Result<crate::model::SaveMetadata> {
+    let mut head = Vec::new();
+    File::open(path)?
+        .take(HEADER_READ_LIMIT)
+        .read_to_end(&mut head)?;
+    let meta = SaveFile::from_bytes(head).parse_metadata();
+    if !meta.date.is_empty() && !meta.player.is_empty() && !meta.start_date.is_empty() {
+        return Ok(meta);
+    }
+    let full = SaveFile::open(path)?;
+    let meta = full.parse_metadata();
+    if meta.date.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "el archivo no parece un save de Victoria II (falta date)",
+        ));
+    }
+    Ok(meta)
+}
+
+fn is_recorded_snapshot(snapshot: &SnapshotSummary, candidate: &FolderSaveCandidate) -> bool {
+    snapshot.source_path == candidate.path
+        && snapshot.save_size == candidate.size
+        && snapshot.save_modified_ms == candidate.modified_ms
+        && snapshot.game_date == candidate.game_date
+        && snapshot.has_economy
+        && snapshot.has_evolution
+}
+
+/// Lists the `.v2` files directly inside `folder`, reading only their header
+/// metadata so the caller can choose which saves to analyse.
+pub fn list_folder_saves(folder: &Path, config: &GameConfig) -> io::Result<FolderSaveListing> {
+    list_folder_saves_inner(folder, config, None)
+}
+
+/// Same as [`list_folder_saves`] but marks files that already have an
+/// up-to-date snapshot in `store`.
+pub fn list_folder_saves_for_store(
+    folder: &Path,
+    config: &GameConfig,
+    store: &HistoryStore,
+) -> io::Result<FolderSaveListing> {
+    let recorded = store.list()?;
+    list_folder_saves_inner(folder, config, Some(&recorded))
+}
+
+fn list_folder_saves_inner(
+    folder: &Path,
+    config: &GameConfig,
+    recorded: Option<&[SnapshotSummary]>,
+) -> io::Result<FolderSaveListing> {
+    let files = list_v2_files(folder)?;
+    let folder_text = folder.to_string_lossy().to_string();
+    let mut saves: Vec<FolderSaveCandidate> = Vec::with_capacity(files.len());
+
+    for path in &files {
+        let path_text = path.to_string_lossy().to_string();
+        let file_name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| path_text.clone());
+        let (size, modified_ms) = file_meta(path);
+        match read_save_metadata(path) {
+            Ok(meta) => saves.push(FolderSaveCandidate {
+                path: path_text,
+                file_name,
+                modified_ms,
+                size,
+                game_date: meta.date,
+                start_date: meta.start_date,
+                player: meta.player,
+                ..Default::default()
+            }),
+            Err(error) => saves.push(FolderSaveCandidate {
+                path: path_text,
+                file_name,
+                modified_ms,
+                size,
+                error: Some(format!("No se pudo leer la cabecera del save: {error}")),
+                ..Default::default()
+            }),
+        }
+    }
+
+    if let Some(first) = files.first() {
+        let game_dir = config.game_dir_path();
+        let user_mods = config.mod_path_bufs();
+        let resolution = resolve_mods(game_dir.as_deref(), &user_mods, first);
+        let mods = resolution.mod_names();
+
+        // Localisation is loaded once for every player country in the folder.
+        let mut players: Vec<(String, String)> = Vec::new();
+        for candidate in &saves {
+            let tag = candidate.player.trim();
+            if candidate.error.is_none()
+                && !tag.is_empty()
+                && !players.iter().any(|(existing, _)| existing == tag)
+            {
+                players.push((tag.to_string(), String::new()));
+            }
+        }
+        let names = if players.is_empty() {
+            HashMap::new()
+        } else {
+            load_country_names(&resolution.mods, resolution.game_dir.as_deref(), &players)
+        };
+
+        for candidate in &mut saves {
+            if candidate.player.trim().is_empty() {
+                continue;
+            }
+            candidate.player_name = names
+                .get(candidate.player.trim())
+                .cloned()
+                .unwrap_or_default();
+            candidate.mods = mods.clone();
+            candidate.save_mod = resolution.save_mod_name.clone();
+        }
+    }
+
+    if let Some(history) = recorded {
+        for candidate in &mut saves {
+            if candidate.error.is_some() {
+                continue;
+            }
+            if let Some(snapshot) = history
+                .iter()
+                .find(|snapshot| is_recorded_snapshot(snapshot, candidate))
+            {
+                candidate.recorded = true;
+                candidate.snapshot_id = Some(snapshot.id.clone());
+            }
+        }
+    }
+
+    // Group by player country first so files from the same campaign sit next
+    // to each other, then order chronologically. Unreadable files go last.
+    saves.sort_by(|a, b| {
+        let key = |c: &FolderSaveCandidate| {
+            let name = if !c.player_name.is_empty() {
+                c.player_name.to_lowercase()
+            } else {
+                c.player.to_lowercase()
+            };
+            let date = game_date_to_days(&c.game_date).unwrap_or(i64::MAX);
+            (
+                c.error.is_some(),
+                name,
+                c.player.to_lowercase(),
+                date,
+                c.file_name.to_lowercase(),
+            )
+        };
+        key(a).cmp(&key(b))
+    });
+
+    Ok(FolderSaveListing {
+        folder: folder_text,
+        files: files.len(),
+        saves,
+    })
 }
 
 fn is_v2_file(path: &Path) -> bool {
@@ -80,21 +293,61 @@ fn list_v2_files(folder: &Path) -> io::Result<Vec<PathBuf>> {
 pub fn scan_folder_saves_with<R, F>(
     folder: &Path,
     config: &GameConfig,
-    mut record: R,
-    mut on_progress: F,
+    record: R,
+    on_progress: F,
 ) -> io::Result<FolderScanReport>
 where
     R: FnMut(&Path, &WarContext, Option<&EconomyContext>) -> io::Result<RecordOutcome>,
     F: FnMut(&FolderSaveOutcome),
 {
     let files = list_v2_files(folder)?;
+    Ok(scan_paths_with(
+        &files,
+        &folder.to_string_lossy(),
+        config,
+        record,
+        on_progress,
+    ))
+}
+
+/// Analyses only the selected `.v2` files (for example the saves picked by the
+/// user in a folder listing) and records them through `record`.
+pub fn scan_save_files_with<R, F>(
+    files: &[PathBuf],
+    config: &GameConfig,
+    record: R,
+    on_progress: F,
+) -> FolderScanReport
+where
+    R: FnMut(&Path, &WarContext, Option<&EconomyContext>) -> io::Result<RecordOutcome>,
+    F: FnMut(&FolderSaveOutcome),
+{
+    let folder = files
+        .first()
+        .and_then(|path| path.parent())
+        .map(|path| path.to_string_lossy().to_string())
+        .unwrap_or_default();
+    scan_paths_with(files, &folder, config, record, on_progress)
+}
+
+fn scan_paths_with<R, F>(
+    files: &[PathBuf],
+    folder: &str,
+    config: &GameConfig,
+    mut record: R,
+    mut on_progress: F,
+) -> FolderScanReport
+where
+    R: FnMut(&Path, &WarContext, Option<&EconomyContext>) -> io::Result<RecordOutcome>,
+    F: FnMut(&FolderSaveOutcome),
+{
     let mut report = FolderScanReport {
-        folder: folder.to_string_lossy().to_string(),
+        folder: folder.to_string(),
         files: files.len(),
         ..Default::default()
     };
 
-    for path in &files {
+    for path in files {
         let path_text = path.to_string_lossy().to_string();
         let file_name = path
             .file_name()
@@ -157,7 +410,7 @@ where
         key(a).cmp(&key(b))
     });
 
-    Ok(report)
+    report
 }
 
 fn analyze_save<R>(
@@ -186,6 +439,20 @@ pub fn scan_folder_saves(
 ) -> io::Result<FolderScanReport> {
     scan_folder_saves_with(
         folder,
+        config,
+        |path, war, economy| store.record(path, war, economy),
+        |_| {},
+    )
+}
+
+/// Analyses the selected `.v2` files and records them in `store`.
+pub fn scan_save_files(
+    files: &[PathBuf],
+    config: &GameConfig,
+    store: &HistoryStore,
+) -> FolderScanReport {
+    scan_save_files_with(
+        files,
         config,
         |path, war, economy| store.record(path, war, economy),
         |_| {},
@@ -334,6 +601,78 @@ mod tests {
         assert_eq!(again.unchanged, 2);
         assert_eq!(again.failed, 1);
         assert_eq!(store.list().unwrap().len(), 2);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn lists_folder_saves_with_headers_and_records_only_selected_files() {
+        let root = temp_root("listing");
+        let saves = root.join("saves");
+        fs::create_dir_all(&saves).unwrap();
+        let mex = saves.join("mexico1850.v2");
+        let usa = saves.join("usa1840.V2");
+        let broken = saves.join("broken.v2");
+        fs::write(
+            &mex,
+            b"date=\"1850.1.1\"\nplayer=\"MEX\"\nflags=\n{\n\tdate=\"9999.1.1\"\n}\nstart_date=\"1836.1.1\"\n",
+        )
+        .unwrap();
+        fs::write(
+            &usa,
+            b"date=\"1840.1.1\"\nplayer=\"USA\"\nstart_date=\"1836.1.1\"\n",
+        )
+        .unwrap();
+        fs::write(&broken, b"not a save").unwrap();
+        fs::write(saves.join("notes.txt"), b"ignore").unwrap();
+
+        let store = HistoryStore::new(root.join("history"));
+        let listing = list_folder_saves_for_store(&saves, &GameConfig::default(), &store).unwrap();
+        assert_eq!(listing.files, 3);
+        let names: Vec<&str> = listing
+            .saves
+            .iter()
+            .map(|c| c.file_name.as_str())
+            .collect();
+        assert_eq!(names, vec!["mexico1850.v2", "usa1840.V2", "broken.v2"]);
+        assert_eq!(listing.saves[0].game_date, "1850.1.1");
+        assert_eq!(listing.saves[0].player, "MEX");
+        assert_eq!(listing.saves[0].start_date, "1836.1.1");
+        assert!(!listing.saves[0].recorded);
+        assert_eq!(listing.saves[1].player, "USA");
+        assert!(listing.saves[2].error.is_some());
+
+        // Only the selected save is analysed and recorded.
+        let mut progress = Vec::new();
+        let report = scan_save_files_with(
+            std::slice::from_ref(&mex),
+            &GameConfig::default(),
+            |path, _war, _eco| {
+                let war = sample_war("1850.1.1");
+                let mut eco = sample_eco("1850.1.1");
+                eco.metadata.date = "1850.1.1".to_string();
+                store.record(path, &war, Some(&eco))
+            },
+            |outcome| progress.push(outcome.file_name.clone()),
+        );
+        assert_eq!(report.files, 1);
+        assert_eq!(report.created, 1);
+        assert_eq!(progress, vec!["mexico1850.v2"]);
+
+        let after = list_folder_saves_for_store(&saves, &GameConfig::default(), &store).unwrap();
+        let mex_entry = after
+            .saves
+            .iter()
+            .find(|c| c.file_name == "mexico1850.v2")
+            .unwrap();
+        let usa_entry = after
+            .saves
+            .iter()
+            .find(|c| c.file_name == "usa1840.V2")
+            .unwrap();
+        assert!(mex_entry.recorded);
+        assert!(mex_entry.snapshot_id.is_some());
+        assert!(!usa_entry.recorded);
+        assert!(after.saves.iter().find(|c| c.file_name == "broken.v2").unwrap().error.is_some());
         let _ = fs::remove_dir_all(&root);
     }
 }

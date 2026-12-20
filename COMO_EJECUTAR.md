@@ -51,6 +51,9 @@ El script también crea `vic2-companion-v<versión>-windows-x64.zip` junto al
 toolchain GNU necesita `WebView2Loader.dll` en la misma carpeta que el
 ejecutable. El `.exe` suelto falla en equipos sin ese DLL.
 
+En la página de Releases de GitHub solo se conserva la versión más reciente
+(las releases y etiquetas antiguas se eliminan al publicar una nueva).
+
 ### Alternativa manual (UI + binario)
 
 ```powershell
@@ -104,13 +107,22 @@ watcher solo funcionan en la app Tauri.
    - La línea temporal usa los snapshots con economía del historial (un punto
      por fecha de juego; los duplicados se combinan).
    - En «Analizar carpeta de saves» elige la carpeta con `.v2` y pulsa
-     **Analizar carpeta**: se analizan todos con el juego/mods de Ajustes y se
-     registran ordenados por fecha, mostrando el resultado por archivo.
+     **Listar saves**: verás cada archivo con su fecha de juego, país, mods y
+     si ya está en el historial. Marca solo los saves de la partida que quieras
+     incluir (o usa **Seleccionar todos**, **Solo pendientes** / **Ninguno** y
+     el filtro) y pulsa **Analizar seleccionados**: se analizan con el
+     juego/mods de Ajustes, se registran ordenados por fecha y se muestra el
+     resultado por archivo. Si mezclas países o mods de partida distintos, la
+     app avisa antes de combinar sus series.
    - Alterna entre **Mundo** y un país (selector con bandera) para ver PIB,
      PIB per cápita, cuota mundial, comercio, oro, población, crecimiento,
      alfabetización, militancia/conciencia, tipos de POP, culturas/etnias,
      religiones, ejército y marina en gráficas de línea por fecha, rankings de
      barras, tablas y comparación mundial.
+   - En los rankings de desgloses y de comparación mundial puedes cambiar entre
+     **Barras** y **Pastel**; el pastel muestra porcentajes, leyenda con
+     detalle al pasar el cursor (y permite seleccionar un país en la leyenda de
+     la comparación mundial) y se puede exportar a PNG.
    - «Exportar ▾» guarda JSON/CSV (mundo, países o desglose del ámbito
      seleccionado) y el botón **PNG** de cada gráfica clave la exporta como
      imagen.

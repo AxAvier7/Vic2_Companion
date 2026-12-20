@@ -138,9 +138,12 @@ baseline/         (ignorado por git) salidas de referencia de las apps Java
   - Línea temporal construida con todos los snapshots con economía del
     historial, un punto por fecha de juego; los duplicados de fecha se
     combinan prefiriendo el snapshot extendido y el más reciente. La pestaña
-    permite analizar automáticamente todos los `.v2` de una carpeta con la
-    configuración de juego/mods de Ajustes, registrar cada uno ordenado por
-    fecha y ver el progreso por archivo (un error no aborta el resto).
+    lista las cabeceras (`.v2`, fecha de juego, país, mods, estado en el
+    historial) de los saves de una carpeta y deja al usuario marcar qué saves
+    incluir antes de analizarlos con la configuración de juego/mods de Ajustes;
+    cada archivo seleccionado se registra ordenado por fecha y muestra su
+    progreso (un error no aborta el resto). Avisa si la selección mezcla países
+    o mods de partida distintos.
   - Series mundiales y por país: PIB total, PIB per cápita, cuota mundial del
     PIB, exportaciones, importaciones, ingresos de oro, población,
     crecimiento demográfico, alfabetización, militancia, conciencia, brigadas
@@ -151,9 +154,11 @@ baseline/         (ignorado por git) salidas de referencia de las apps Java
     Los snapshots antiguos sin estos datos siguen cargando
     (`hasEvolution=false`) y se completan al volver a analizarlos.
   - Vista **Mundo** o selector de país con bandera, tarjetas de indicadores,
-    gráficos de línea uPlot por fecha, rankings de barras, tablas filtrables,
-    comparación mundial en la última fecha (PIB, población, ejército y
-    marina, con salto directo a cada país) y exportación JSON/CSV/PNG.
+    gráficos de línea uPlot por fecha, rankings de barras o **pastel**
+    conmutable (con «Otros»/«Resto del mundo» y exportación PNG), tablas
+    filtrables, comparación mundial en la última fecha (PIB, población,
+    ejército y marina, con salto directo a cada país) y exportación
+    JSON/CSV/PNG.
   - CLI: `history-scan`, `evolution-json` y `evolution-export` (kinds
     `evolution-json`, `evolution-world-csv`, `evolution-countries-csv`,
     `evolution-cultures-csv`, `evolution-religions-csv`,
@@ -310,6 +315,10 @@ sin ella Tauri usa `devUrl` y el ejecutable intenta abrir `http://localhost:1420
 `scripts\build-release.ps1` compila la UI y el binario con
 `--remap-path-prefix` para que el `.exe` distribuible no incruste rutas locales
 como `C:\Users\<usuario>\...`; úsalo para preparar releases públicos.
+
+En GitHub se mantiene publicada únicamente la **release más reciente**: al
+publicar una versión nueva se eliminan las releases y etiquetas antiguas para
+que la página de Releases no acumule binarios obsoletos.
 
 ### Notas para Windows con toolchain GNU
 

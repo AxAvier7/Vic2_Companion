@@ -55,5 +55,7 @@ pub use mods::{resolve_mods, ModResolution};
 pub use product_icons::{IconImage, ProductIconProvider};
 pub use save::{SaveData, SaveFile};
 pub use scan::{
-    scan_folder_saves, scan_folder_saves_with, FolderSaveOutcome, FolderScanReport,
+    list_folder_saves, list_folder_saves_for_store, scan_folder_saves, scan_folder_saves_with,
+    scan_save_files, scan_save_files_with, FolderSaveCandidate, FolderSaveListing,
+    FolderSaveOutcome, FolderScanReport,
 };

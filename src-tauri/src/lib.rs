@@ -12,10 +12,11 @@ use tauri::{AppHandle, Emitter, Manager};
 use vic2_core::{
     analyze_economy_with, analyze_wars_with, build_evolution, compare_snapshots,
     evolution_country_breakdown, export_analysis, export_comparison, export_evolution,
-    export_snapshot_json, read_governments_from_path, scan_folder_saves_with, unix_ms_now,
-    world_breakdown, BreakdownSeries, EvolutionContext, EvolutionExportKind, ExportKind,
-    FlagProvider, FolderScanReport, GameConfig, HistoryExportKind, HistoryStore,
-    ProductIconProvider, RecordOutcome, SnapshotComparison, SnapshotSummary, WarContext,
+    export_snapshot_json, list_folder_saves_for_store, read_governments_from_path,
+    scan_folder_saves_with, scan_save_files_with, unix_ms_now, world_breakdown, BreakdownSeries,
+    EvolutionContext, EvolutionExportKind, ExportKind, FlagProvider, FolderSaveListing,
+    FolderScanReport, GameConfig, HistoryExportKind, HistoryStore, ProductIconProvider,
+    RecordOutcome, SnapshotComparison, SnapshotSummary, WarContext,
 };
 
 /// State that survives between Tauri commands. The flag index is expensive to
@@ -542,6 +543,96 @@ async fn scan_saves_folder(
     .map_err(|e| format!("No se pudo analizar la carpeta: {e}"))
 }
 
+/// Lists the `.v2` files directly inside `folder` (without analysing them) so
+/// the user can choose which saves belong to the same playthrough.
+#[tauri::command(rename_all = "camelCase")]
+async fn list_folder_saves(
+    folder: String,
+    config: Option<GameConfig>,
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<FolderSaveListing, String> {
+    let trimmed = folder.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("Indica una carpeta que contenga saves (.v2).".to_string());
+    }
+    let task_folder = PathBuf::from(&trimmed);
+    if !task_folder.is_dir() {
+        return Err(format!(
+            "La carpeta no existe o no es un directorio: {trimmed}"
+        ));
+    }
+    let config = config.unwrap_or_default();
+    let store = history_store(&app)?;
+    let history = state.history_arc();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = history
+            .lock()
+            .map_err(|_| "El estado del historial está bloqueado.".to_string())?;
+        list_folder_saves_for_store(&task_folder, &config, &store)
+            .map_err(|e| format!("No se pudo listar la carpeta: {e}"))
+    })
+    .await
+    .map_err(|e| format!("El listado de la carpeta falló: {e}"))?
+}
+
+/// Analyses only the selected `.v2` files and records each one in the history.
+/// Emits `evolution-scan-progress` events with a `FolderSaveOutcome` per file.
+#[tauri::command(rename_all = "camelCase")]
+async fn scan_save_files(
+    paths: Vec<String>,
+    config: Option<GameConfig>,
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<FolderScanReport, String> {
+    let selected: Vec<PathBuf> = paths
+        .into_iter()
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
+        .collect();
+    if selected.is_empty() {
+        return Err("Selecciona al menos una save (.v2) para analizar.".to_string());
+    }
+    if let Some(bad) = selected.iter().find(|p| {
+        !p.is_file()
+            || p.extension()
+                .and_then(|e| e.to_str())
+                .map(|e| !e.eq_ignore_ascii_case("v2"))
+                .unwrap_or(true)
+    }) {
+        return Err(format!(
+            "La ruta seleccionada no es un archivo .v2 válido: {}",
+            bad.display()
+        ));
+    }
+    let config = config.unwrap_or_default();
+    let store = history_store(&app)?;
+    let history = state.history_arc();
+    let emit_app = app.clone();
+    let report = tauri::async_runtime::spawn_blocking(move || {
+        scan_save_files_with(
+            &selected,
+            &config,
+            |path, war, economy| {
+                let _guard = history.lock().map_err(|_| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::Other,
+                        "El estado del historial está bloqueado.",
+                    )
+                })?;
+                store.record(path, war, economy)
+            },
+            |outcome| {
+                let _ = emit_app.emit("evolution-scan-progress", outcome.clone());
+            },
+        )
+    })
+    .await
+    .map_err(|e| format!("El análisis de los saves falló: {e}"))?;
+    Ok(report)
+}
+
 /// Builds the evolution timeline from every eligible snapshot in the history.
 #[tauri::command]
 async fn evolution_get(
@@ -900,6 +991,8 @@ pub fn run() {
             export_snapshot_file,
             export_comparison_file,
             scan_saves_folder,
+            list_folder_saves,
+            scan_save_files,
             evolution_get,
             evolution_breakdown,
             export_evolution_file,
