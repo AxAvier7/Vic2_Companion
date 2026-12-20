@@ -160,6 +160,26 @@
   const latestPoint = $derived(
     ctx && ctx.points.length > 0 ? ctx.points[ctx.points.length - 1] : null,
   );
+  const playerTag = $derived(latestPoint?.player ?? "");
+  const playerCountry = $derived(
+    ctx && playerTag
+      ? (ctx.countries.find((c) => c.tag === playerTag) ?? null)
+      : null,
+  );
+  let countryQuery = $state("");
+  const filteredCountries = $derived.by(() => {
+    const all = ctx?.countries ?? [];
+    const q = countryQuery.trim().toLowerCase();
+    return all.filter((c) => {
+      if (playerTag && c.tag === playerTag) return false;
+      if (selectedTag && c.tag === selectedTag) return true;
+      if (!q) return true;
+      return `${c.name} ${c.tag}`.toLowerCase().includes(q);
+    });
+  });
+  const countrySearchEmpty = $derived(
+    countryQuery.trim().length > 0 && filteredCountries.length === 0,
+  );
   const legacyCount = $derived(
     ctx ? ctx.points.filter((p) => !p.hasEvolution).length : 0,
   );
@@ -1183,15 +1203,35 @@
     {:else if ctx}
       <section class="panel selector-panel">
         <div class="selector-row">
-          <label class="scope-select">
+          <div class="scope-select">
             <span class="muted small">Ámbito</span>
-            <select bind:value={selectedTag} aria-label="Ámbito de la evolución">
-              <option value="">Mundo (todos los países)</option>
-              {#each ctx.countries as c (c.tag)}
-                <option value={c.tag}>{c.name || c.tag} ({c.tag})</option>
-              {/each}
-            </select>
-          </label>
+            <div class="scope-inputs">
+              <input
+                type="search"
+                class="country-search"
+                placeholder="Buscar país…"
+                bind:value={countryQuery}
+                aria-label="Buscar país en la evolución"
+              />
+              <select bind:value={selectedTag} aria-label="Ámbito de la evolución">
+                <option value="">Mundo (todos los países)</option>
+                {#if playerCountry}
+                  <option value={playerCountry.tag}>
+                    {playerCountry.name || playerCountry.tag} ({playerCountry.tag}) · país del
+                    jugador
+                  </option>
+                {/if}
+                {#each filteredCountries as c (c.tag)}
+                  <option value={c.tag}>{c.name || c.tag} ({c.tag})</option>
+                {/each}
+              </select>
+            </div>
+            {#if countrySearchEmpty}
+              <span class="muted small search-hint">
+                Sin coincidencias; el país del jugador sigue disponible.
+              </span>
+            {/if}
+          </div>
           {#if selectedTag}
             <span class="selected-country">
               <Flag tag={selectedTag} width={26} />
@@ -1853,10 +1893,25 @@
     display: inline-flex;
     align-items: center;
     gap: 0.4rem;
+    flex-wrap: wrap;
   }
-  .scope-select select {
+  .scope-inputs {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+  }
+  .scope-inputs select {
     min-width: 220px;
     max-width: 360px;
+  }
+  .country-search {
+    width: 165px;
+    font-size: 0.8rem;
+    padding: 0.26rem 0.45rem;
+  }
+  .search-hint {
+    flex-basis: 100%;
   }
   .selected-country {
     display: inline-flex;

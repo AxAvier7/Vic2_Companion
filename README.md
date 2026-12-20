@@ -7,7 +7,7 @@ Aplicación de escritorio ligera y portable para analizar partidas de **Victoria
 - **Guerras:** resumen, búsqueda, filtros y orden; participantes, objetivos de guerra, bajas por bando y batallas con líderes y unidades.
 - **Economía:** PIB, PIB per cápita, mercado mundial, precios e inflación, productos, países, empleo, salarios, ingresos de oro, comercio e iconos reales de productos.
 - **Historial y comparación:** guarda cada save analizado como snapshot, compara dos fechas y muestra los cambios por país, producto y guerra.
-- **Evolución:** línea temporal por fecha de juego con series por país y del mundo; permite listar los `.v2` de una carpeta y elegir qué saves analizar, con desgloses de tipos de POP, culturas/etnias y religiones.
+- **Evolución:** línea temporal por fecha de juego con series del mundo, del país del jugador y de cualquier país (con buscador); permite listar los `.v2` de una carpeta y elegir qué saves analizar, conservando la selección al cambiar de pestaña. Incluye desgloses de tipos de POP, culturas/etnias y religiones.
 - **Gráficas:** líneas por fecha, rankings de barras o pastel y tablas filtrables.
 - **Multi-mod:** carga varios mods con prioridad configurable, detecta el mod del save y aplica sus dependencias.
 - **Exportación:** JSON, CSV y gráficas en PNG.

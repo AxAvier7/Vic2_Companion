@@ -113,8 +113,11 @@ watcher solo funcionan en la app Tauri.
      el filtro) y pulsa **Analizar seleccionados**: se analizan con el
      juego/mods de Ajustes, se registran ordenados por fecha y se muestra el
      resultado por archivo. Si mezclas países o mods de partida distintos, la
-     app avisa antes de combinar sus series.
-   - Alterna entre **Mundo** y un país (selector con bandera) para ver PIB,
+     app avisa antes de combinar sus series. La selección de saves se
+     conserva al cambiar de pestaña y volver a Evolución.
+   - Alterna entre **Mundo**, el **país del jugador** (siempre como segunda
+     opción) y cualquier otro país; usa el buscador para filtrar la lista por
+     nombre o etiqueta. Para ver PIB,
      PIB per cápita, cuota mundial, comercio, oro, población, crecimiento,
      alfabetización, militancia/conciencia, tipos de POP, culturas/etnias,
      religiones, ejército y marina en gráficas de línea por fecha, rankings de

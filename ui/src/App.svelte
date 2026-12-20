@@ -27,7 +27,12 @@
   const LAST_SAVE_KEY = "vic2-companion.lastSave";
 
   let tab: Tab = $state("overview");
+  let evolutionVisited = $state(false);
   let tabHistory: Tab[] = [];
+
+  $effect(() => {
+    if (tab === "evolution") evolutionVisited = true;
+  });
 
   function selectTab(next: Tab) {
     if (next === tab) return;
@@ -395,15 +400,18 @@
       {/if}
     {:else if tab === "history"}
       <HistoryTab refreshKey={historyVersion} />
-    {:else if tab === "evolution"}
-      <EvolutionTab
-        refreshKey={historyVersion}
-        onHistoryChanged={() => {
-          historyVersion += 1;
-        }}
-      />
-    {:else}
+    {:else if tab === "settings"}
       <SettingsTab {context} />
+    {/if}
+    {#if evolutionVisited || tab === "evolution"}
+      <div hidden={tab !== "evolution"}>
+        <EvolutionTab
+          refreshKey={historyVersion}
+          onHistoryChanged={() => {
+            historyVersion += 1;
+          }}
+        />
+      </div>
     {/if}
   </section>
 </main>
