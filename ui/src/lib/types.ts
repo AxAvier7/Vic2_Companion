@@ -153,6 +153,28 @@ export interface EconomyCountry {
   storage: Record<string, ProductStorageInfo>;
   society: SocietyStats;
   military: MilitaryStats;
+  /** Tag of the great power whose influence sphere this country belongs to. */
+  sphereLeader: string | null;
+  /** Overlord tag when the country is a puppet (`vassal` relation). */
+  puppetOf: string | null;
+  /** Overlord tag when the country is a substate (`substate` relation). */
+  substateOf: string | null;
+}
+
+/** Sphere of influence with its leader's and members' combined figures. */
+export interface InfluenceSphere {
+  leader: string;
+  /** Member tags, excluding the leader, sorted by GDP rank. */
+  members: string[];
+  gdp: number;
+  gdpPart: number;
+  population: number;
+  armyBrigades: number;
+  /** Men in land forces (`strength * 1000 * count`). */
+  armyStrength: number;
+  navyShips: number;
+  /** Full-strength ship equivalents. */
+  navyStrength: number;
 }
 
 export interface EconomyProduct {
@@ -202,6 +224,7 @@ export interface EconomyContext {
   summary: EconomySummary;
   countries: EconomyCountry[];
   products: EconomyProduct[];
+  spheres: InfluenceSphere[];
   mods: string[];
   saveMod: string | null;
   cultureNames: Record<string, string>;

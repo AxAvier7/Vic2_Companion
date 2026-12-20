@@ -1257,6 +1257,9 @@ mod tests {
                     storage: BTreeMap::new(),
                     society: SocietyStats::default(),
                     military: MilitaryStats::default(),
+                    sphere_leader: None,
+                    puppet_of: None,
+                    substate_of: None,
                 }
             })
             .collect();
@@ -1303,6 +1306,7 @@ mod tests {
             },
             countries: eco_countries,
             products: eco_products,
+            spheres: Vec::new(),
             mods: vec!["MyMod".to_string()],
             save_mod: Some("MyMod".to_string()),
             culture_names: BTreeMap::new(),

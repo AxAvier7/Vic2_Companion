@@ -92,8 +92,10 @@ watcher solo funcionan en la app Tauri.
    - Pega la ruta de un `.v2` o elige el archivo con `…` y pulsa **Leer save**.
    - Se muestran primero las guerras y después la economía en segundo plano.
 3. **Resumen / Guerras / Economía**
-   - Explora guerras, países, productos y gráficas. Los productos muestran el
-     icono de la hoja del mod/juego (con swatch de color si faltara).
+   - Explora guerras, países (con su esfera y si son puppet o subestado de otro
+     país), productos, esferas de influencia (economía y ejércitos agregados de
+     cada esfera) y gráficas. Los productos muestran el icono de la hoja del
+     mod/juego (con swatch de color si faltara).
    - Pulsa **Esc** o **Backspace** (fuera de un campo de texto) para volver a
      la pestaña anterior.
    - Usa **Exportar** para JSON/CSV y **PNG** en la gráfica Top 10 países.

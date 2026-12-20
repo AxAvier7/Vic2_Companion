@@ -26,6 +26,10 @@ use crate::save::SaveFile;
 use crate::value::{Block, TokenCursor, Value};
 
 const TOTAL_TAG: &str = "TOT";
+/// In Victoria II saves, a country's relation entry has
+/// `influence_value=100.000` exactly when that country is in its sphere.
+/// Values below 100 represent regular diplomatic influence.
+const SPHERE_INFLUENCE_THRESHOLD: f64 = 99.5;
 const GOODS_CATEGORIES: &[&str] = &[
     "military_goods",
     "raw_material_goods",
@@ -90,6 +94,26 @@ pub struct MilitaryStats {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct InfluenceSphere {
+    /// Great power that leads the sphere.
+    pub leader: String,
+    /// Country tags in the sphere, excluding the leader, sorted by GDP rank.
+    pub members: Vec<String>,
+    /// Combined GDP of the leader and its members.
+    pub gdp: f64,
+    /// Sphere GDP as percent of total world GDP.
+    pub gdp_part: f64,
+    pub population: i64,
+    pub army_brigades: i64,
+    /// Men in land forces (`army_strength`), not brigades.
+    pub army_strength: f64,
+    pub navy_ships: i64,
+    /// Full-strength ship equivalents.
+    pub navy_strength: f64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct EconomyCountry {
     pub tag: String,
     pub name: String,
@@ -123,6 +147,15 @@ pub struct EconomyCountry {
     /// Land and naval forces.
     #[serde(default)]
     pub military: MilitaryStats,
+    /// Leader tag of the influence sphere this country belongs to, if any.
+    #[serde(default)]
+    pub sphere_leader: Option<String>,
+    /// Overlord tag when the country is a puppet (`vassal` relation).
+    #[serde(default)]
+    pub puppet_of: Option<String>,
+    /// Overlord tag when the country is a substate (`substate` relation).
+    #[serde(default)]
+    pub substate_of: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -180,6 +213,9 @@ pub struct EconomyContext {
     pub summary: EconomySummary,
     pub countries: Vec<EconomyCountry>,
     pub products: Vec<EconomyProduct>,
+    /// Spheres of influence with aggregate economy and military totals.
+    #[serde(default)]
+    pub spheres: Vec<InfluenceSphere>,
     pub mods: Vec<String>,
     pub save_mod: Option<String>,
     /// Localised display names for every culture key found in the save.
@@ -477,6 +513,12 @@ struct EconomyRaw {
     pop_count: u64,
     products: BTreeMap<String, ProductState>,
     countries: BTreeMap<String, CountryState>,
+    /// Leader tag -> member tags (`influence_value=100` in the leader's relations).
+    spheres: BTreeMap<String, BTreeSet<String>>,
+    /// Puppet tag -> overlord tag from `diplomacy.vassal`.
+    puppets: BTreeMap<String, String>,
+    /// Substate tag -> overlord tag from `diplomacy.substate`.
+    substates: BTreeMap<String, String>,
 }
 
 fn parse_f64(s: &str) -> f64 {
@@ -552,6 +594,15 @@ fn parse_economy_save(bytes: &[u8], catalog: &BTreeMap<String, GoodsDef>) -> Eco
                             cursor.skip_value();
                         }
                     }
+                    "diplomacy" => {
+                        if cursor.peek() == Token::LBrace {
+                            cursor.next();
+                            let block = cursor.parse_block();
+                            load_diplomacy(&block, &mut raw.puppets, &mut raw.substates);
+                        } else {
+                            cursor.skip_value();
+                        }
+                    }
                     _ if is_province_key(&key) => {
                         if cursor.peek() == Token::LBrace {
                             cursor.next();
@@ -570,7 +621,12 @@ fn parse_economy_save(bytes: &[u8], catalog: &BTreeMap<String, GoodsDef>) -> Eco
                                 .iter()
                                 .any(|(k, v)| k == "state" && matches!(v, Value::Block(_)));
                             if has_state {
-                                load_country(&key, &block, &mut raw.countries);
+                                load_country(
+                                    &key,
+                                    &block,
+                                    &mut raw.countries,
+                                    &mut raw.spheres,
+                                );
                             }
                         } else {
                             cursor.skip_value();
@@ -632,7 +688,65 @@ fn load_worldmarket(block: &Block, products: &mut BTreeMap<String, ProductState>
     }
 }
 
-fn load_country(tag: &str, block: &Block, countries: &mut BTreeMap<String, CountryState>) {
+/// Reads the active puppet (`vassal`) and substate relations from the
+/// top-level `diplomacy` block. `first` is the overlord and `second` the
+/// dependent country.
+fn load_diplomacy(
+    block: &Block,
+    puppets: &mut BTreeMap<String, String>,
+    substates: &mut BTreeMap<String, String>,
+) {
+    for (kind, value) in &block.fields {
+        let target = match kind.as_str() {
+            "vassal" => &mut *puppets,
+            "substate" => &mut *substates,
+            _ => continue,
+        };
+        let Value::Block(entry) = value else {
+            continue;
+        };
+        let Some(overlord) = entry.get_scalar("first").map(str::trim) else {
+            continue;
+        };
+        let Some(subject) = entry.get_scalar("second").map(str::trim) else {
+            continue;
+        };
+        if !is_country_block_key(overlord)
+            || !is_country_block_key(subject)
+            || overlord == subject
+        {
+            continue;
+        }
+        target.insert(subject.to_string(), overlord.to_string());
+    }
+}
+
+fn load_country(
+    tag: &str,
+    block: &Block,
+    countries: &mut BTreeMap<String, CountryState>,
+    spheres: &mut BTreeMap<String, BTreeSet<String>>,
+) {
+    // Membership in a sphere is encoded in the leader's relation block as
+    // `influence_value=100.000`. Lower values are ordinary influence points.
+    for (target, value) in &block.fields {
+        if target == tag || !is_country_block_key(target) {
+            continue;
+        }
+        let Value::Block(relation) = value else {
+            continue;
+        };
+        let Some(influence) = relation.get_scalar("influence_value") else {
+            continue;
+        };
+        if parse_f64(influence) >= SPHERE_INFLUENCE_THRESHOLD {
+            spheres
+                .entry(tag.to_string())
+                .or_default()
+                .insert(target.clone());
+        }
+    }
+
     let country = countries.entry(tag.to_string()).or_default();
 
     for (container, kind) in [
@@ -1186,6 +1300,34 @@ fn build_context(
         .filter_map(|k| loc_names.get(k).map(|v| (k.clone(), v.clone())))
         .collect();
 
+    let real_set: BTreeSet<&str> = real_tags.iter().map(String::as_str).collect();
+    let mut sphere_of: BTreeMap<String, String> = BTreeMap::new();
+    for (leader, members) in &raw.spheres {
+        if !real_set.contains(leader.as_str()) {
+            continue;
+        }
+        for member in members {
+            if member != leader && real_set.contains(member.as_str()) {
+                sphere_of
+                    .entry(member.clone())
+                    .or_insert_with(|| leader.clone());
+            }
+        }
+    }
+    let filter_relations = |relations: &BTreeMap<String, String>| -> BTreeMap<String, String> {
+        relations
+            .iter()
+            .filter(|(subject, overlord)| {
+                subject != overlord
+                    && real_set.contains(subject.as_str())
+                    && real_set.contains(overlord.as_str())
+            })
+            .map(|(subject, overlord)| (subject.clone(), overlord.clone()))
+            .collect()
+    };
+    let puppet_of = filter_relations(&raw.puppets);
+    let substate_of = filter_relations(&raw.substates);
+
     let mut countries: Vec<EconomyCountry> = real_tags
         .iter()
         .map(|tag| {
@@ -1281,10 +1423,69 @@ fn build_context(
                     navy_strength: c.navy_strength,
                     navy_types: c.navy_types.clone(),
                 },
+                sphere_leader: sphere_of.get(tag).cloned(),
+                puppet_of: puppet_of.get(tag).cloned(),
+                substate_of: substate_of.get(tag).cloned(),
             }
         })
         .collect();
     countries.sort_by_key(|c| c.rank);
+
+    // Aggregate each sphere's economy and military (leader + members).
+    let country_by_tag: BTreeMap<&str, &EconomyCountry> = countries
+        .iter()
+        .map(|c| (c.tag.as_str(), c))
+        .collect();
+    let mut spheres: Vec<InfluenceSphere> = Vec::new();
+    for (leader, member_tags) in &raw.spheres {
+        let Some(leader_country) = country_by_tag.get(leader.as_str()).copied() else {
+            continue;
+        };
+        let mut members: Vec<&EconomyCountry> = member_tags
+            .iter()
+            .filter(|member| member.as_str() != leader.as_str())
+            .filter_map(|member| country_by_tag.get(member.as_str()).copied())
+            .collect();
+        if members.is_empty() {
+            continue;
+        }
+        members.sort_by_key(|c| c.rank);
+        let mut gdp = leader_country.gdp;
+        let mut population = leader_country.population;
+        let mut army_brigades = leader_country.military.army_brigades;
+        let mut army_strength = leader_country.military.army_strength;
+        let mut navy_ships = leader_country.military.navy_ships;
+        let mut navy_strength = leader_country.military.navy_strength;
+        for member in &members {
+            gdp += member.gdp;
+            population += member.population;
+            army_brigades += member.military.army_brigades;
+            army_strength += member.military.army_strength;
+            navy_ships += member.military.navy_ships;
+            navy_strength += member.military.navy_strength;
+        }
+        spheres.push(InfluenceSphere {
+            leader: leader.clone(),
+            members: members.iter().map(|c| c.tag.clone()).collect(),
+            gdp,
+            gdp_part: if total_gdp != 0.0 {
+                gdp / total_gdp * 100.0
+            } else {
+                0.0
+            },
+            population,
+            army_brigades,
+            army_strength,
+            navy_ships,
+            navy_strength,
+        });
+    }
+    spheres.sort_by(|a, b| {
+        b.gdp
+            .partial_cmp(&a.gdp)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.leader.cmp(&b.leader))
+    });
 
     let summary = EconomySummary {
         total_gdp,
@@ -1311,6 +1512,7 @@ fn build_context(
         summary,
         countries,
         products,
+        spheres,
         mods: resolution.mod_names(),
         save_mod: resolution.save_mod_name.clone(),
         culture_names,
@@ -1730,6 +1932,138 @@ AAA = {
         assert_eq!(ctx.summary.world_avg_base_price, 10.0);
         assert_eq!(ctx.summary.world_product_supply, 1200.0);
         assert_eq!(ctx.summary.world_product_actual_supply, 420.0);
+        assert!(ctx.spheres.is_empty());
+        assert_eq!(country.sphere_leader, None);
+        assert_eq!(country.puppet_of, None);
+        assert_eq!(country.substate_of, None);
+    }
+
+    #[test]
+    fn extracts_influence_spheres_puppets_and_substates() {
+        let save = br#"
+date="1880.1.1"
+start_date="1836.1.1"
+player="AAA"
+worldmarket = { price_pool = { grain = 3.0 } }
+1 = { owner="AAA" farmers = { size = 10 } }
+2 = { owner="BBB" farmers = { size = 20 } }
+3 = { owner="CCC" farmers = { size = 5 } }
+4 = { owner="DDD" farmers = { size = 7 } }
+AAA = {
+    government="monarchy"
+    saved_country_supply = { grain = 10 }
+    actual_sold_domestic = { grain = 10 }
+    BBB = { influence_value=100.000 level=5 value=80 }
+    CCC = { influence_value=50.000 level=4 value=40 }
+    DDD = { influence_value=100.000 level=5 value=70 }
+    ZZZ = { influence_value=100.000 level=5 value=10 }
+    army = {
+        regiment = { count = 2 strength = 1.0 type = infantry }
+    }
+    navy = {
+        ship = { count = 3 strength = 50.0 type = frigate }
+    }
+    state = { }
+}
+BBB = {
+    government="republic"
+    saved_country_supply = { grain = 20 }
+    actual_sold_domestic = { grain = 20 }
+    AAA = { influence_value=25.000 }
+    ZZZ = { influence_value=100.000 }
+    army = {
+        regiment = { count = 1 strength = 2.0 type = infantry }
+    }
+    state = { }
+}
+CCC = {
+    saved_country_supply = { grain = 5 }
+    actual_sold_domestic = { grain = 5 }
+    army = {
+        regiment = { count = 1 strength = 1.0 type = infantry }
+    }
+    state = { }
+}
+DDD = {
+    saved_country_supply = { grain = 7 }
+    actual_sold_domestic = { grain = 7 }
+    army = {
+        regiment = { count = 4 strength = 0.5 type = infantry }
+    }
+    navy = {
+        ship = { strength = 100.0 type = manowar }
+    }
+    state = { }
+}
+diplomacy = {
+    vassal = {
+        first="AAA"
+        second="CCC"
+        start_date="1850.1.1"
+    }
+    substate = {
+        first="AAA"
+        second="DDD"
+        start_date="1850.1.1"
+    }
+    alliance = {
+        first="AAA"
+        second="BBB"
+    }
+}
+"#;
+        let mut catalog = BTreeMap::new();
+        catalog.insert("grain".to_string(), tiny_goods());
+        let raw = parse_economy_save(save, &catalog);
+        assert_eq!(
+            raw.spheres
+                .get("AAA")
+                .unwrap()
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>(),
+            vec!["BBB", "DDD", "ZZZ"]
+        );
+        assert_eq!(
+            raw.spheres
+                .get("BBB")
+                .unwrap()
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>(),
+            vec!["ZZZ"]
+        );
+        assert_eq!(raw.puppets.get("CCC").map(String::as_str), Some("AAA"));
+        assert_eq!(raw.substates.get("DDD").map(String::as_str), Some("AAA"));
+        assert_eq!(raw.puppets.len(), 1);
+        assert_eq!(raw.substates.len(), 1);
+
+        let resolution = ModResolution::default();
+        let loc = std::collections::HashMap::new();
+        let ctx = build_context(save, raw, &resolution, &loc);
+
+        // Relations are filtered to real countries and empty spheres omitted.
+        assert_eq!(ctx.spheres.len(), 1);
+        let sphere = &ctx.spheres[0];
+        assert_eq!(sphere.leader, "AAA");
+        assert_eq!(sphere.members, vec!["BBB", "DDD"]);
+        assert_eq!(sphere.gdp, 111.0);
+        assert!((sphere.gdp_part - 111.0 / 126.0 * 100.0).abs() < 1e-9);
+        assert_eq!(sphere.population, 148);
+        assert_eq!(sphere.army_brigades, 7);
+        assert_eq!(sphere.army_strength, 6000.0);
+        assert_eq!(sphere.navy_ships, 4);
+        assert_eq!(sphere.navy_strength, 2.5);
+
+        let country = |tag: &str| ctx.countries.iter().find(|c| c.tag == tag).unwrap();
+        assert_eq!(country("AAA").sphere_leader, None);
+        assert_eq!(country("AAA").puppet_of, None);
+        assert_eq!(country("BBB").sphere_leader.as_deref(), Some("AAA"));
+        assert_eq!(country("BBB").puppet_of, None);
+        assert_eq!(country("DDD").sphere_leader.as_deref(), Some("AAA"));
+        assert_eq!(country("DDD").substate_of.as_deref(), Some("AAA"));
+        assert_eq!(country("CCC").sphere_leader, None);
+        assert_eq!(country("CCC").puppet_of.as_deref(), Some("AAA"));
     }
 }
 

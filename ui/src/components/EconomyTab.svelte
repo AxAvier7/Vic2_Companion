@@ -4,6 +4,7 @@
     EconomyCountry,
     EconomyProduct,
     ExportOption,
+    InfluenceSphere,
   } from "../lib/types";
   import { prettyId } from "../lib/format";
   import {
@@ -62,7 +63,7 @@
     }
   }
 
-  type View = "summary" | "countries" | "products";
+  type View = "summary" | "spheres" | "countries" | "products";
   type CountrySort =
     | "rank"
     | "name"
@@ -153,6 +154,80 @@
   const selectedProductObj = $derived(
     economy.products.find((p) => p.name === selectedProduct) ?? economy.products[0] ?? null,
   );
+  const countriesByTag = $derived(
+    new Map<string, EconomyCountry>(economy.countries.map((c) => [c.tag, c])),
+  );
+  const spheresByLeader = $derived(
+    new Map<string, InfluenceSphere>(economy.spheres.map((s) => [s.leader, s])),
+  );
+
+  function countryLabel(tag: string | null | undefined): string {
+    if (!tag) return "";
+    return countriesByTag.get(tag)?.name || tag;
+  }
+
+  function isSphereLeader(tag: string): boolean {
+    return spheresByLeader.has(tag);
+  }
+
+  const sphereMembersCount = $derived(
+    economy.spheres.reduce((sum, sphere) => sum + sphere.members.length, 0),
+  );
+  const puppetCountries = $derived(economy.countries.filter((c) => c.puppetOf));
+  const substateCountries = $derived(economy.countries.filter((c) => c.substateOf));
+
+  interface DependencyRow {
+    kind: "puppet" | "substate";
+    kindLabel: string;
+    country: EconomyCountry;
+    overlordTag: string;
+  }
+
+  const dependencyRows = $derived.by((): DependencyRow[] => {
+    const rows: DependencyRow[] = [];
+    for (const c of economy.countries) {
+      if (c.puppetOf) {
+        rows.push({
+          kind: "puppet",
+          kindLabel: "Puppet",
+          country: c,
+          overlordTag: c.puppetOf,
+        });
+      }
+      if (c.substateOf) {
+        rows.push({
+          kind: "substate",
+          kindLabel: "Subestado",
+          country: c,
+          overlordTag: c.substateOf,
+        });
+      }
+    }
+    rows.sort((a, b) => {
+      if (a.kind !== b.kind) return a.kind === "puppet" ? -1 : 1;
+      return (
+        (a.country.name || a.country.tag).localeCompare(b.country.name || b.country.tag, "es") ||
+        a.country.tag.localeCompare(b.country.tag)
+      );
+    });
+    return rows;
+  });
+
+  const sphereRowsByLeader = $derived.by(() => {
+    const map = new Map<string, EconomyCountry[]>();
+    for (const sphere of economy.spheres) {
+      const rows = [sphere.leader, ...sphere.members]
+        .map((tag) => countriesByTag.get(tag))
+        .filter((c): c is EconomyCountry => !!c);
+      rows.sort((a, b) => {
+        if (a.tag === sphere.leader) return -1;
+        if (b.tag === sphere.leader) return 1;
+        return a.rank - b.rank;
+      });
+      map.set(sphere.leader, rows);
+    }
+    return map;
+  });
   const categoriesList = $derived(
     [...new Set(economy.products.map((p) => p.category))].sort((a, b) =>
       categoryLabel(a).localeCompare(categoryLabel(b), "es"),
@@ -191,7 +266,18 @@
     const q = countryQuery.trim().toLowerCase();
     const list = economy.countries.filter((c) => {
       if (!q) return true;
-      return [c.tag, c.name, c.government, prettyId(c.government)]
+      return [
+        c.tag,
+        c.name,
+        c.government,
+        prettyId(c.government),
+        c.sphereLeader ?? "",
+        countryLabel(c.sphereLeader),
+        c.puppetOf ?? "",
+        countryLabel(c.puppetOf),
+        c.substateOf ?? "",
+        countryLabel(c.substateOf),
+      ]
         .join(" ")
         .toLowerCase()
         .includes(q);
@@ -394,6 +480,9 @@
       <button class:active={view === "summary"} onclick={() => (view = "summary")}>
         Resumen
       </button>
+      <button class:active={view === "spheres"} onclick={() => (view = "spheres")}>
+        Esferas ({economy.spheres.length})
+      </button>
       <button class:active={view === "countries"} onclick={() => (view = "countries")}>
         Países ({economy.countries.length})
       </button>
@@ -457,6 +546,16 @@
       <div class="card">
         <span class="muted">Ingresos de oro</span>
         <strong>{formatMoney(economy.summary.goldIncome)}</strong>
+      </div>
+      <div class="card">
+        <span class="muted">Esferas de influencia</span>
+        <strong>{economy.spheres.length}</strong>
+        <small class="muted">{sphereMembersCount} países en esferas</small>
+      </div>
+      <div class="card">
+        <span class="muted">Puppets</span>
+        <strong>{puppetCountries.length}</strong>
+        <small class="muted">{substateCountries.length} subestados</small>
       </div>
     </div>
 
@@ -601,6 +700,208 @@
         </div>
       </section>
     </div>
+  {:else if view === "spheres"}
+    <p class="note muted sphere-note">
+      Las esferas se detectan por <span class="code">influence_value=100</span> en las relaciones de
+      la save. Los totales incluyen al líder y a sus miembros; los ejércitos suman brigadas y
+      hombres, y las armadas barcos y fuerza naval.
+    </p>
+
+    {#if economy.spheres.length === 0}
+      <section class="panel">
+        <p class="muted">Esta save no registra esferas de influencia.</p>
+      </section>
+    {:else}
+      {#each economy.spheres as sphere (sphere.leader)}
+        {@const leader = countriesByTag.get(sphere.leader)}
+        {@const rows = sphereRowsByLeader.get(sphere.leader) ?? []}
+        <section class="panel sphere-panel">
+          <div class="panel-head">
+            <h2 class="with-flag">
+              <Flag tag={sphere.leader} width={24} />
+              <span>{leader?.name || sphere.leader}</span>
+              <small class="muted code">{sphere.leader}</small>
+              <span class="badge sphere">Líder de esfera</span>
+            </h2>
+            <span class="muted small">
+              {sphere.members.length} {sphere.members.length === 1 ? "miembro" : "miembros"} ·
+              {formatPercent(sphere.gdpPart)} del PIB total
+            </span>
+          </div>
+
+          <div class="stat-row">
+            <div class="stat accent">
+              <span class="muted">PIB de la esfera</span>
+              <strong>{formatMoney(sphere.gdp)}</strong>
+              <small class="muted">{formatPercent(sphere.gdpPart)} del PIB mundial</small>
+            </div>
+            <div class="stat">
+              <span class="muted">Población</span>
+              <strong>{formatCompact(sphere.population)}</strong>
+            </div>
+            <div class="stat">
+              <span class="muted">Ejército</span>
+              <strong>{sphere.armyBrigades.toLocaleString("es-ES")} brigadas</strong>
+              <small class="muted">{formatCompact(sphere.armyStrength)} hombres</small>
+            </div>
+            <div class="stat">
+              <span class="muted">Armada</span>
+              <strong>{sphere.navyShips.toLocaleString("es-ES")} barcos</strong>
+              <small class="muted">Fuerza naval {formatCompact(sphere.navyStrength)}</small>
+            </div>
+          </div>
+
+          <h3>Composición de la esfera</h3>
+          <div class="table-wrap inner">
+            <table>
+              <thead>
+                <tr>
+                  <th>País</th>
+                  <th>Papel</th>
+                  <th class="num">PIB £</th>
+                  <th class="num">Población</th>
+                  <th class="num">Brigadas</th>
+                  <th class="num">Hombres</th>
+                  <th class="num">Barcos</th>
+                  <th class="num">Fuerza naval</th>
+                </tr>
+              </thead>
+              <tbody>
+                {#each rows as c (c.tag)}
+                  <tr
+                    class="clickable"
+                    onclick={() => {
+                      selectedTag = c.tag;
+                      view = "countries";
+                    }}
+                  >
+                    <td>
+                      <span class="tag" title={`${c.name} (${c.tag})`}>
+                        <Flag tag={c.tag} />
+                        <span>{c.name}</span>
+                        {#if c.name !== c.tag}
+                          <small class="muted code">{c.tag}</small>
+                        {/if}
+                      </span>
+                    </td>
+                    <td>
+                      {#if c.tag === sphere.leader}
+                        <span class="badge sphere">Líder</span>
+                      {:else}
+                        <span class="badge">Miembro</span>
+                      {/if}
+                      {#if c.puppetOf}
+                        <span class="badge puppet">Puppet de {c.puppetOf}</span>
+                      {/if}
+                      {#if c.substateOf}
+                        <span class="badge substate">Subestado de {c.substateOf}</span>
+                      {/if}
+                    </td>
+                    <td class="num">{formatMoney(c.gdp)}</td>
+                    <td class="num">{formatCompact(c.population)}</td>
+                    <td class="num">{c.military.armyBrigades.toLocaleString("es-ES")}</td>
+                    <td class="num">{formatCompact(c.military.armyStrength)}</td>
+                    <td class="num">{c.military.navyShips.toLocaleString("es-ES")}</td>
+                    <td class="num">{formatCompact(c.military.navyStrength)}</td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      {/each}
+    {/if}
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Puppets y subestados</h2>
+        <span class="muted small">
+          {puppetCountries.length} puppets · {substateCountries.length} subestados
+        </span>
+      </div>
+      {#if dependencyRows.length === 0}
+        <p class="muted">No hay países puppet ni subestados en esta save.</p>
+      {:else}
+        <div class="table-wrap inner">
+          <table>
+            <thead>
+              <tr>
+                <th>País</th>
+                <th>Relación</th>
+                <th>Señor</th>
+                <th>Esfera del país</th>
+                <th>Esfera del señor</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each dependencyRows as row (`${row.kind}-${row.country.tag}`)}
+                {@const country = row.country}
+                {@const overlord = countriesByTag.get(row.overlordTag)}
+                <tr
+                  class="clickable"
+                  onclick={() => {
+                    selectedTag = country.tag;
+                    view = "countries";
+                  }}
+                >
+                  <td>
+                    <span class="tag" title={`${country.name} (${country.tag})`}>
+                      <Flag tag={country.tag} />
+                      <span>{country.name}</span>
+                      {#if country.name !== country.tag}
+                        <small class="muted code">{country.tag}</small>
+                      {/if}
+                    </span>
+                  </td>
+                  <td>
+                    <span
+                      class="badge"
+                      class:puppet={row.kind === "puppet"}
+                      class:substate={row.kind === "substate"}
+                    >
+                      {row.kindLabel}
+                    </span>
+                  </td>
+                  <td>
+                    <span class="tag" title={overlord?.name || row.overlordTag}>
+                      <Flag tag={row.overlordTag} />
+                      <span>{overlord?.name || row.overlordTag}</span>
+                      {#if overlord && overlord.name !== row.overlordTag}
+                        <small class="muted code">{row.overlordTag}</small>
+                      {/if}
+                    </span>
+                  </td>
+                  <td>
+                    {#if country.sphereLeader}
+                      <span class="tag">
+                        <Flag tag={country.sphereLeader} width={18} />
+                        <span>{countryLabel(country.sphereLeader)}</span>
+                      </span>
+                    {:else if isSphereLeader(country.tag)}
+                      <span class="badge sphere">Líder de esfera</span>
+                    {:else}
+                      <span class="muted">—</span>
+                    {/if}
+                  </td>
+                  <td>
+                    {#if overlord?.sphereLeader}
+                      <span class="tag">
+                        <Flag tag={overlord.sphereLeader} width={18} />
+                        <span>{countryLabel(overlord.sphereLeader)}</span>
+                      </span>
+                    {:else if isSphereLeader(row.overlordTag)}
+                      <span class="badge sphere">Líder de esfera</span>
+                    {:else}
+                      <span class="muted">—</span>
+                    {/if}
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      {/if}
+    </section>
   {:else if view === "countries"}
     <div class="toolbar">
       <input
@@ -626,6 +927,7 @@
                 País{sortMark(countrySort === "name", countryAsc)}
               </button>
             </th>
+            <th>Esfera</th>
             <th class="num">
               <button class="sort" onclick={() => sortCountries("gdp")}>
                 PIB £{sortMark(countrySort === "gdp", countryAsc)}
@@ -683,6 +985,30 @@
                     <small class="muted code">{c.tag}</small>
                   {/if}
                 </span>
+                {#if c.puppetOf || c.substateOf}
+                  <div class="badges">
+                    {#if c.puppetOf}
+                      <span class="badge puppet">Puppet de {countryLabel(c.puppetOf)}</span>
+                    {/if}
+                    {#if c.substateOf}
+                      <span class="badge substate">Subestado de {countryLabel(c.substateOf)}</span>
+                    {/if}
+                  </div>
+                {/if}
+              </td>
+              <td>
+                {#if c.sphereLeader}
+                  <span class="tag" title={`Esfera de ${countryLabel(c.sphereLeader)}`}>
+                    <Flag tag={c.sphereLeader} width={18} />
+                    <span>{countryLabel(c.sphereLeader)}</span>
+                  </span>
+                {:else if isSphereLeader(c.tag)}
+                  <span class="badge sphere">
+                    Líder ({spheresByLeader.get(c.tag)?.members.length ?? 0})
+                  </span>
+                {:else}
+                  <span class="muted">—</span>
+                {/if}
               </td>
               <td class="num" title={formatMoney(c.gdp)}>{formatMoney(c.gdp)}</td>
               <td class="num">{formatPerCapita(c.gdpPerCapita)}</td>
@@ -697,7 +1023,7 @@
             </tr>
           {:else}
             <tr>
-              <td colspan="10" class="muted pad">Ningún país coincide con la búsqueda.</td>
+              <td colspan="11" class="muted pad">Ningún país coincide con la búsqueda.</td>
             </tr>
           {/each}
         </tbody>
@@ -715,6 +1041,18 @@
               <span class="badge">#{c.rank}</span>
               {#if c.tag === economy.metadata.player}
                 <span class="badge active">País jugador</span>
+              {/if}
+              {#if c.puppetOf}
+                <span class="badge puppet">Puppet de {countryLabel(c.puppetOf)}</span>
+              {/if}
+              {#if c.substateOf}
+                <span class="badge substate">Subestado de {countryLabel(c.substateOf)}</span>
+              {/if}
+              {#if c.sphereLeader}
+                <span class="badge sphere">Esfera de {countryLabel(c.sphereLeader)}</span>
+              {/if}
+              {#if isSphereLeader(c.tag)}
+                <span class="badge sphere">Líder de esfera</span>
               {/if}
             </h2>
             <p class="muted">
@@ -780,6 +1118,16 @@
           <div class="stat">
             <span class="muted">Importaciones</span>
             <strong>{formatMoney(c.imported)}</strong>
+          </div>
+          <div class="stat">
+            <span class="muted">Ejército</span>
+            <strong>{c.military.armyBrigades.toLocaleString("es-ES")} brigadas</strong>
+            <small class="muted">{formatCompact(c.military.armyStrength)} hombres</small>
+          </div>
+          <div class="stat">
+            <span class="muted">Armada</span>
+            <strong>{c.military.navyShips.toLocaleString("es-ES")} barcos</strong>
+            <small class="muted">Fuerza naval {formatCompact(c.military.navyStrength)}</small>
           </div>
         </div>
 
@@ -1232,6 +1580,30 @@
     font-size: 0.74rem;
     margin: 0.5rem 0 0;
     line-height: 1.35;
+  }
+  .sphere-note {
+    margin: 0;
+  }
+  .badge.sphere {
+    background: rgba(127, 179, 213, 0.22);
+    color: #a9d3ef;
+  }
+  .badge.puppet {
+    background: rgba(210, 106, 92, 0.25);
+    color: #ffb4a8;
+  }
+  .badge.substate {
+    background: rgba(201, 162, 39, 0.22);
+    color: #e8c557;
+  }
+  .badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    margin-top: 0.25rem;
+  }
+  .badges .badge {
+    margin-right: 0;
   }
   .stat-row {
     display: grid;

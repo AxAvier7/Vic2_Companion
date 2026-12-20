@@ -1199,6 +1199,7 @@ mod tests {
             },
             countries,
             products: Vec::new(),
+            spheres: Vec::new(),
             mods: war.mods.clone(),
             save_mod: war.save_mod.clone(),
             culture_names: BTreeMap::new(),

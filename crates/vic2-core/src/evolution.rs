@@ -1098,6 +1098,7 @@ mod tests {
             },
             countries,
             products: Vec::new(),
+            spheres: Vec::new(),
             mods: vec!["MyMod".to_string()],
             save_mod: Some("MyMod".to_string()),
             culture_names: BTreeMap::from([("mexican".to_string(), "Mexican".to_string())]),

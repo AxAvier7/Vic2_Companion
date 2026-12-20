@@ -936,6 +936,7 @@ mod tests {
                 inflation: 12.5,
                 ..Default::default()
             }],
+            spheres: Vec::new(),
             mods: vec![],
             save_mod: None,
             culture_names: BTreeMap::new(),
