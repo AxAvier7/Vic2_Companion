@@ -2,7 +2,10 @@ import type { GameConfig } from "./types";
 
 const KEY = "vic2-companion.config.v1";
 
+export type Locale = "es" | "en";
+
 export interface AppSettings extends GameConfig {
+  language: Locale;
   historyEnabled: boolean;
   watchFolder: string;
   watchIntervalMs: number;
@@ -14,6 +17,7 @@ function readConfig(): AppSettings {
   const defaults: AppSettings = {
     gameDir: "",
     modPaths: [],
+    language: "es",
     historyEnabled: true,
     watchFolder: "",
     watchIntervalMs: 2000,
@@ -30,6 +34,8 @@ function readConfig(): AppSettings {
       modPaths: Array.isArray(parsed.modPaths)
         ? parsed.modPaths.filter((p): p is string => typeof p === "string")
         : [],
+      language:
+        parsed.language === "es" || parsed.language === "en" ? parsed.language : defaults.language,
       historyEnabled:
         typeof parsed.historyEnabled === "boolean" ? parsed.historyEnabled : defaults.historyEnabled,
       watchFolder: typeof parsed.watchFolder === "string" ? parsed.watchFolder : "",
@@ -57,6 +63,7 @@ export function persistSettings() {
       JSON.stringify({
         gameDir: settings.gameDir,
         modPaths: settings.modPaths,
+        language: settings.language,
         historyEnabled: settings.historyEnabled,
         watchFolder: settings.watchFolder,
         watchIntervalMs: settings.watchIntervalMs,

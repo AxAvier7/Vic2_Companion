@@ -84,6 +84,9 @@ watcher solo funcionan en la app Tauri.
 ## 4. Primeros pasos en la app
 
 1. **Ajustes**
+   - Elige el idioma de la interfaz (español o inglés). El cambio es inmediato
+     y se guarda en el equipo. Por ahora están traducidos Ajustes y la interfaz
+     general; el resto de pestañas se irán traduciendo.
    - Indica la carpeta de Victoria II (opcional si los mods están en `<juego>\mod`).
    - Añade una o varias carpetas de mods; **el orden es la prioridad** (arriba gana).
    - Configura historial/vigilancia: carpeta de saves, intervalo (1/2/5 s),

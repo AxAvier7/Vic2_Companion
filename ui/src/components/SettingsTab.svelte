@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { WarContext } from "../lib/types";
   import { isTauri } from "../lib/brief";
+  import { LOCALES, localeTag, t } from "../lib/i18n.svelte";
   import { settings } from "../lib/settings.svelte";
   import { startWatcher, stopWatcher, watcher } from "../lib/watcher.svelte";
 
@@ -28,14 +29,12 @@
   }
 
   async function pickGameDir() {
-    const picked = await pickDirectories("Elegir carpeta de instalación de Victoria II");
+    const picked = await pickDirectories(t("settings.game.pickGameTitle"));
     if (picked[0]) settings.gameDir = picked[0];
   }
 
   async function addModDir() {
-    const picked = await pickDirectories(
-      "Elegir una o varias carpetas de mod (o la carpeta que los contiene)",
-    );
+    const picked = await pickDirectories(t("settings.game.pickModTitle"));
     for (const path of picked) {
       if (path && !settings.modPaths.includes(path)) {
         settings.modPaths.push(path);
@@ -64,7 +63,7 @@
   }
 
   async function pickSaveFolder() {
-    const picked = await pickDirectories("Elegir carpeta de saves de Victoria II");
+    const picked = await pickDirectories(t("settings.history.pickTitle"));
     if (picked[0]) settings.watchFolder = picked[0];
   }
 
@@ -75,7 +74,7 @@
     }
     const folder = settings.watchFolder.trim();
     if (!folder) {
-      watcher.error = "Elige una carpeta de saves para vigilar.";
+      watcher.error = t("settings.history.noFolder");
       return;
     }
     if (await startWatcher(folder, settings.watchIntervalMs)) {
@@ -85,7 +84,7 @@
 
   function formatEventTime(ms: number): string {
     try {
-      return new Date(ms).toLocaleTimeString("es-ES", {
+      return new Date(ms).toLocaleTimeString(localeTag(), {
         hour: "2-digit",
         minute: "2-digit",
         second: "2-digit",
@@ -98,14 +97,22 @@
 
 <div class="settings">
   <section class="panel">
-    <h2>Juego base y mods</h2>
-    <p class="muted intro">
-      Estas rutas permiten leer los nombres localizados de países, su forma de gobierno y las
-      banderas de los mods (incluidas las TGA). Se guardan en este equipo y se aplican al volver a
-      leer el save.
-    </p>
+    <h2>{t("settings.language.title")}</h2>
+    <p class="muted intro">{t("settings.language.intro")}</p>
+    <label for="language">{t("settings.language.label")}</label>
+    <select id="language" bind:value={settings.language} class="language-select">
+      {#each LOCALES as locale (locale.value)}
+        <option value={locale.value}>{locale.label}</option>
+      {/each}
+    </select>
+    <p class="hint muted">{t("settings.language.hint")}</p>
+  </section>
 
-    <label for="game-dir">Carpeta de Victoria II (opcional)</label>
+  <section class="panel">
+    <h2>{t("settings.game.title")}</h2>
+    <p class="muted intro">{t("settings.game.intro")}</p>
+
+    <label for="game-dir">{t("settings.game.dirLabel")}</label>
     <div class="path-row">
       <input
         id="game-dir"
@@ -113,29 +120,31 @@
         placeholder="C:\Program Files (x86)\Steam\steamapps\common\Victoria II"
         bind:value={settings.gameDir}
       />
-      <button class="secondary" onclick={pickGameDir} disabled={!isTauri()}>Elegir…</button>
+      <button class="secondary" onclick={pickGameDir} disabled={!isTauri()}>
+        {t("settings.game.pick")}
+      </button>
     </div>
     <p class="hint muted">
-      Se usa como último recurso para localización y banderas. Si indicas un mod dentro de
-      <code>&lt;juego&gt;\mod\&lt;mod&gt;</code>, la carpeta del juego se deduce automáticamente.
+      {t("settings.game.dirHintBefore")}
+      <code>&lt;juego&gt;\mod\&lt;mod&gt;</code>{t("settings.game.dirHintAfter")}
     </p>
 
-    <span class="field-label">Mods (de mayor a menor prioridad)</span>
+    <span class="field-label">{t("settings.game.modsLabel")}</span>
     {#each settings.modPaths as _path, i (i)}
       <div class="path-row">
-        <span class="priority" title={`Prioridad ${i + 1}`}>{i + 1}</span>
+        <span class="priority" title={t("settings.game.priority", { n: i + 1 })}>{i + 1}</span>
         <input
           type="text"
           placeholder="D:\...\mod\GFM  (o la carpeta mod que contiene varios mods)"
           bind:value={settings.modPaths[i]}
-          aria-label={`Ruta del mod ${i + 1}`}
+          aria-label={t("settings.game.modPathAria", { n: i + 1 })}
         />
         <button
           class="secondary icon"
           onclick={() => moveMod(i, -1)}
           disabled={i === 0}
-          title="Subir prioridad"
-          aria-label="Subir prioridad"
+          title={t("settings.game.moveUp")}
+          aria-label={t("settings.game.moveUp")}
         >
           ↑
         </button>
@@ -143,16 +152,16 @@
           class="secondary icon"
           onclick={() => moveMod(i, 1)}
           disabled={i === settings.modPaths.length - 1}
-          title="Bajar prioridad"
-          aria-label="Bajar prioridad"
+          title={t("settings.game.moveDown")}
+          aria-label={t("settings.game.moveDown")}
         >
           ↓
         </button>
         <button
           class="secondary danger icon"
           onclick={() => removeMod(i)}
-          title="Quitar"
-          aria-label="Quitar mod"
+          title={t("settings.game.remove")}
+          aria-label={t("settings.game.removeMod")}
         >
           ✕
         </button>
@@ -160,57 +169,56 @@
     {/each}
     <div class="actions">
       <button class="secondary" onclick={addModDir} disabled={!isTauri()}>
-        Añadir carpeta(s) de mod…
+        {t("settings.game.addModDir")}
       </button>
-      <button class="secondary" onclick={addModPath}>Añadir ruta manual</button>
-      <button class="secondary" onclick={reset}>Restablecer</button>
+      <button class="secondary" onclick={addModPath}>{t("settings.game.addModPath")}</button>
+      <button class="secondary" onclick={reset}>{t("settings.game.reset")}</button>
     </div>
     <p class="hint muted">
-      El orden de la lista es la prioridad: si dos mods definen el mismo nombre, bien o bandera,
-      gana el de arriba; todos tienen prioridad sobre el juego base. Puedes seleccionar varias
-      carpetas a la vez (o pegar rutas separadas por <code>;</code> en una fila). También se
-      cargan las dependencias declaradas por el mod del save en su archivo <code>.mod</code>.
+      {t("settings.game.orderHintBefore")} <code>;</code>
+      {t("settings.game.orderHintMiddle")} <code>.mod</code>{t("settings.game.orderHintAfter")}
     </p>
     <p class="hint muted">
-      El mod del save (según la carpeta que contiene <code>save games</code>) se detecta solo si
-      está instalado en la carpeta del juego o en Documentos/Paradox Interactive/Victoria II/mod.
+      {t("settings.game.detectHintBefore")}
+      <code>save games</code>{t("settings.game.detectHintAfter")}
     </p>
   </section>
 
   <section class="panel">
-    <h2>Historial y vigilancia de saves</h2>
+    <h2>{t("settings.history.title")}</h2>
     <p class="muted intro">
-      El historial guarda un snapshot por save analizado (fecha de juego, PIB, población, precios
-      y guerras) para comparar su evolución en la pestaña <strong>Historial</strong> y exportarla
-      a JSON o CSV. La vigilancia detecta automáticamente los saves nuevos o modificados en una
-      carpeta.
+      {t("settings.history.introBefore")}
+      <strong>{t("app.tab.history")}</strong>
+      {t("settings.history.introAfter")}
     </p>
     <label class="check">
       <input type="checkbox" bind:checked={settings.historyEnabled} />
-      <span>Guardar automáticamente un snapshot de cada análisis en el historial</span>
+      <span>{t("settings.history.snapshotLabel")}</span>
     </label>
     <label class="check">
       <input type="checkbox" bind:checked={settings.autoLoadOnChange} />
-      <span>Recargar automáticamente el save cuando cambie en la carpeta vigilada</span>
+      <span>{t("settings.history.autoReloadLabel")}</span>
     </label>
 
-    <span class="field-label">Carpeta de saves (contiene los archivos .v2)</span>
+    <span class="field-label">{t("settings.history.folderLabel")}</span>
     <div class="path-row">
       <input
         type="text"
         placeholder="C:\Users\...\Documents\Paradox Interactive\Victoria II\save games"
         bind:value={settings.watchFolder}
-        aria-label="Carpeta de saves"
+        aria-label={t("settings.history.folderAria")}
       />
-      <button class="secondary" onclick={pickSaveFolder} disabled={!isTauri()}>Elegir…</button>
+      <button class="secondary" onclick={pickSaveFolder} disabled={!isTauri()}>
+        {t("settings.history.pick")}
+      </button>
     </div>
     <div class="watch-row">
       <label class="inline">
-        Cada
+        {t("settings.history.every")}
         <select
           bind:value={settings.watchIntervalMs}
           disabled={watcher.status.running}
-          aria-label="Intervalo de comprobación"
+          aria-label={t("settings.history.intervalAria")}
         >
           <option value={1000}>1 s</option>
           <option value={2000}>2 s</option>
@@ -219,7 +227,7 @@
       </label>
       <label class="check inline">
         <input type="checkbox" bind:checked={settings.watchAutoStart} />
-        <span>Activar al abrir la app</span>
+        <span>{t("settings.history.autoStart")}</span>
       </label>
       <button
         class={watcher.status.running ? "secondary danger" : "primary"}
@@ -229,23 +237,27 @@
         {watcher.busy
           ? "…"
           : watcher.status.running
-            ? "Detener vigilancia"
-            : "Iniciar vigilancia"}
+            ? t("settings.history.stop")
+            : t("settings.history.start")}
       </button>
     </div>
     <div class="watch-status" class:on={watcher.status.running}>
       <span class="dot"></span>
       {#if watcher.status.running}
         <span>
-          Vigilando <code>{watcher.status.folder}</code> (cada {watcher.status.intervalMs / 1000} s)
+          {t("settings.history.watchingBefore")}
+          <code>{watcher.status.folder}</code>
+          {t("settings.history.watchingAfter", {
+            seconds: watcher.status.intervalMs / 1000,
+          })}
         </span>
       {:else}
-        <span class="muted">Vigilancia detenida.</span>
+        <span class="muted">{t("settings.history.stopped")}</span>
       {/if}
     </div>
     {#if watcher.status.lastEvent}
       <p class="hint muted">
-        Último save detectado:
+        {t("settings.history.lastDetected")}
         <code title={watcher.status.lastEvent.path}>{watcher.status.lastEvent.path}</code> ·
         {formatEventTime(watcher.status.lastEvent.detectedAtMs)}
       </p>
@@ -254,70 +266,77 @@
       <p class="warn">{watcher.error}</p>
     {/if}
     <p class="hint muted">
-      El vigilante espera a que el archivo <code>.v2</code> esté estable antes de avisar, para no
-      leer un save a medio escribir. Si la recarga automática está desactivada solo se muestra un
-      aviso en la cabecera.
+      {t("settings.history.watcherHintBefore")}
+      <code>.v2</code>{t("settings.history.watcherHintAfter")}
     </p>
   </section>
 
   {#if context}
     <section class="panel">
-      <h2>Resultado de la última carga</h2>
+      <h2>{t("settings.lastLoad.title")}</h2>
       <dl class="facts">
         <div>
-          <dt>Mods activos</dt>
-          <dd>{context.mods.length > 0 ? context.mods.join(", ") : "Ninguno"}</dd>
+          <dt>{t("settings.lastLoad.activeMods")}</dt>
+          <dd>
+            {context.mods.length > 0 ? context.mods.join(", ") : t("settings.lastLoad.none")}
+          </dd>
         </div>
         <div>
-          <dt>Mod detectado por el save</dt>
-          <dd>{context.save_mod || "Ninguno (vanilla o ruta desconocida)"}</dd>
+          <dt>{t("settings.lastLoad.detectedMod")}</dt>
+          <dd>{context.save_mod || t("settings.lastLoad.noneVanilla")}</dd>
         </div>
         <div>
-          <dt>Países con nombre localizado</dt>
-          <dd>{named} de {Object.keys(context.countries).length}</dd>
+          <dt>{t("settings.lastLoad.named")}</dt>
+          <dd>
+            {t("settings.lastLoad.of", {
+              value: named,
+              total: Object.keys(context.countries).length,
+            })}
+          </dd>
         </div>
         <div>
-          <dt>Países con bandera de mod/juego</dt>
-          <dd>{withFlag} de {Object.keys(context.countries).length}</dd>
+          <dt>{t("settings.lastLoad.flags")}</dt>
+          <dd>
+            {t("settings.lastLoad.of", {
+              value: withFlag,
+              total: Object.keys(context.countries).length,
+            })}
+          </dd>
         </div>
       </dl>
       {#if context.save_mod && context.mods.length === 0 && !settings.gameDir && settings.modPaths.filter((p) => p.trim()).length === 0}
         <p class="warn">
-          El save pertenece al mod <strong>{context.save_mod}</strong>, pero no se encontró su
-          carpeta. Añade la ruta del mod para ver nombres y banderas correctos.
+          {t("settings.lastLoad.missingModBefore")}
+          <strong>{context.save_mod}</strong>{t("settings.lastLoad.missingModAfter")}
         </p>
       {/if}
     </section>
   {/if}
 
   <section class="panel">
-    <h2>Créditos y atribuciones</h2>
-    <p class="muted intro">
-      Victoria II Companion integra y amplía dos proyectos originales de análisis de Victoria II:
-    </p>
+    <h2>{t("settings.credits.title")}</h2>
+    <p class="muted intro">{t("settings.credits.intro")}</p>
     <ul class="credits">
       <li>
-        <strong>VickyWarAnalyzer</strong> — base del análisis de guerras, batallas, bajas y
-        objetivos de guerra:
+        <strong>VickyWarAnalyzer</strong> — {t("settings.credits.wars")}:
         <a
           href="https://github.com/TKasekamp/VickyWarAnalyzer"
           target="_blank"
           rel="noreferrer">github.com/TKasekamp/VickyWarAnalyzer</a
-        >. Licencia MIT, © Tõnis Kasekamp.
+        >. {t("settings.credits.warsLicense")}
       </li>
       <li>
-        <strong>vic2_economy_analyzer</strong> — base del análisis económico, mercado mundial, PIB,
-        población y productos:
+        <strong>vic2_economy_analyzer</strong> — {t("settings.credits.economy")}:
         <a
           href="https://github.com/aekrylov/vic2_economy_analyzer"
           target="_blank"
           rel="noreferrer">github.com/aekrylov/vic2_economy_analyzer</a
-        >. Licencia BSD, © Nashetovich y colaboradores.
+        >. {t("settings.credits.economyLicense")}
       </li>
     </ul>
     <p class="hint muted">
-      Este proyecto conserva ambas atribuciones y se distribuye bajo licencia
-      <code>MIT OR BSD-3-Clause</code>.
+      {t("settings.credits.licenseBefore")} <code>MIT OR BSD-3-Clause</code
+      >{t("settings.credits.licenseAfter")}
     </p>
   </section>
 </div>
@@ -328,6 +347,9 @@
     flex-direction: column;
     gap: 0.8rem;
     max-width: 900px;
+  }
+  .language-select {
+    max-width: 240px;
   }
   .panel {
     background: var(--panel);

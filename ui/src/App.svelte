@@ -10,6 +10,7 @@
   } from "./lib/types";
   import { invoke, isTauri } from "./lib/brief";
   import { resetFlagCache } from "./lib/flags.svelte";
+  import { t } from "./lib/i18n.svelte";
   import { resetProductIconCache } from "./lib/productIcons.svelte";
   import { persistSettings, settings } from "./lib/settings.svelte";
   import { noteWatcherEvent, refreshWatcher, startWatcher } from "./lib/watcher.svelte";
@@ -100,12 +101,17 @@
     // Read the reactive fields so the effect reruns on any change.
     void settings.gameDir;
     void settings.modPaths;
+    void settings.language;
     void settings.historyEnabled;
     void settings.watchFolder;
     void settings.watchIntervalMs;
     void settings.watchAutoStart;
     void settings.autoLoadOnChange;
     persistSettings();
+  });
+
+  $effect(() => {
+    document.documentElement.lang = settings.language;
   });
 
   onMount(() => {
@@ -141,7 +147,7 @@
   function onSaveChanged(event: WatchEvent) {
     noteWatcherEvent(event);
     if (!settings.autoLoadOnChange) {
-      info = `Nuevo save detectado: ${event.path} (recarga automática desactivada)`;
+      info = t("app.newSaveDetected", { path: event.path });
       return;
     }
     if (loading) {
@@ -202,7 +208,7 @@
     info = "";
     const path = savePath.trim();
     if (!path) {
-      error = "Introduce la ruta de un archivo .v2";
+      error = t("app.noPath");
       return;
     }
     const saveReq = ++saveRequest;
@@ -214,8 +220,7 @@
     economyLoading = false;
     try {
       if (!isTauri()) {
-        error =
-          "Backend Tauri no disponible: ejecuta la app con `npm run tauri dev` o abre el ejecutable.";
+        error = t("app.noBackend");
         return;
       }
       const started = performance.now();
@@ -239,10 +244,13 @@
         // ignore storage errors
       }
       const modLabel =
-        loaded.mods.length > 0 ? ` · mods: ${loaded.mods.join(", ")}` : "";
-      info = `Cargado: ${loaded.wars.length} guerras · ${
-        Object.keys(loaded.countries).length
-      } países en ${Math.round(elapsedMs)} ms${modLabel}`;
+        loaded.mods.length > 0 ? t("app.loadedMods", { mods: loaded.mods.join(", ") }) : "";
+      info =
+        t("app.loaded", {
+          wars: loaded.wars.length,
+          countries: Object.keys(loaded.countries).length,
+          ms: Math.round(elapsedMs),
+        }) + modLabel;
       // Kick off the economy pass without blocking the war report.
       void loadEconomy(path, config);
     } catch (e) {
@@ -295,14 +303,14 @@
       <input
         type="search"
         bind:value={savePath}
-        placeholder="Ruta al savegame (.v2)"
+        placeholder={t("app.savePathPlaceholder")}
         onkeydown={(e) => {
           if (e.key === "Enter") void loadSave();
         }}
       />
-      <button onclick={pickFile} title="Elegir archivo">…</button>
+      <button onclick={pickFile} title={t("app.pickFile")}>…</button>
       <button class="primary" onclick={loadSave} disabled={loading}>
-        {loading ? "Leyendo…" : "Leer save"}
+        {loading ? t("app.reading") : t("app.readSave")}
       </button>
     </div>
   </header>
@@ -315,12 +323,24 @@
   {/if}
 
   <nav>
-    <button class:active={tab === "overview"} onclick={() => selectTab("overview")}>Resumen</button>
-    <button class:active={tab === "wars"} onclick={() => selectTab("wars")}>Guerras</button>
-    <button class:active={tab === "economy"} onclick={() => selectTab("economy")}>Economía</button>
-    <button class:active={tab === "history"} onclick={() => selectTab("history")}>Historial</button>
-    <button class:active={tab === "evolution"} onclick={() => selectTab("evolution")}>Evolución</button>
-    <button class:active={tab === "settings"} onclick={() => selectTab("settings")}>Ajustes</button>
+    <button class:active={tab === "overview"} onclick={() => selectTab("overview")}>
+      {t("app.tab.overview")}
+    </button>
+    <button class:active={tab === "wars"} onclick={() => selectTab("wars")}>
+      {t("app.tab.wars")}
+    </button>
+    <button class:active={tab === "economy"} onclick={() => selectTab("economy")}>
+      {t("app.tab.economy")}
+    </button>
+    <button class:active={tab === "history"} onclick={() => selectTab("history")}>
+      {t("app.tab.history")}
+    </button>
+    <button class:active={tab === "evolution"} onclick={() => selectTab("evolution")}>
+      {t("app.tab.evolution")}
+    </button>
+    <button class:active={tab === "settings"} onclick={() => selectTab("settings")}>
+      {t("app.tab.settings")}
+    </button>
     {#if context}
       <span class="context-hint muted">
         <Flag tag={context.metadata.player} />
@@ -335,11 +355,8 @@
         <OverviewTab {context} onOpenWars={() => selectTab("wars")} />
       {:else}
         <div class="empty">
-          <h2>Sin savegame cargado</h2>
-          <p class="muted">
-            Selecciona un archivo de Victoria II (.v2) y pulsa «Leer save». Si juegas con un mod,
-            configura su carpeta en «Ajustes» para ver nombres y banderas correctos.
-          </p>
+          <h2>{t("app.noSaveTitle")}</h2>
+          <p class="muted">{t("app.noSaveBody")}</p>
         </div>
       {/if}
     {:else if tab === "wars"}
@@ -347,8 +364,8 @@
         <WarsTab {context} />
       {:else}
         <div class="empty">
-          <h2>Guerras</h2>
-          <p class="muted">Carga un savegame para ver sus guerras, batallas y objetivos.</p>
+          <h2>{t("app.warsTitle")}</h2>
+          <p class="muted">{t("app.warsBody")}</p>
         </div>
       {/if}
     {:else if tab === "economy"}
@@ -356,46 +373,39 @@
         <EconomyTab {economy} elapsedMs={economyElapsedMs} />
       {:else if economyLoading}
         <div class="empty">
-          <h2>Analizando economía…</h2>
-          <p class="muted">
-            Leyendo mercado mundial, países, fábricas, RGO y provincias del save.
-          </p>
+          <h2>{t("app.economyLoadingTitle")}</h2>
+          <p class="muted">{t("app.economyLoadingBody")}</p>
         </div>
       {:else if economyError}
         <div class="empty">
-          <h2>No se pudo analizar la economía</h2>
+          <h2>{t("app.economyErrorTitle")}</h2>
           <p class="banner error">{economyError}</p>
           <div>
             <button
               class="primary"
               onclick={() => void loadEconomy(savePath.trim(), currentConfig())}
             >
-              Reintentar
+              {t("app.retry")}
             </button>
           </div>
         </div>
       {:else if context}
         <div class="empty">
-          <h2>Economía</h2>
-          <p class="muted">
-            La economía aún no se ha analizado. Vuelve a pulsar «Leer save» para lanzar el
-            análisis.
-          </p>
+          <h2>{t("app.economyTitle")}</h2>
+          <p class="muted">{t("app.economyNotAnalyzed")}</p>
           <div>
             <button
               class="primary"
               onclick={() => void loadEconomy(savePath.trim(), currentConfig())}
             >
-              Analizar economía
+              {t("app.analyzeEconomy")}
             </button>
           </div>
         </div>
       {:else}
         <div class="empty">
-          <h2>Economía</h2>
-          <p class="muted">
-            Carga un savegame para ver el mercado mundial, países, productos, PIB y gráficas.
-          </p>
+          <h2>{t("app.economyTitle")}</h2>
+          <p class="muted">{t("app.economyBody")}</p>
         </div>
       {/if}
     {:else if tab === "history"}

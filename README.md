@@ -12,7 +12,7 @@ Aplicación de escritorio ligera y portable para analizar partidas de **Victoria
 - **Gráficas:** líneas por fecha, rankings de barras o pastel y tablas filtrables.
 - **Multi-mod:** carga varios mods con prioridad configurable, detecta el mod del save y aplica sus dependencias.
 - **Exportación:** JSON, CSV y gráficas en PNG.
-- **Ajustes:** carpeta del juego, mods, historial, recarga automática y vigilancia de la carpeta de saves.
+- **Ajustes:** idioma de la interfaz (español/inglés), carpeta del juego, mods, historial, recarga automática y vigilancia de la carpeta de saves.
 
 ## Inicio rápido
 
