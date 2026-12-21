@@ -1,6 +1,6 @@
 [package]
 name = "vic2-companion"
-version = "0.4.1"
+version = "0.4.2"
 edition = "2021"
 license = "MIT OR BSD-3-Clause"
 
