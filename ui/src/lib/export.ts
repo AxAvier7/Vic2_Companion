@@ -1,4 +1,5 @@
 import { invoke, isTauri } from "./brief";
+import { localeTag } from "./i18n.svelte";
 import type { ExportResult } from "./types";
 
 /** Opens the native save dialog and returns the chosen path, or null. */
@@ -72,6 +73,7 @@ export async function savePngDataUrl(dataUrl: string, outputPath: string): Promi
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "-";
   if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toLocaleString("es-ES", { maximumFractionDigits: 1 })} KB`;
-  return `${(bytes / (1024 * 1024)).toLocaleString("es-ES", { maximumFractionDigits: 2 })} MB`;
+  if (bytes < 1024 * 1024)
+    return `${(bytes / 1024).toLocaleString(localeTag(), { maximumFractionDigits: 1 })} KB`;
+  return `${(bytes / (1024 * 1024)).toLocaleString(localeTag(), { maximumFractionDigits: 2 })} MB`;
 }

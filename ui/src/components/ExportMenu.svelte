@@ -6,6 +6,7 @@
     formatBytes,
     pickExportPath,
   } from "../lib/export";
+  import { t } from "../lib/i18n.svelte";
   import type { ExportOption, ExportResult } from "../lib/types";
 
   let {
@@ -30,7 +31,7 @@
     message = "";
     error = "";
     if (!isTauri()) {
-      error = "La exportación solo está disponible en la app de escritorio.";
+      error = t("export.desktopOnly");
       return;
     }
     const name = exportFileName(`${prefix}-${option.kind}`, gameDate, option.ext);
@@ -39,7 +40,7 @@
     busy = true;
     try {
       const result = await exportAnalysis(option.kind, path);
-      message = `Exportado ${result.path} (${formatBytes(result.bytes)})`;
+      message = t("export.done", { path: result.path, size: formatBytes(result.bytes) });
       onExported?.(result);
     } catch (e) {
       error = String(e);
@@ -57,9 +58,9 @@
       disabled={busy}
       aria-haspopup="menu"
       aria-expanded={open}
-      title="Exportar el análisis actual"
+      title={t("export.title")}
     >
-      {busy ? "Exportando…" : "Exportar ▾"}
+      {busy ? t("export.exporting") : t("export.button")}
     </button>
     {#if open}
       <span class="menu" role="menu">

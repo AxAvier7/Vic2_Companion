@@ -2,17 +2,18 @@
   import type { ExportOption } from "../lib/types";
   import type { Battle, BattleSide, War, WarContext, WarGoal } from "../lib/types";
   import { countryName, formatNumber, prettyId, warLosses, warSideOf } from "../lib/format";
+  import { localeTag, t } from "../lib/i18n.svelte";
   import ExportMenu from "./ExportMenu.svelte";
   import Flag from "./Flag.svelte";
 
   let { context }: { context: WarContext } = $props();
 
-  const exportOptions: ExportOption[] = [
-    { kind: "wars-json", label: "JSON completo", ext: "json", filter: "JSON" },
-    { kind: "wars-csv", label: "CSV de guerras", ext: "csv", filter: "CSV" },
-    { kind: "battles-csv", label: "CSV de batallas", ext: "csv", filter: "CSV" },
-    { kind: "countries-csv", label: "CSV de países", ext: "csv", filter: "CSV" },
-  ];
+  const exportOptions = $derived.by((): ExportOption[] => [
+    { kind: "wars-json", label: t("wars.exportFullJson"), ext: "json", filter: "JSON" },
+    { kind: "wars-csv", label: t("wars.exportWarsCsv"), ext: "csv", filter: "CSV" },
+    { kind: "battles-csv", label: t("wars.exportBattlesCsv"), ext: "csv", filter: "CSV" },
+    { kind: "countries-csv", label: t("wars.exportCountriesCsv"), ext: "csv", filter: "CSV" },
+  ]);
 
   let query = $state("");
   let status = $state<"all" | "active" | "past">("all");
@@ -58,7 +59,7 @@
         (a.start_date || "").localeCompare(b.start_date || "", undefined, { numeric: true }),
       losses: (a, b) => totalLosses(b) - totalLosses(a),
       battles: (a, b) => b.battles.length - a.battles.length,
-      name: (a, b) => a.name.localeCompare(b.name, "es"),
+      name: (a, b) => a.name.localeCompare(b.name, localeTag()),
     };
     return [...list].sort(comparators[sortBy]);
   });
@@ -101,7 +102,11 @@
 
   function sideLabelForTag(war: War, tag: string): string {
     const side = warSideOf(war, tag);
-    return side === "attacker" ? "Atacante" : side === "defender" ? "Defensor" : "—";
+    return side === "attacker"
+      ? t("wars.attacker")
+      : side === "defender"
+        ? t("wars.defender")
+        : "—";
   }
 </script>
 
@@ -109,23 +114,31 @@
   <div class="toolbar">
     <input
       type="search"
-      placeholder="Buscar guerra, país, CB…"
+      placeholder={t("wars.searchPlaceholder")}
       bind:value={query}
-      aria-label="Buscar guerras"
+      aria-label={t("wars.searchAria")}
     />
-    <div class="segmented" role="group" aria-label="Filtrar por estado">
-      <button class:active={status === "all"} onclick={() => (status = "all")}>Todas</button>
-      <button class:active={status === "active"} onclick={() => (status = "active")}>Activas</button>
-      <button class:active={status === "past"} onclick={() => (status = "past")}>Pasadas</button>
+    <div class="segmented" role="group" aria-label={t("wars.filterAria")}>
+      <button class:active={status === "all"} onclick={() => (status = "all")}>
+        {t("wars.statusAll")}
+      </button>
+      <button class:active={status === "active"} onclick={() => (status = "active")}>
+        {t("wars.statusActive")}
+      </button>
+      <button class:active={status === "past"} onclick={() => (status = "past")}>
+        {t("wars.statusPast")}
+      </button>
     </div>
-    <select bind:value={sortBy} aria-label="Ordenar">
-      <option value="date_desc">Inicio más reciente</option>
-      <option value="date_asc">Inicio más antiguo</option>
-      <option value="losses">Más bajas</option>
-      <option value="battles">Más batallas</option>
-      <option value="name">Nombre (A-Z)</option>
+    <select bind:value={sortBy} aria-label={t("wars.sortAria")}>
+      <option value="date_desc">{t("wars.sortDateDesc")}</option>
+      <option value="date_asc">{t("wars.sortDateAsc")}</option>
+      <option value="losses">{t("wars.sortLosses")}</option>
+      <option value="battles">{t("wars.sortBattles")}</option>
+      <option value="name">{t("wars.sortName")}</option>
     </select>
-    <span class="muted count">{filtered.length} de {context.wars.length}</span>
+    <span class="muted count">
+      {t("wars.count", { shown: filtered.length, total: context.wars.length })}
+    </span>
     <ExportMenu prefix="vic2-guerras" gameDate={context.metadata.date} options={exportOptions} />
   </div>
 
@@ -133,14 +146,14 @@
     <table>
       <thead>
         <tr>
-          <th>Guerra</th>
-          <th>Atacante</th>
-          <th>Defensor</th>
-          <th>CB</th>
-          <th>Inicio</th>
-          <th>Fin</th>
-          <th class="num">Batallas</th>
-          <th class="num">Bajas</th>
+          <th>{t("wars.colWar")}</th>
+          <th>{t("wars.attacker")}</th>
+          <th>{t("wars.defender")}</th>
+          <th>{t("wars.colCb")}</th>
+          <th>{t("wars.colStart")}</th>
+          <th>{t("wars.colEnd")}</th>
+          <th class="num">{t("wars.colBattles")}</th>
+          <th class="num">{t("wars.colLosses")}</th>
         </tr>
       </thead>
       <tbody>
@@ -148,7 +161,7 @@
           <tr class:selected={selectedWar === war} onclick={() => selectWar(war)}>
             <td>
               <span class="badge" class:active={war.active}>
-                {war.active ? "Activa" : "Pasada"}
+                {war.active ? t("wars.active") : t("wars.past")}
               </span>
               {war.name}
             </td>
@@ -172,7 +185,7 @@
           </tr>
         {:else}
           <tr>
-            <td colspan="8" class="muted pad">Ninguna guerra coincide con el filtro.</td>
+            <td colspan="8" class="muted pad">{t("wars.noMatch")}</td>
           </tr>
         {/each}
       </tbody>
@@ -198,31 +211,35 @@
           </p>
         </div>
         <div class="head-meta">
-          <span class="badge" class:active={war.active}>{war.active ? "Activa" : "Pasada"}</span>
-          <span>{war.start_date || "—"} → {war.end_date || (war.active ? "en curso" : "—")}</span>
+          <span class="badge" class:active={war.active}>
+            {war.active ? t("wars.active") : t("wars.past")}
+          </span>
+          <span>
+            {war.start_date || "—"} → {war.end_date || (war.active ? t("wars.ongoing") : "—")}
+          </span>
         </div>
       </div>
 
       {#if losses}
         <div class="stat-row">
           <div class="stat">
-            <span class="muted">Bajas atacante (tierra)</span>
+            <span class="muted">{t("wars.lossAttackerLand")}</span>
             <strong>{formatNumber(losses.attackerLand)}</strong>
           </div>
           <div class="stat">
-            <span class="muted">Bajas atacante (naval)</span>
+            <span class="muted">{t("wars.lossAttackerNaval")}</span>
             <strong>{formatNumber(losses.attackerNaval)}</strong>
           </div>
           <div class="stat">
-            <span class="muted">Bajas defensor (tierra)</span>
+            <span class="muted">{t("wars.lossDefenderLand")}</span>
             <strong>{formatNumber(losses.defenderLand)}</strong>
           </div>
           <div class="stat">
-            <span class="muted">Bajas defensor (naval)</span>
+            <span class="muted">{t("wars.lossDefenderNaval")}</span>
             <strong>{formatNumber(losses.defenderNaval)}</strong>
           </div>
           <div class="stat accent">
-            <span class="muted">Total batallas</span>
+            <span class="muted">{t("wars.totalLosses")}</span>
             <strong>{formatNumber(losses.total)}</strong>
           </div>
         </div>
@@ -230,10 +247,10 @@
 
       <div class="detail-grid">
         <div>
-          <h3>Participantes</h3>
+          <h3>{t("wars.participants")}</h3>
           <div class="sides">
             <div>
-              <h4>Atacantes ({participants.attackers.length})</h4>
+              <h4>{t("wars.attackers", { n: participants.attackers.length })}</h4>
               <ul class="participants">
                 {#each participants.attackers as c}
                   <li>
@@ -244,12 +261,12 @@
                     <span class="muted">{c.start_date} → {c.end_date || "…"}</span>
                   </li>
                 {:else}
-                  <li class="muted">Sin datos</li>
+                  <li class="muted">{t("wars.noData")}</li>
                 {/each}
               </ul>
             </div>
             <div>
-              <h4>Defensores ({participants.defenders.length})</h4>
+              <h4>{t("wars.defenders", { n: participants.defenders.length })}</h4>
               <ul class="participants">
                 {#each participants.defenders as c}
                   <li>
@@ -260,7 +277,7 @@
                     <span class="muted">{c.start_date} → {c.end_date || "…"}</span>
                   </li>
                 {:else}
-                  <li class="muted">Sin datos</li>
+                  <li class="muted">{t("wars.noData")}</li>
                 {/each}
               </ul>
             </div>
@@ -268,12 +285,12 @@
         </div>
 
         <div>
-          <h3>Objetivos de guerra</h3>
+          <h3>{t("wars.warGoals")}</h3>
           {#if wargoals.original}
             <div class="goal original">
               <div class="goal-head">
                 <strong>{prettyId(wargoals.original.casus_belli)}</strong>
-                <span class="muted">CB original</span>
+                <span class="muted">{t("wars.originalCb")}</span>
               </div>
               <div class="muted goal-line">
                 <span class="tag" title={wargoals.original.actor}>
@@ -290,7 +307,7 @@
                   {countryName(context, wargoals.original.receiver)}
                 </span>
                 {#if wargoals.original.state_province_id}
-                  <span>· provincia {wargoals.original.state_province_id}</span>
+                  <span>· {t("wars.province", { id: wargoals.original.state_province_id })}</span>
                 {/if}
               </div>
             </div>
@@ -299,7 +316,7 @@
             <div class="goal">
               <div class="goal-head">
                 <strong title={goal.casus_belli}>{prettyId(goal.casus_belli)}</strong>
-                {#if goal.fulfilled}<span class="fulfilled">Cumplido</span>{/if}
+                {#if goal.fulfilled}<span class="fulfilled">{t("wars.fulfilled")}</span>{/if}
                 {#if goal.date}<span class="muted">{goal.date}</span>{/if}
               </div>
               <div class="muted goal-line">
@@ -317,7 +334,7 @@
                   {countryName(context, goal.receiver)}
                 </span>
                 {#if goal.state_province_id}
-                  <span>· provincia {goal.state_province_id}</span>
+                  <span>· {t("wars.province", { id: goal.state_province_id })}</span>
                 {/if}
                 {#if goal.country}
                   <span class="tag" title={goal.country}>
@@ -327,34 +344,35 @@
                 {/if}
                 {#if goal.score || goal.change}
                   <span>
-                    · puntuación {goal.score.toFixed(1)} ({goal.change >= 0 ? "+" : ""}{
-                      goal.change.toFixed(1)
-                    })
+                    · {t("wars.score", {
+                      score: goal.score.toFixed(1),
+                      change: `${goal.change >= 0 ? "+" : ""}${goal.change.toFixed(1)}`,
+                    })}
                   </span>
                 {/if}
               </div>
             </div>
           {:else}
             {#if !wargoals.original}
-              <p class="muted">Sin objetivos de guerra registrados.</p>
+              <p class="muted">{t("wars.noGoals")}</p>
             {/if}
           {/each}
         </div>
       </div>
 
-      <h3>Batallas ({war.battles.length})</h3>
+      <h3>{t("wars.battles", { n: war.battles.length })}</h3>
       {#if war.battles.length > 0}
         <div class="battle-table">
           <table>
             <thead>
               <tr>
-                <th>Fecha</th>
-                <th>Batalla</th>
-                <th>Tipo</th>
-                <th>Resultado</th>
-                <th>Atacante</th>
-                <th>Defensor</th>
-                <th class="num">Bajas totales</th>
+                <th>{t("wars.colDate")}</th>
+                <th>{t("wars.colBattle")}</th>
+                <th>{t("wars.colType")}</th>
+                <th>{t("wars.colResult")}</th>
+                <th>{t("wars.attacker")}</th>
+                <th>{t("wars.defender")}</th>
+                <th class="num">{t("wars.totalLosses")}</th>
               </tr>
             </thead>
             <tbody>
@@ -364,13 +382,13 @@
                   onclick={() => (selectedBattle = battle)}
                 >
                   <td>{battle.date || "—"}</td>
-                  <td>{battle.name || "(sin nombre)"}</td>
-                  <td>{battle.battle_type === "naval" ? "Naval" : "Terrestre"}</td>
+                  <td>{battle.name || t("wars.unnamed")}</td>
+                  <td>{battle.battle_type === "naval" ? t("wars.naval") : t("wars.land")}</td>
                   <td>
                     {battle.result === "yes"
-                      ? "Victoria atacante"
+                      ? t("wars.attackerVictory")
                       : battle.result === "no"
-                        ? "Victoria defensor"
+                        ? t("wars.defenderVictory")
                         : "—"}
                   </td>
                   <td>
@@ -397,24 +415,26 @@
           {@const b = selectedBattle}
           <div class="battle-detail">
             <div class="battle-detail-head">
-              <strong>{b.name || "(sin nombre)"}</strong>
+              <strong>{b.name || t("wars.unnamed")}</strong>
               <span class="muted">
-                {b.date} · {b.battle_type === "naval" ? "Naval" : "Terrestre"} · provincia
-                {b.location}
+                {b.date} · {b.battle_type === "naval" ? t("wars.naval") : t("wars.land")} ·
+                {t("wars.province", { id: b.location })}
               </span>
             </div>
             <div class="battle-sides">
-              {#each [{ role: "Atacante en batalla", side: b.attacker, warRole: sideLabelForTag(war, b.attacker.country) }, { role: "Defensor en batalla", side: b.defender, warRole: sideLabelForTag(war, b.defender.country) }] as entry}
+              {#each [{ role: t("wars.attackerInBattle"), side: b.attacker, warRole: sideLabelForTag(war, b.attacker.country) }, { role: t("wars.defenderInBattle"), side: b.defender, warRole: sideLabelForTag(war, b.defender.country) }] as entry}
                 <div class="battle-side">
                   <h4>
                     <Flag tag={entry.side.country} />
                     {countryName(context, entry.side.country)}
-                    <span class="muted">({entry.warRole} en la guerra)</span>
+                    <span class="muted">{t("wars.roleInWar", { role: entry.warRole })}</span>
                   </h4>
                   <p class="muted">
-                    Líder: {entry.side.leader || "—"} · Tropas: {formatNumber(
-                      troopCount(entry.side),
-                    )} · Bajas: {formatNumber(entry.side.losses)}
+                    {t("wars.battleStats", {
+                      leader: entry.side.leader || "—",
+                      troops: formatNumber(troopCount(entry.side)),
+                      losses: formatNumber(entry.side.losses),
+                    })}
                   </p>
                   <ul class="units">
                     {#each unitsOf(entry.side) as unit}
@@ -423,7 +443,7 @@
                         <span class="muted">{formatNumber(unit.count)}</span>
                       </li>
                     {:else}
-                      <li class="muted">Sin unidades registradas</li>
+                      <li class="muted">{t("wars.noUnits")}</li>
                     {/each}
                   </ul>
                 </div>
@@ -432,7 +452,7 @@
           </div>
         {/if}
       {:else}
-        <p class="muted">Sin batallas registradas.</p>
+        <p class="muted">{t("wars.noBattles")}</p>
       {/if}
     </section>
   {/if}
