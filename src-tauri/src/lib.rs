@@ -11,14 +11,27 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use vic2_core::{
     analyze_economy_with, analyze_wars_with, build_evolution_with_lineages,
-    compare_snapshots_with_lineages, evolution_country_breakdown_with_lineages, export_analysis,
-    export_comparison, export_evolution_with_lineages, export_snapshot_json, lineage_view,
-    list_folder_saves_for_store, read_governments_from_path, scan_folder_saves_with,
-    scan_save_files_with, unix_ms_now, world_breakdown, BreakdownSeries, EvolutionContext,
-    EvolutionExportKind, ExportKind, FlagProvider, FolderSaveListing, FolderScanReport, GameConfig,
-    HistoryExportKind, HistoryStore, LineageStore, LineageView, ProductIconProvider, RecordOutcome,
+    compare_snapshots_with_lineages, evolution_country_breakdown_with_lineages,
+    export_analysis_localized, export_comparison, export_evolution_with_lineages,
+    export_snapshot_json, lineage_view_localized, list_folder_saves_for_store_localized,
+    read_governments_from_path, scan_folder_saves_with_localized, scan_save_files_with_localized,
+    unix_ms_now, world_breakdown, BreakdownSeries, EvolutionContext, EvolutionExportKind,
+    ExportKind, FlagProvider, FolderSaveListing, FolderScanReport, GameConfig, HistoryExportKind,
+    HistoryStore, LineageStore, LineageView, ProductIconProvider, RecordOutcome,
     SnapshotComparison, SnapshotSummary, WarContext,
 };
+
+fn wants_english(locale: Option<&str>) -> bool {
+    locale.is_some_and(|value| value.trim().to_ascii_lowercase().starts_with("en"))
+}
+
+fn localize(english: bool, es: impl Into<String>, en: impl Into<String>) -> String {
+    if english {
+        en.into()
+    } else {
+        es.into()
+    }
+}
 
 /// State that survives between Tauri commands. The flag index is expensive to
 /// build (mods can ship thousands of flag files), so it is cached after every
@@ -163,10 +176,17 @@ impl AppState {
         }
     }
 
-    fn history_guard(&self) -> Result<std::sync::MutexGuard<'_, ()>, String> {
-        self.history
-            .lock()
-            .map_err(|_| "El estado del historial está bloqueado.".to_string())
+    fn history_guard(
+        &self,
+        english: bool,
+    ) -> Result<std::sync::MutexGuard<'_, ()>, String> {
+        self.history.lock().map_err(|_| {
+            localize(
+                english,
+                "El estado del historial está bloqueado.",
+                "The history state is locked.",
+            )
+        })
     }
 
     fn history_arc(&self) -> Arc<Mutex<()>> {
@@ -181,20 +201,28 @@ impl AppState {
     }
 }
 
-fn history_store(app: &AppHandle) -> Result<HistoryStore, String> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("No se pudo obtener la carpeta de datos de la app: {e}"))?;
-    Ok(HistoryStore::new(dir.join("history")))
+fn history_store(app: &AppHandle, english: bool) -> Result<HistoryStore, String> {
+    let dir = app.path().app_data_dir().map_err(|e| {
+        localize(
+            english,
+            format!("No se pudo obtener la carpeta de datos de la app: {e}"),
+            format!("Could not get the app data folder: {e}"),
+        )
+    })?;
+    let locale = if english { Some("en") } else { Some("es") };
+    Ok(HistoryStore::new(dir.join("history")).localized(locale))
 }
 
-fn lineage_store(app: &AppHandle) -> Result<LineageStore, String> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("No se pudo obtener la carpeta de datos de la app: {e}"))?;
-    Ok(LineageStore::new(dir.join("history").join("lineages.json")))
+fn lineage_store(app: &AppHandle, english: bool) -> Result<LineageStore, String> {
+    let dir = app.path().app_data_dir().map_err(|e| {
+        localize(
+            english,
+            format!("No se pudo obtener la carpeta de datos de la app: {e}"),
+            format!("Could not get the app data folder: {e}"),
+        )
+    })?;
+    let locale = if english { Some("en") } else { Some("es") };
+    Ok(LineageStore::new(dir.join("history").join("lineages.json")).localized(locale))
 }
 
 /// Reads a Victoria II save file and returns metadata, wars and the localised
@@ -203,13 +231,20 @@ fn lineage_store(app: &AppHandle) -> Result<LineageStore, String> {
 fn load_save(
     path: String,
     config: Option<GameConfig>,
+    locale: Option<String>,
     state: tauri::State<'_, AppState>,
 ) -> Result<WarContext, String> {
+    let english = wants_english(locale.as_deref());
     let seq = state.next_request_seq();
     let started = Instant::now();
     let config = config.unwrap_or_default();
-    let (context, resolution) = analyze_wars_with(Path::new(&path), &config)
-        .map_err(|e| format!("No se pudo abrir el save: {e}"))?;
+    let (context, resolution) = analyze_wars_with(Path::new(&path), &config).map_err(|e| {
+        localize(
+            english,
+            format!("No se pudo abrir el save: {e}"),
+            format!("Could not open the save: {e}"),
+        )
+    })?;
     let provider = FlagProvider::new(&resolution.mods, resolution.game_dir.as_deref());
     let icons = ProductIconProvider::new(&resolution.mods, resolution.game_dir.as_deref());
     let governments = read_governments_from_path(Path::new(&path)).unwrap_or_default();
@@ -233,8 +268,10 @@ fn load_save(
 async fn load_economy(
     path: String,
     config: Option<GameConfig>,
+    locale: Option<String>,
     state: tauri::State<'_, AppState>,
 ) -> Result<vic2_core::EconomyContext, String> {
+    let english = wants_english(locale.as_deref());
     let seq = state.next_request_seq();
     let started = Instant::now();
     let config = config.unwrap_or_default();
@@ -246,8 +283,20 @@ async fn load_economy(
         Ok::<_, std::io::Error>((context, resolution, governments))
     })
     .await
-    .map_err(|e| format!("El análisis de economía falló: {e}"))?
-    .map_err(|e| format!("No se pudo analizar la economía: {e}"))?;
+    .map_err(|e| {
+        localize(
+            english,
+            format!("El análisis de economía falló: {e}"),
+            format!("The economy analysis failed: {e}"),
+        )
+    })?
+    .map_err(|e| {
+        localize(
+            english,
+            format!("No se pudo analizar la economía: {e}"),
+            format!("Could not analyse the economy: {e}"),
+        )
+    })?;
     // Keep flags and product icons available even if this command is invoked
     // without `load_save`.
     let provider = FlagProvider::new(&resolution.mods, resolution.game_dir.as_deref());
@@ -308,67 +357,112 @@ fn app_version() -> String {
 fn record_snapshot(
     path: String,
     app: AppHandle,
+    locale: Option<String>,
     state: tauri::State<'_, AppState>,
 ) -> Result<RecordOutcome, String> {
-    let store = history_store(&app)?;
-    let _history = state.history_guard()?;
-    let cache = state
-        .analysis
-        .lock()
-        .map_err(|_| "El estado de análisis está bloqueado.".to_string())?;
+    let english = wants_english(locale.as_deref());
+    let store = history_store(&app, english)?;
+    let _history = state.history_guard(english)?;
+    let cache = state.analysis.lock().map_err(|_| {
+        localize(
+            english,
+            "El estado de análisis está bloqueado.",
+            "The analysis state is locked.",
+        )
+    })?;
     let war = cache
         .war
         .as_ref()
         .filter(|_| cache.war_path.as_deref() == Some(path.as_str()))
-        .ok_or_else(|| "No hay un análisis de guerras cargado para este save.".to_string())?;
+        .ok_or_else(|| {
+            localize(
+                english,
+                "No hay un análisis de guerras cargado para este save.",
+                "No war analysis is loaded for this save.",
+            )
+        })?;
     let economy = cache
         .eco
         .as_ref()
         .filter(|_| cache.eco_path.as_deref() == Some(path.as_str()));
-    store
-        .record(Path::new(&path), war, economy)
-        .map_err(|e| format!("No se pudo guardar el snapshot en el historial: {e}"))
+    store.record(Path::new(&path), war, economy).map_err(|e| {
+        localize(
+            english,
+            format!("No se pudo guardar el snapshot en el historial: {e}"),
+            format!("Could not save the snapshot to history: {e}"),
+        )
+    })
 }
 
 #[tauri::command]
-fn history_list(app: AppHandle) -> Result<Vec<SnapshotSummary>, String> {
-    history_store(&app)?
-        .list()
-        .map_err(|e| format!("No se pudo leer el historial: {e}"))
+fn history_list(app: AppHandle, locale: Option<String>) -> Result<Vec<SnapshotSummary>, String> {
+    let english = wants_english(locale.as_deref());
+    history_store(&app, english)?.list().map_err(|e| {
+        localize(
+            english,
+            format!("No se pudo leer el historial: {e}"),
+            format!("Could not read the history: {e}"),
+        )
+    })
 }
 
 #[tauri::command]
-fn history_get(id: String, app: AppHandle) -> Result<vic2_core::Snapshot, String> {
-    history_store(&app)?
-        .get(&id)
-        .map_err(|e| format!("No se pudo leer el snapshot {id}: {e}"))
+fn history_get(
+    id: String,
+    app: AppHandle,
+    locale: Option<String>,
+) -> Result<vic2_core::Snapshot, String> {
+    let english = wants_english(locale.as_deref());
+    history_store(&app, english)?.get(&id).map_err(|e| {
+        localize(
+            english,
+            format!("No se pudo leer el snapshot {id}: {e}"),
+            format!("Could not read snapshot {id}: {e}"),
+        )
+    })
 }
 
 #[tauri::command]
 fn history_delete(
     id: String,
     app: AppHandle,
+    locale: Option<String>,
     state: tauri::State<'_, AppState>,
 ) -> Result<bool, String> {
-    let _history = state.history_guard()?;
-    let store = history_store(&app)?;
-    let deleted = store
-        .delete(&id)
-        .map_err(|e| format!("No se pudo borrar el snapshot {id}: {e}"))?;
+    let english = wants_english(locale.as_deref());
+    let _history = state.history_guard(english)?;
+    let store = history_store(&app, english)?;
+    let deleted = store.delete(&id).map_err(|e| {
+        localize(
+            english,
+            format!("No se pudo borrar el snapshot {id}: {e}"),
+            format!("Could not delete snapshot {id}: {e}"),
+        )
+    })?;
     if deleted {
-        lineage_store(&app)?
+        lineage_store(&app, english)?
             .remove_snapshot(&id)
-            .map_err(|e| format!("No se pudieron limpiar los linajes del snapshot {id}: {e}"))?;
+            .map_err(|e| {
+                localize(
+                    english,
+                    format!("No se pudieron limpiar los linajes del snapshot {id}: {e}"),
+                    format!("Could not clean snapshot {id} from lineages: {e}"),
+                )
+            })?;
     }
     Ok(deleted)
 }
 
 #[tauri::command]
-fn history_dir(app: AppHandle) -> Result<String, String> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("No se pudo obtener la carpeta de datos de la app: {e}"))?;
+fn history_dir(app: AppHandle, locale: Option<String>) -> Result<String, String> {
+    let english = wants_english(locale.as_deref());
+    let dir = app.path().app_data_dir().map_err(|e| {
+        localize(
+            english,
+            format!("No se pudo obtener la carpeta de datos de la app: {e}"),
+            format!("Could not get the app data folder: {e}"),
+        )
+    })?;
     Ok(dir.join("history").to_string_lossy().to_string())
 }
 
@@ -377,19 +471,33 @@ fn compare_history(
     from_id: String,
     to_id: String,
     app: AppHandle,
+    locale: Option<String>,
     state: tauri::State<'_, AppState>,
 ) -> Result<SnapshotComparison, String> {
-    let _history = state.history_guard()?;
-    let store = history_store(&app)?;
-    let from = store
-        .get(&from_id)
-        .map_err(|e| format!("No se pudo leer el snapshot {from_id}: {e}"))?;
-    let to = store
-        .get(&to_id)
-        .map_err(|e| format!("No se pudo leer el snapshot {to_id}: {e}"))?;
-    let lineages = lineage_store(&app)?
-        .load()
-        .map_err(|e| format!("No se pudieron leer los linajes: {e}"))?;
+    let english = wants_english(locale.as_deref());
+    let _history = state.history_guard(english)?;
+    let store = history_store(&app, english)?;
+    let from = store.get(&from_id).map_err(|e| {
+        localize(
+            english,
+            format!("No se pudo leer el snapshot {from_id}: {e}"),
+            format!("Could not read snapshot {from_id}: {e}"),
+        )
+    })?;
+    let to = store.get(&to_id).map_err(|e| {
+        localize(
+            english,
+            format!("No se pudo leer el snapshot {to_id}: {e}"),
+            format!("Could not read snapshot {to_id}: {e}"),
+        )
+    })?;
+    let lineages = lineage_store(&app, english)?.load().map_err(|e| {
+        localize(
+            english,
+            format!("No se pudieron leer los linajes: {e}"),
+            format!("Could not read lineages: {e}"),
+        )
+    })?;
     Ok(compare_snapshots_with_lineages(&from, &to, &lineages))
 }
 
@@ -397,26 +505,48 @@ fn compare_history(
 async fn lineage_get(
     anchor_tag: Option<String>,
     app: AppHandle,
+    locale: Option<String>,
     state: tauri::State<'_, AppState>,
 ) -> Result<LineageView, String> {
-    let store = history_store(&app)?;
-    let lineage_store = lineage_store(&app)?;
+    let english = wants_english(locale.as_deref());
+    let view_locale = if english { Some("en") } else { Some("es") };
+    let store = history_store(&app, english)?;
+    let lineage_store = lineage_store(&app, english)?;
     let history = state.history_arc();
     let anchor = anchor_tag
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty());
     tauri::async_runtime::spawn_blocking(move || {
-        let _guard = history
-            .lock()
-            .map_err(|_| "El estado del historial está bloqueado.".to_string())?;
-        let lineages = lineage_store
-            .load()
-            .map_err(|e| format!("No se pudieron leer los linajes: {e}"))?;
-        lineage_view(&store, &lineages, anchor.as_deref())
-            .map_err(|e| format!("No se pudo construir el linaje: {e}"))
+        let _guard = history.lock().map_err(|_| {
+            localize(
+                english,
+                "El estado del historial está bloqueado.",
+                "The history state is locked.",
+            )
+        })?;
+        let lineages = lineage_store.load().map_err(|e| {
+            localize(
+                english,
+                format!("No se pudieron leer los linajes: {e}"),
+                format!("Could not read lineages: {e}"),
+            )
+        })?;
+        lineage_view_localized(&store, &lineages, anchor.as_deref(), view_locale).map_err(|e| {
+            localize(
+                english,
+                format!("No se pudo construir el linaje: {e}"),
+                format!("Could not build the lineage: {e}"),
+            )
+        })
     })
     .await
-    .map_err(|e| format!("La lectura del linaje falló: {e}"))?
+    .map_err(|e| {
+        localize(
+            english,
+            format!("La lectura del linaje falló: {e}"),
+            format!("Reading the lineage failed: {e}"),
+        )
+    })?
 }
 
 /// Assigns (`predecessorTag`) or clears (`null`) the predecessor of one
@@ -429,30 +559,65 @@ async fn lineage_set(
     snapshot_id: String,
     predecessor_tag: Option<String>,
     app: AppHandle,
+    locale: Option<String>,
     state: tauri::State<'_, AppState>,
 ) -> Result<LineageSetResult, String> {
-    let store = history_store(&app)?;
-    let lineage_store = lineage_store(&app)?;
+    let english = wants_english(locale.as_deref());
+    let view_locale = if english { Some("en") } else { Some("es") };
+    let store = history_store(&app, english)?;
+    let lineage_store = lineage_store(&app, english)?;
     let history = state.history_arc();
     let predecessor = predecessor_tag
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty());
     tauri::async_runtime::spawn_blocking(move || {
-        let _guard = history
-            .lock()
-            .map_err(|_| "El estado del historial está bloqueado.".to_string())?;
+        let _guard = history.lock().map_err(|_| {
+            localize(
+                english,
+                "El estado del historial está bloqueado.",
+                "The history state is locked.",
+            )
+        })?;
         let (_, applied) = lineage_store
-            .set_predecessor_and_fill(&store, &anchor_tag, &snapshot_id, predecessor.as_deref())
-            .map_err(|e| format!("No se pudo guardar el predecesor: {e}"))?;
-        let lineages = lineage_store
-            .load()
-            .map_err(|e| format!("No se pudieron leer los linajes: {e}"))?;
-        let view = lineage_view(&store, &lineages, Some(&anchor_tag))
-            .map_err(|e| format!("No se pudo actualizar el linaje: {e}"))?;
+            .set_predecessor_and_fill_localized(
+                &store,
+                &anchor_tag,
+                &snapshot_id,
+                predecessor.as_deref(),
+                view_locale,
+            )
+            .map_err(|e| {
+                localize(
+                    english,
+                    format!("No se pudo guardar el predecesor: {e}"),
+                    format!("Could not save the predecessor: {e}"),
+                )
+            })?;
+        let lineages = lineage_store.load().map_err(|e| {
+            localize(
+                english,
+                format!("No se pudieron leer los linajes: {e}"),
+                format!("Could not read lineages: {e}"),
+            )
+        })?;
+        let view = lineage_view_localized(&store, &lineages, Some(&anchor_tag), view_locale)
+            .map_err(|e| {
+                localize(
+                    english,
+                    format!("No se pudo actualizar el linaje: {e}"),
+                    format!("Could not refresh the lineage: {e}"),
+                )
+            })?;
         Ok(LineageSetResult { applied, view })
     })
     .await
-    .map_err(|e| format!("El guardado del linaje falló: {e}"))?
+    .map_err(|e| {
+        localize(
+            english,
+            format!("El guardado del linaje falló: {e}"),
+            format!("Saving the lineage failed: {e}"),
+        )
+    })?
 }
 
 /// Clears every predecessor link of one lineage anchor.
@@ -460,26 +625,52 @@ async fn lineage_set(
 async fn lineage_clear(
     anchor_tag: String,
     app: AppHandle,
+    locale: Option<String>,
     state: tauri::State<'_, AppState>,
 ) -> Result<LineageView, String> {
-    let store = history_store(&app)?;
-    let lineage_store = lineage_store(&app)?;
+    let english = wants_english(locale.as_deref());
+    let view_locale = if english { Some("en") } else { Some("es") };
+    let store = history_store(&app, english)?;
+    let lineage_store = lineage_store(&app, english)?;
     let history = state.history_arc();
     tauri::async_runtime::spawn_blocking(move || {
-        let _guard = history
-            .lock()
-            .map_err(|_| "El estado del historial está bloqueado.".to_string())?;
-        lineage_store
-            .clear_lineage(&anchor_tag)
-            .map_err(|e| format!("No se pudo limpiar el linaje: {e}"))?;
-        let lineages = lineage_store
-            .load()
-            .map_err(|e| format!("No se pudieron leer los linajes: {e}"))?;
-        lineage_view(&store, &lineages, Some(&anchor_tag))
-            .map_err(|e| format!("No se pudo actualizar el linaje: {e}"))
+        let _guard = history.lock().map_err(|_| {
+            localize(
+                english,
+                "El estado del historial está bloqueado.",
+                "The history state is locked.",
+            )
+        })?;
+        lineage_store.clear_lineage(&anchor_tag).map_err(|e| {
+            localize(
+                english,
+                format!("No se pudo limpiar el linaje: {e}"),
+                format!("Could not clear the lineage: {e}"),
+            )
+        })?;
+        let lineages = lineage_store.load().map_err(|e| {
+            localize(
+                english,
+                format!("No se pudieron leer los linajes: {e}"),
+                format!("Could not read lineages: {e}"),
+            )
+        })?;
+        lineage_view_localized(&store, &lineages, Some(&anchor_tag), view_locale).map_err(|e| {
+            localize(
+                english,
+                format!("No se pudo actualizar el linaje: {e}"),
+                format!("Could not refresh the lineage: {e}"),
+            )
+        })
     })
     .await
-    .map_err(|e| format!("La limpieza del linaje falló: {e}"))?
+    .map_err(|e| {
+        localize(
+            english,
+            format!("La limpieza del linaje falló: {e}"),
+            format!("Clearing the lineage failed: {e}"),
+        )
+    })?
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -497,12 +688,22 @@ struct ExportResult {
     kind: String,
 }
 
-fn write_export_file(output_path: &str, text: &str, bom: bool) -> Result<usize, String> {
+fn write_export_file(
+    output_path: &str,
+    text: &str,
+    bom: bool,
+    english: bool,
+) -> Result<usize, String> {
     let path = Path::new(output_path);
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("No se pudo crear la carpeta {}: {e}", parent.display()))?;
+            fs::create_dir_all(parent).map_err(|e| {
+                localize(
+                    english,
+                    format!("No se pudo crear la carpeta {}: {e}", parent.display()),
+                    format!("Could not create the folder {}: {e}", parent.display()),
+                )
+            })?;
         }
     }
     let payload = if bom {
@@ -510,8 +711,13 @@ fn write_export_file(output_path: &str, text: &str, bom: bool) -> Result<usize, 
     } else {
         text.to_string()
     };
-    fs::write(path, payload.as_bytes())
-        .map_err(|e| format!("No se pudo escribir {output_path}: {e}"))?;
+    fs::write(path, payload.as_bytes()).map_err(|e| {
+        localize(
+            english,
+            format!("No se pudo escribir {output_path}: {e}"),
+            format!("Could not write {output_path}: {e}"),
+        )
+    })?;
     Ok(payload.len())
 }
 
@@ -521,15 +727,25 @@ fn write_export_file(output_path: &str, text: &str, bom: bool) -> Result<usize, 
 fn export_analysis_file(
     kind: String,
     output_path: String,
+    locale: Option<String>,
     state: tauri::State<'_, AppState>,
 ) -> Result<ExportResult, String> {
-    let parsed = ExportKind::parse(&kind)
-        .ok_or_else(|| format!("Tipo de exportación desconocido: {kind}"))?;
+    let english = wants_english(locale.as_deref());
+    let parsed = ExportKind::parse(&kind).ok_or_else(|| {
+        localize(
+            english,
+            format!("Tipo de exportación desconocido: {kind}"),
+            format!("Unknown export type: {kind}"),
+        )
+    })?;
     let text = {
-        let cache = state
-            .analysis
-            .lock()
-            .map_err(|_| "El estado de análisis está bloqueado.".to_string())?;
+        let cache = state.analysis.lock().map_err(|_| {
+            localize(
+                english,
+                "El estado de análisis está bloqueado.",
+                "The analysis state is locked.",
+            )
+        })?;
         let wars = if parsed.requires_economy() {
             None
         } else {
@@ -540,9 +756,14 @@ fn export_analysis_file(
         } else {
             None
         };
-        export_analysis(parsed, wars, economy)?
+        export_analysis_localized(
+            parsed,
+            wars,
+            economy,
+            if english { Some("en") } else { Some("es") },
+        )?
     };
-    let bytes = write_export_file(&output_path, &text, parsed.is_csv())?;
+    let bytes = write_export_file(&output_path, &text, parsed.is_csv(), english)?;
     Ok(ExportResult {
         path: output_path,
         bytes,
@@ -557,19 +778,34 @@ fn export_snapshot_file(
     kind: String,
     output_path: String,
     app: AppHandle,
+    locale: Option<String>,
     state: tauri::State<'_, AppState>,
 ) -> Result<ExportResult, String> {
-    let parsed = HistoryExportKind::parse(&kind)
-        .ok_or_else(|| format!("Tipo de exportación desconocido: {kind}"))?;
+    let english = wants_english(locale.as_deref());
+    let parsed = HistoryExportKind::parse(&kind).ok_or_else(|| {
+        localize(
+            english,
+            format!("Tipo de exportación desconocido: {kind}"),
+            format!("Unknown export type: {kind}"),
+        )
+    })?;
     if parsed.needs_comparison() {
-        return Err("Para comparaciones usa export_comparison_file.".to_string());
+        return Err(localize(
+            english,
+            "Para comparaciones usa export_comparison_file.",
+            "Use export_comparison_file for comparisons.",
+        ));
     }
-    let _history = state.history_guard()?;
-    let snapshot = history_store(&app)?
-        .get(&id)
-        .map_err(|e| format!("No se pudo leer el snapshot {id}: {e}"))?;
+    let _history = state.history_guard(english)?;
+    let snapshot = history_store(&app, english)?.get(&id).map_err(|e| {
+        localize(
+            english,
+            format!("No se pudo leer el snapshot {id}: {e}"),
+            format!("Could not read snapshot {id}: {e}"),
+        )
+    })?;
     let text = export_snapshot_json(&snapshot)?;
-    let bytes = write_export_file(&output_path, &text, false)?;
+    let bytes = write_export_file(&output_path, &text, false, english)?;
     Ok(ExportResult {
         path: output_path,
         bytes,
@@ -585,27 +821,50 @@ fn export_comparison_file(
     kind: String,
     output_path: String,
     app: AppHandle,
+    locale: Option<String>,
     state: tauri::State<'_, AppState>,
 ) -> Result<ExportResult, String> {
-    let parsed = HistoryExportKind::parse(&kind)
-        .ok_or_else(|| format!("Tipo de exportación desconocido: {kind}"))?;
+    let english = wants_english(locale.as_deref());
+    let parsed = HistoryExportKind::parse(&kind).ok_or_else(|| {
+        localize(
+            english,
+            format!("Tipo de exportación desconocido: {kind}"),
+            format!("Unknown export type: {kind}"),
+        )
+    })?;
     if !parsed.needs_comparison() {
-        return Err("snapshot-json se exporta con export_snapshot_file.".to_string());
+        return Err(localize(
+            english,
+            "snapshot-json se exporta con export_snapshot_file.",
+            "snapshot-json is exported with export_snapshot_file.",
+        ));
     }
-    let _history = state.history_guard()?;
-    let store = history_store(&app)?;
-    let from = store
-        .get(&from_id)
-        .map_err(|e| format!("No se pudo leer el snapshot {from_id}: {e}"))?;
-    let to = store
-        .get(&to_id)
-        .map_err(|e| format!("No se pudo leer el snapshot {to_id}: {e}"))?;
-    let lineages = lineage_store(&app)?
-        .load()
-        .map_err(|e| format!("No se pudieron leer los linajes: {e}"))?;
+    let _history = state.history_guard(english)?;
+    let store = history_store(&app, english)?;
+    let from = store.get(&from_id).map_err(|e| {
+        localize(
+            english,
+            format!("No se pudo leer el snapshot {from_id}: {e}"),
+            format!("Could not read snapshot {from_id}: {e}"),
+        )
+    })?;
+    let to = store.get(&to_id).map_err(|e| {
+        localize(
+            english,
+            format!("No se pudo leer el snapshot {to_id}: {e}"),
+            format!("Could not read snapshot {to_id}: {e}"),
+        )
+    })?;
+    let lineages = lineage_store(&app, english)?.load().map_err(|e| {
+        localize(
+            english,
+            format!("No se pudieron leer los linajes: {e}"),
+            format!("Could not read lineages: {e}"),
+        )
+    })?;
     let comparison = compare_snapshots_with_lineages(&from, &to, &lineages);
     let text = export_comparison(parsed, &comparison)?;
-    let bytes = write_export_file(&output_path, &text, parsed.is_csv())?;
+    let bytes = write_export_file(&output_path, &text, parsed.is_csv(), english)?;
     Ok(ExportResult {
         path: output_path,
         bytes,
@@ -620,32 +879,44 @@ fn export_comparison_file(
 async fn scan_saves_folder(
     folder: String,
     config: Option<GameConfig>,
+    locale: Option<String>,
     app: AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<FolderScanReport, String> {
+    let english = wants_english(locale.as_deref());
     let trimmed = folder.trim().to_string();
     if trimmed.is_empty() {
-        return Err("Indica una carpeta que contenga saves (.v2).".to_string());
+        return Err(localize(
+            english,
+            "Indica una carpeta que contenga saves (.v2).",
+            "Enter a folder containing saves (.v2).",
+        ));
     }
     let task_folder = PathBuf::from(&trimmed);
     if !task_folder.is_dir() {
-        return Err(format!(
-            "La carpeta no existe o no es un directorio: {trimmed}"
+        return Err(localize(
+            english,
+            format!("La carpeta no existe o no es un directorio: {trimmed}"),
+            format!("The folder does not exist or is not a directory: {trimmed}"),
         ));
     }
     let config = config.unwrap_or_default();
-    let store = history_store(&app)?;
+    let store = history_store(&app, english)?;
     let history = state.history_arc();
     let emit_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        scan_folder_saves_with(
+        scan_folder_saves_with_localized(
             &task_folder,
             &config,
             |path, war, economy| {
                 let _guard = history.lock().map_err(|_| {
                     std::io::Error::new(
                         std::io::ErrorKind::Other,
-                        "El estado del historial está bloqueado.",
+                        localize(
+                            english,
+                            "El estado del historial está bloqueado.",
+                            "The history state is locked.",
+                        ),
                     )
                 })?;
                 store.record(path, war, economy)
@@ -653,11 +924,24 @@ async fn scan_saves_folder(
             |outcome| {
                 let _ = emit_app.emit("evolution-scan-progress", outcome.clone());
             },
+            if english { Some("en") } else { Some("es") },
         )
     })
     .await
-    .map_err(|e| format!("El escaneo de la carpeta falló: {e}"))?
-    .map_err(|e| format!("No se pudo analizar la carpeta: {e}"))
+    .map_err(|e| {
+        localize(
+            english,
+            format!("El escaneo de la carpeta falló: {e}"),
+            format!("Scanning the folder failed: {e}"),
+        )
+    })?
+    .map_err(|e| {
+        localize(
+            english,
+            format!("No se pudo analizar la carpeta: {e}"),
+            format!("Could not analyse the folder: {e}"),
+        )
+    })
 }
 
 /// Lists the `.v2` files directly inside `folder` (without analysing them) so
@@ -666,31 +950,60 @@ async fn scan_saves_folder(
 async fn list_folder_saves(
     folder: String,
     config: Option<GameConfig>,
+    locale: Option<String>,
     app: AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<FolderSaveListing, String> {
+    let english = wants_english(locale.as_deref());
     let trimmed = folder.trim().to_string();
     if trimmed.is_empty() {
-        return Err("Indica una carpeta que contenga saves (.v2).".to_string());
+        return Err(localize(
+            english,
+            "Indica una carpeta que contenga saves (.v2).",
+            "Enter a folder containing saves (.v2).",
+        ));
     }
     let task_folder = PathBuf::from(&trimmed);
     if !task_folder.is_dir() {
-        return Err(format!(
-            "La carpeta no existe o no es un directorio: {trimmed}"
+        return Err(localize(
+            english,
+            format!("La carpeta no existe o no es un directorio: {trimmed}"),
+            format!("The folder does not exist or is not a directory: {trimmed}"),
         ));
     }
     let config = config.unwrap_or_default();
-    let store = history_store(&app)?;
+    let store = history_store(&app, english)?;
     let history = state.history_arc();
     tauri::async_runtime::spawn_blocking(move || {
-        let _guard = history
-            .lock()
-            .map_err(|_| "El estado del historial está bloqueado.".to_string())?;
-        list_folder_saves_for_store(&task_folder, &config, &store)
-            .map_err(|e| format!("No se pudo listar la carpeta: {e}"))
+        let _guard = history.lock().map_err(|_| {
+            localize(
+                english,
+                "El estado del historial está bloqueado.",
+                "The history state is locked.",
+            )
+        })?;
+        list_folder_saves_for_store_localized(
+            &task_folder,
+            &config,
+            &store,
+            if english { Some("en") } else { Some("es") },
+        )
+        .map_err(|e| {
+            localize(
+                english,
+                format!("No se pudo listar la carpeta: {e}"),
+                format!("Could not list the folder: {e}"),
+            )
+        })
     })
     .await
-    .map_err(|e| format!("El listado de la carpeta falló: {e}"))?
+    .map_err(|e| {
+        localize(
+            english,
+            format!("El listado de la carpeta falló: {e}"),
+            format!("Listing the folder failed: {e}"),
+        )
+    })?
 }
 
 /// Analyses only the selected `.v2` files and records each one in the history.
@@ -699,9 +1012,11 @@ async fn list_folder_saves(
 async fn scan_save_files(
     paths: Vec<String>,
     config: Option<GameConfig>,
+    locale: Option<String>,
     app: AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<FolderScanReport, String> {
+    let english = wants_english(locale.as_deref());
     let selected: Vec<PathBuf> = paths
         .into_iter()
         .map(|p| p.trim().to_string())
@@ -709,7 +1024,11 @@ async fn scan_save_files(
         .map(PathBuf::from)
         .collect();
     if selected.is_empty() {
-        return Err("Selecciona al menos una save (.v2) para analizar.".to_string());
+        return Err(localize(
+            english,
+            "Selecciona al menos una save (.v2) para analizar.",
+            "Select at least one save (.v2) to analyse.",
+        ));
     }
     if let Some(bad) = selected.iter().find(|p| {
         !p.is_file()
@@ -718,24 +1037,35 @@ async fn scan_save_files(
                 .map(|e| !e.eq_ignore_ascii_case("v2"))
                 .unwrap_or(true)
     }) {
-        return Err(format!(
-            "La ruta seleccionada no es un archivo .v2 válido: {}",
-            bad.display()
+        return Err(localize(
+            english,
+            format!(
+                "La ruta seleccionada no es un archivo .v2 válido: {}",
+                bad.display()
+            ),
+            format!(
+                "The selected path is not a valid .v2 file: {}",
+                bad.display()
+            ),
         ));
     }
     let config = config.unwrap_or_default();
-    let store = history_store(&app)?;
+    let store = history_store(&app, english)?;
     let history = state.history_arc();
     let emit_app = app.clone();
     let report = tauri::async_runtime::spawn_blocking(move || {
-        scan_save_files_with(
+        scan_save_files_with_localized(
             &selected,
             &config,
             |path, war, economy| {
                 let _guard = history.lock().map_err(|_| {
                     std::io::Error::new(
                         std::io::ErrorKind::Other,
-                        "El estado del historial está bloqueado.",
+                        localize(
+                            english,
+                            "El estado del historial está bloqueado.",
+                            "The history state is locked.",
+                        ),
                     )
                 })?;
                 store.record(path, war, economy)
@@ -743,10 +1073,17 @@ async fn scan_save_files(
             |outcome| {
                 let _ = emit_app.emit("evolution-scan-progress", outcome.clone());
             },
+            if english { Some("en") } else { Some("es") },
         )
     })
     .await
-    .map_err(|e| format!("El análisis de los saves falló: {e}"))?;
+    .map_err(|e| {
+        localize(
+            english,
+            format!("El análisis de los saves falló: {e}"),
+            format!("Analysing the saves failed: {e}"),
+        )
+    })?;
     Ok(report)
 }
 
@@ -754,23 +1091,44 @@ async fn scan_save_files(
 #[tauri::command]
 async fn evolution_get(
     app: AppHandle,
+    locale: Option<String>,
     state: tauri::State<'_, AppState>,
 ) -> Result<EvolutionContext, String> {
-    let store = history_store(&app)?;
-    let lineage_store = lineage_store(&app)?;
+    let english = wants_english(locale.as_deref());
+    let store = history_store(&app, english)?;
+    let lineage_store = lineage_store(&app, english)?;
     let history = state.history_arc();
     tauri::async_runtime::spawn_blocking(move || {
-        let _guard = history
-            .lock()
-            .map_err(|_| "El estado del historial está bloqueado.".to_string())?;
-        let lineages = lineage_store
-            .load()
-            .map_err(|e| format!("No se pudieron leer los linajes: {e}"))?;
-        build_evolution_with_lineages(&store, &lineages)
-            .map_err(|e| format!("No se pudo construir la evolución: {e}"))
+        let _guard = history.lock().map_err(|_| {
+            localize(
+                english,
+                "El estado del historial está bloqueado.",
+                "The history state is locked.",
+            )
+        })?;
+        let lineages = lineage_store.load().map_err(|e| {
+            localize(
+                english,
+                format!("No se pudieron leer los linajes: {e}"),
+                format!("Could not read lineages: {e}"),
+            )
+        })?;
+        build_evolution_with_lineages(&store, &lineages).map_err(|e| {
+            localize(
+                english,
+                format!("No se pudo construir la evolución: {e}"),
+                format!("Could not build the evolution: {e}"),
+            )
+        })
     })
     .await
-    .map_err(|e| format!("La lectura de la evolución falló: {e}"))?
+    .map_err(|e| {
+        localize(
+            english,
+            format!("La lectura de la evolución falló: {e}"),
+            format!("Reading the evolution failed: {e}"),
+        )
+    })?
 }
 
 /// Population breakdown (POP types, cultures, religions) across the evolution
@@ -779,31 +1137,59 @@ async fn evolution_get(
 async fn evolution_breakdown(
     tag: Option<String>,
     app: AppHandle,
+    locale: Option<String>,
     state: tauri::State<'_, AppState>,
 ) -> Result<BreakdownSeries, String> {
-    let store = history_store(&app)?;
-    let lineage_store = lineage_store(&app)?;
+    let english = wants_english(locale.as_deref());
+    let store = history_store(&app, english)?;
+    let lineage_store = lineage_store(&app, english)?;
     let history = state.history_arc();
     let tag = tag.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
     tauri::async_runtime::spawn_blocking(move || {
-        let _guard = history
-            .lock()
-            .map_err(|_| "El estado del historial está bloqueado.".to_string())?;
-        let lineages = lineage_store
-            .load()
-            .map_err(|e| format!("No se pudieron leer los linajes: {e}"))?;
+        let _guard = history.lock().map_err(|_| {
+            localize(
+                english,
+                "El estado del historial está bloqueado.",
+                "The history state is locked.",
+            )
+        })?;
+        let lineages = lineage_store.load().map_err(|e| {
+            localize(
+                english,
+                format!("No se pudieron leer los linajes: {e}"),
+                format!("Could not read lineages: {e}"),
+            )
+        })?;
         match tag.as_deref() {
-            Some(tag) => evolution_country_breakdown_with_lineages(&store, tag, &lineages)
-                .map_err(|e| format!("No se pudo leer el desglose de {tag}: {e}")),
+            Some(tag) => {
+                evolution_country_breakdown_with_lineages(&store, tag, &lineages).map_err(|e| {
+                    localize(
+                        english,
+                        format!("No se pudo leer el desglose de {tag}: {e}"),
+                        format!("Could not read the breakdown for {tag}: {e}"),
+                    )
+                })
+            }
             None => {
-                let ctx = build_evolution_with_lineages(&store, &lineages)
-                    .map_err(|e| format!("No se pudo construir la evolución: {e}"))?;
+                let ctx = build_evolution_with_lineages(&store, &lineages).map_err(|e| {
+                    localize(
+                        english,
+                        format!("No se pudo construir la evolución: {e}"),
+                        format!("Could not build the evolution: {e}"),
+                    )
+                })?;
                 Ok(world_breakdown(&ctx))
             }
         }
     })
     .await
-    .map_err(|e| format!("La lectura del desglose falló: {e}"))?
+    .map_err(|e| {
+        localize(
+            english,
+            format!("La lectura del desglose falló: {e}"),
+            format!("Reading the breakdown failed: {e}"),
+        )
+    })?
 }
 
 /// Exports the evolution timeline as JSON or CSV (world, countries or a
@@ -814,24 +1200,45 @@ async fn export_evolution_file(
     tag: Option<String>,
     output_path: String,
     app: AppHandle,
+    locale: Option<String>,
     state: tauri::State<'_, AppState>,
 ) -> Result<ExportResult, String> {
-    let parsed = EvolutionExportKind::parse(&kind)
-        .ok_or_else(|| format!("Tipo de exportación de evolución desconocido: {kind}"))?;
-    let store = history_store(&app)?;
-    let lineage_store = lineage_store(&app)?;
+    let english = wants_english(locale.as_deref());
+    let parsed = EvolutionExportKind::parse(&kind).ok_or_else(|| {
+        localize(
+            english,
+            format!("Tipo de exportación de evolución desconocido: {kind}"),
+            format!("Unknown evolution export type: {kind}"),
+        )
+    })?;
+    let store = history_store(&app, english)?;
+    let lineage_store = lineage_store(&app, english)?;
     let history = state.history_arc();
     let tag = tag.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
     tauri::async_runtime::spawn_blocking(move || {
-        let _guard = history
-            .lock()
-            .map_err(|_| "El estado del historial está bloqueado.".to_string())?;
-        let lineages = lineage_store
-            .load()
-            .map_err(|e| format!("No se pudieron leer los linajes: {e}"))?;
+        let _guard = history.lock().map_err(|_| {
+            localize(
+                english,
+                "El estado del historial está bloqueado.",
+                "The history state is locked.",
+            )
+        })?;
+        let lineages = lineage_store.load().map_err(|e| {
+            localize(
+                english,
+                format!("No se pudieron leer los linajes: {e}"),
+                format!("Could not read lineages: {e}"),
+            )
+        })?;
         let text = export_evolution_with_lineages(&store, parsed, tag.as_deref(), &lineages)
-            .map_err(|e| format!("No se pudo exportar la evolución: {e}"))?;
-        let bytes = write_export_file(&output_path, &text, parsed.is_csv())?;
+            .map_err(|e| {
+                localize(
+                    english,
+                    format!("No se pudo exportar la evolución: {e}"),
+                    format!("Could not export the evolution: {e}"),
+                )
+            })?;
+        let bytes = write_export_file(&output_path, &text, parsed.is_csv(), english)?;
         Ok(ExportResult {
             path: output_path,
             bytes,
@@ -839,11 +1246,17 @@ async fn export_evolution_file(
         })
     })
     .await
-    .map_err(|e| format!("La exportación de la evolución falló: {e}"))?
+    .map_err(|e| {
+        localize(
+            english,
+            format!("La exportación de la evolución falló: {e}"),
+            format!("The evolution export failed: {e}"),
+        )
+    })?
 }
 
 /// Minimal base64 decoder for PNG data URLs produced by the chart canvases.
-fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+fn decode_base64(input: &str, english: bool) -> Result<Vec<u8>, String> {
     let mut out = Vec::with_capacity(input.len() * 3 / 4);
     let mut buf: u32 = 0;
     let mut bits: u32 = 0;
@@ -858,7 +1271,13 @@ fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
             b'+' => 62,
             b'/' => 63,
             b'=' => break,
-            _ => return Err("La imagen PNG no es un base64 válido.".to_string()),
+            _ => {
+                return Err(localize(
+                    english,
+                    "La imagen PNG no es un base64 válido.",
+                    "The PNG image is not valid base64.",
+                ))
+            }
         };
         buf = (buf << 6) | value as u32;
         bits += 6;
@@ -872,23 +1291,43 @@ fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
 
 /// Writes a PNG (sent as a `data:image/png;base64,...` URL) to disk.
 #[tauri::command(rename_all = "camelCase")]
-fn save_png_file(output_path: String, data_url: String) -> Result<ExportResult, String> {
+fn save_png_file(
+    output_path: String,
+    data_url: String,
+    locale: Option<String>,
+) -> Result<ExportResult, String> {
+    let english = wants_english(locale.as_deref());
     let payload = data_url
         .split_once(',')
         .map(|(_, b)| b)
         .unwrap_or(data_url.as_str());
-    let bytes = decode_base64(payload)?;
+    let bytes = decode_base64(payload, english)?;
     if bytes.is_empty() {
-        return Err("La imagen PNG está vacía.".to_string());
+        return Err(localize(
+            english,
+            "La imagen PNG está vacía.",
+            "The PNG image is empty.",
+        ));
     }
     let path = Path::new(&output_path);
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("No se pudo crear la carpeta {}: {e}", parent.display()))?;
+            fs::create_dir_all(parent).map_err(|e| {
+                localize(
+                    english,
+                    format!("No se pudo crear la carpeta {}: {e}", parent.display()),
+                    format!("Could not create the folder {}: {e}", parent.display()),
+                )
+            })?;
         }
     }
-    fs::write(path, &bytes).map_err(|e| format!("No se pudo escribir {output_path}: {e}"))?;
+    fs::write(path, &bytes).map_err(|e| {
+        localize(
+            english,
+            format!("No se pudo escribir {output_path}: {e}"),
+            format!("Could not write {output_path}: {e}"),
+        )
+    })?;
     Ok(ExportResult {
         path: output_path,
         bytes: bytes.len(),
@@ -955,6 +1394,7 @@ fn spawn_watcher(
     interval_ms: u64,
     stop: Arc<AtomicBool>,
     last_event: Arc<Mutex<Option<WatchEvent>>>,
+    english: bool,
 ) -> Result<JoinHandle<()>, String> {
     std::thread::Builder::new()
         .name("vic2-save-watcher".to_string())
@@ -1002,7 +1442,13 @@ fn spawn_watcher(
                 }
             }
         })
-        .map_err(|e| format!("No se pudo iniciar el vigilante de saves: {e}"))
+        .map_err(|e| {
+            localize(
+                english,
+                format!("No se pudo iniciar el vigilante de saves: {e}"),
+                format!("Could not start the save watcher: {e}"),
+            )
+        })
 }
 
 /// Starts watching a Victoria II save folder. When a new or updated `.v2` save
@@ -1012,24 +1458,32 @@ fn spawn_watcher(
 fn start_save_watch(
     folder: String,
     interval_ms: Option<u64>,
+    locale: Option<String>,
     app: AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<WatchStatus, String> {
+    let english = wants_english(locale.as_deref());
     let trimmed = folder.trim().to_string();
     if trimmed.is_empty() {
-        return Err("Indica una carpeta de saves para vigilar.".to_string());
+        return Err(localize(
+            english,
+            "Indica una carpeta de saves para vigilar.",
+            "Enter a saves folder to watch.",
+        ));
     }
     let path = PathBuf::from(&trimmed);
     if !path.is_dir() {
-        return Err(format!(
-            "La carpeta de saves no existe o no es un directorio: {trimmed}"
+        return Err(localize(
+            english,
+            format!("La carpeta de saves no existe o no es un directorio: {trimmed}"),
+            format!("The saves folder does not exist or is not a directory: {trimmed}"),
         ));
     }
     let interval = interval_ms.unwrap_or(2000).clamp(500, 30_000);
     state.stop_watcher();
     let stop = Arc::new(AtomicBool::new(false));
     let last_event: Arc<Mutex<Option<WatchEvent>>> = Arc::new(Mutex::new(None));
-    let join = spawn_watcher(app, path, interval, stop.clone(), last_event.clone())?;
+    let join = spawn_watcher(app, path, interval, stop.clone(), last_event.clone(), english)?;
     let status = WatchStatus {
         running: true,
         folder: trimmed.clone(),
@@ -1043,10 +1497,13 @@ fn start_save_watch(
         last_event,
         join: Some(join),
     };
-    *state
-        .watcher
-        .lock()
-        .map_err(|_| "El estado del vigilante está bloqueado.".to_string())? = Some(runtime);
+    *state.watcher.lock().map_err(|_| {
+        localize(
+            english,
+            "El estado del vigilante está bloqueado.",
+            "The watcher state is locked.",
+        )
+    })? = Some(runtime);
     Ok(status)
 }
 
@@ -1134,9 +1591,9 @@ mod tests {
 
     #[test]
     fn decodes_png_data_urls() {
-        assert_eq!(decode_base64("aGVsbG8=").unwrap(), b"hello");
-        assert_eq!(decode_base64("AAEC").unwrap(), vec![0u8, 1, 2]);
-        assert!(decode_base64("not base64 !").is_err());
+        assert_eq!(decode_base64("aGVsbG8=", false).unwrap(), b"hello");
+        assert_eq!(decode_base64("AAEC", false).unwrap(), vec![0u8, 1, 2]);
+        assert!(decode_base64("not base64 !", false).is_err());
     }
 
     #[test]

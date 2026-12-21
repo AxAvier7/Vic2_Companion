@@ -165,7 +165,7 @@
       await invoke<RecordOutcome>("record_snapshot", { path });
       historyVersion++;
     } catch (e) {
-      console.warn("No se pudo guardar el snapshot en el historial", e);
+      console.warn("Could not save the snapshot to history", e);
     }
   }
 
@@ -277,7 +277,7 @@
     if (!isTauri()) return;
     import("@tauri-apps/plugin-dialog")
       .then(({ open }) =>
-        open({ multiple: false, filters: [{ name: "Victoria II Save", extensions: ["v2"] }] }),
+        open({ multiple: false, filters: [{ name: t("app.saveFilter"), extensions: ["v2"] }] }),
       )
       .then((p) => {
         if (typeof p === "string") {

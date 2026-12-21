@@ -17,6 +17,7 @@ const es = {
   "app.readSave": "Leer save",
   "app.reading": "Leyendo…",
   "app.noPath": "Introduce la ruta de un archivo .v2",
+  "app.saveFilter": "Partida de Victoria II",
   "app.noBackend":
     "Backend Tauri no disponible: ejecuta la app con `npm run tauri dev` o abre el ejecutable.",
   "app.loaded": "Cargado: {wars} guerras · {countries} países en {ms} ms",
@@ -503,6 +504,19 @@ const es = {
   "evolution.metric.brigades": "Brigadas",
   "evolution.metric.ships": "Barcos",
   "evolution.metric.society": "Militancia y conciencia",
+  "evolution.popType.aristocrats": "Aristócratas",
+  "evolution.popType.artisans": "Artesanos",
+  "evolution.popType.bureaucrats": "Burócratas",
+  "evolution.popType.capitalists": "Capitalistas",
+  "evolution.popType.clergymen": "Clérigos",
+  "evolution.popType.clerks": "Oficinistas",
+  "evolution.popType.craftsmen": "Obreros",
+  "evolution.popType.farmers": "Campesinos",
+  "evolution.popType.labourers": "Jornaleros",
+  "evolution.popType.officers": "Oficiales",
+  "evolution.popType.serfs": "Siervos",
+  "evolution.popType.slaves": "Esclavos",
+  "evolution.popType.soldiers": "Soldados",
   "evolution.metric.populationGrowth": "Crecimiento de la población",
   "evolution.peopleValue": "{value} hab.",
   "evolution.menValue": "{value} hombres",
@@ -603,7 +617,6 @@ const es = {
   "evolution.scope.allCountries": "todos los países",
   "evolution.scope.searchEmpty":
     "Sin coincidencias por nombre, tag o alias; el país del jugador sigue disponible.",
-  "evolution.tagsBefore": " · antes {tags}",
   "evolution.meta.dates": "{n} fecha(s) de juego ({from} → {to})",
   "evolution.meta.countriesWithData": "{n} países con datos",
   "evolution.meta.lastSnapshot": "último snapshot: {name} ({tag})",
@@ -760,6 +773,8 @@ const es = {
   "settings.game.modsLabel": "Mods (de mayor a menor prioridad)",
   "settings.game.priority": "Prioridad {n}",
   "settings.game.modPathAria": "Ruta del mod {n}",
+  "settings.game.modPathPlaceholder":
+    "D:\\...\\mod\\GFM  (o la carpeta mod que contiene varios mods)",
   "settings.game.moveUp": "Subir prioridad",
   "settings.game.moveDown": "Bajar prioridad",
   "settings.game.remove": "Quitar",
@@ -806,6 +821,8 @@ const es = {
   "settings.history.watcherHintAfter":
     "esté estable antes de avisar, para no leer un save a medio escribir. Si la recarga automática está desactivada solo se muestra un aviso en la cabecera.",
   "settings.history.noFolder": "Elige una carpeta de saves para vigilar.",
+  "settings.history.desktopOnly":
+    "La vigilancia solo está disponible en la app de escritorio.",
 
   // Ajustes: resultado de la última carga
   "settings.lastLoad.title": "Resultado de la última carga",
@@ -832,6 +849,10 @@ const es = {
   "settings.credits.licenseBefore":
     "Este proyecto conserva ambas atribuciones y se distribuye bajo licencia",
   "settings.credits.licenseAfter": ".",
+
+  // Formateadores regionales
+  "format.money": "{value} £",
+  "format.percent": "{value} %",
 };
 
 export type MessageKey = keyof typeof es;
@@ -853,6 +874,7 @@ const en: Record<MessageKey, string> = {
   "app.readSave": "Load save",
   "app.reading": "Loading…",
   "app.noPath": "Enter the path to a .v2 file",
+  "app.saveFilter": "Victoria II Save",
   "app.noBackend":
     "Tauri backend unavailable: run the app with `npm run tauri dev` or open the executable.",
   "app.loaded": "Loaded: {wars} wars · {countries} countries in {ms} ms",
@@ -1338,6 +1360,19 @@ const en: Record<MessageKey, string> = {
   "evolution.metric.brigades": "Brigades",
   "evolution.metric.ships": "Ships",
   "evolution.metric.society": "Militancy and consciousness",
+  "evolution.popType.aristocrats": "Aristocrats",
+  "evolution.popType.artisans": "Artisans",
+  "evolution.popType.bureaucrats": "Bureaucrats",
+  "evolution.popType.capitalists": "Capitalists",
+  "evolution.popType.clergymen": "Clergymen",
+  "evolution.popType.clerks": "Clerks",
+  "evolution.popType.craftsmen": "Craftsmen",
+  "evolution.popType.farmers": "Farmers",
+  "evolution.popType.labourers": "Labourers",
+  "evolution.popType.officers": "Officers",
+  "evolution.popType.serfs": "Serfs",
+  "evolution.popType.slaves": "Slaves",
+  "evolution.popType.soldiers": "Soldiers",
   "evolution.metric.populationGrowth": "Population growth",
   "evolution.peopleValue": "{value} people",
   "evolution.menValue": "{value} men",
@@ -1439,7 +1474,6 @@ const en: Record<MessageKey, string> = {
   "evolution.scope.allCountries": "all countries",
   "evolution.scope.searchEmpty":
     "No matches by name, tag or alias; the player country remains available.",
-  "evolution.tagsBefore": " · previously {tags}",
   "evolution.meta.dates": "{n} game date(s) ({from} → {to})",
   "evolution.meta.countriesWithData": "{n} countries with data",
   "evolution.meta.lastSnapshot": "latest snapshot: {name} ({tag})",
@@ -1590,6 +1624,8 @@ const en: Record<MessageKey, string> = {
   "settings.game.modsLabel": "Mods (highest to lowest priority)",
   "settings.game.priority": "Priority {n}",
   "settings.game.modPathAria": "Mod path {n}",
+  "settings.game.modPathPlaceholder":
+    "D:\\...\\mod\\GFM  (or the mod folder that contains several mods)",
   "settings.game.moveUp": "Move up",
   "settings.game.moveDown": "Move down",
   "settings.game.remove": "Remove",
@@ -1634,6 +1670,8 @@ const en: Record<MessageKey, string> = {
   "settings.history.watcherHintAfter":
     "is stable before notifying, so it does not read a half-written save. If auto-reload is disabled, only a notice is shown in the header.",
   "settings.history.noFolder": "Choose a saves folder to watch.",
+  "settings.history.desktopOnly":
+    "Watching is only available in the desktop app.",
 
   // Settings: last load result
   "settings.lastLoad.title": "Last load result",
@@ -1653,13 +1691,17 @@ const en: Record<MessageKey, string> = {
   "settings.credits.intro":
     "Victoria II Companion integrates and extends two original Victoria II analysis projects:",
   "settings.credits.wars": "base for war, battle, casualty and war goal analysis",
-  "settings.credits.warsLicense": "MIT licence, © Tõnis Kasekamp.",
+  "settings.credits.warsLicense": "MIT License, © Tõnis Kasekamp.",
   "settings.credits.economy":
     "base for economic analysis, world market, GDP, population and goods",
-  "settings.credits.economyLicense": "BSD licence, © Nashetovich and contributors.",
+  "settings.credits.economyLicense": "BSD License, © Nashetovich and contributors.",
   "settings.credits.licenseBefore":
     "This project keeps both attributions and is distributed under the",
   "settings.credits.licenseAfter": " licence.",
+
+  // Regional formatters
+  "format.money": "£{value}",
+  "format.percent": "{value}%",
 };
 
 const messages: Record<Locale, Record<MessageKey, string>> = { es, en };
@@ -1677,6 +1719,34 @@ export function t(key: MessageKey, params?: Record<string, string | number>): st
     }
   }
   return text;
+}
+
+/**
+ * Traduce las etiquetas de tipos de POP (los valores crudos del juego se usan
+ * como reserva si aparece un tipo desconocido en un mod).
+ */
+export function popTypeLabel(key: string, fallback = ""): string {
+  const normalized = key.trim().toLowerCase();
+  const known: Record<string, MessageKey> = {
+    aristocrats: "evolution.popType.aristocrats",
+    artisans: "evolution.popType.artisans",
+    bureaucrats: "evolution.popType.bureaucrats",
+    capitalists: "evolution.popType.capitalists",
+    clergymen: "evolution.popType.clergymen",
+    clerks: "evolution.popType.clerks",
+    craftsmen: "evolution.popType.craftsmen",
+    farmers: "evolution.popType.farmers",
+    labourers: "evolution.popType.labourers",
+    officers: "evolution.popType.officers",
+    serfs: "evolution.popType.serfs",
+    slaves: "evolution.popType.slaves",
+    soldiers: "evolution.popType.soldiers",
+  };
+  const messageKey = known[normalized];
+  if (messageKey) return t(messageKey);
+  if (fallback.trim()) return fallback;
+  const text = normalized.replace(/_/g, " ").trim();
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : key;
 }
 
 /** Etiqueta BCP 47 para formatear fechas y números según el idioma activo. */

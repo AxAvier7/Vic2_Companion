@@ -567,6 +567,12 @@
     const text = n.toLocaleString(localeTag(), { maximumFractionDigits: digits });
     return n > 0 ? `+${text}` : text;
   }
+
+  function signedPrice(n: number): string {
+    if (!Number.isFinite(n)) return "-";
+    if (n === 0) return formatPrice(0);
+    return `${n > 0 ? "+" : "−"}${formatPrice(Math.abs(n))}`;
+  }
 </script>
 
 <div class="economy">
@@ -1564,7 +1570,7 @@
               {t("economy.productDetail.meta", {
                 name: p.name,
                 price: formatPrice(p.price),
-                change: `${signed(p.priceChange, 2)} £`,
+                change: signedPrice(p.priceChange),
               })}
             </p>
           </div>

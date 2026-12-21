@@ -1,4 +1,5 @@
 import { invoke, isTauri } from "./brief";
+import { t } from "./i18n.svelte";
 import type { WatchEvent, WatchStatus } from "./types";
 
 const IDLE: WatchStatus = {
@@ -27,7 +28,7 @@ export async function refreshWatcher(): Promise<void> {
 
 export async function startWatcher(folder: string, intervalMs = 2000): Promise<boolean> {
   if (!isTauri()) {
-    watcher.error = "La vigilancia solo está disponible en la app de escritorio.";
+    watcher.error = t("settings.history.desktopOnly");
     return false;
   }
   watcher.busy = true;

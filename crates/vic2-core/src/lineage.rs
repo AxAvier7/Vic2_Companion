@@ -115,11 +115,34 @@ impl LineageData {
 #[derive(Debug, Clone)]
 pub struct LineageStore {
     path: PathBuf,
+    english: bool,
+}
+
+fn wants_english(locale: Option<&str>) -> bool {
+    locale.is_some_and(|value| value.trim().to_ascii_lowercase().starts_with("en"))
+}
+
+fn localize(english: bool, es: impl Into<String>, en: impl Into<String>) -> String {
+    if english {
+        en.into()
+    } else {
+        es.into()
+    }
 }
 
 impl LineageStore {
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into() }
+        Self {
+            path: path.into(),
+            english: false,
+        }
+    }
+
+    /// Selects the language of user-facing store errors (English when `locale`
+    /// starts with `en`, Spanish otherwise).
+    pub fn localized(mut self, locale: Option<&str>) -> Self {
+        self.english = wants_english(locale);
+        self
     }
 
     pub fn path(&self) -> &Path {
@@ -135,7 +158,11 @@ impl LineageStore {
         let mut data: LineageData = serde_json::from_slice(&bytes).map_err(|e| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!("linajes corruptos ({}): {e}", self.path.display()),
+                localize(
+                    self.english,
+                    format!("linajes corruptos ({}): {e}", self.path.display()),
+                    format!("corrupt lineages ({}): {e}", self.path.display()),
+                ),
             )
         })?;
         data.normalize();
@@ -177,11 +204,37 @@ impl LineageStore {
         snapshot_id: &str,
         predecessor_tag: Option<&str>,
     ) -> io::Result<(LineageData, usize)> {
+        self.set_predecessor_and_fill_localized(
+            history,
+            anchor_tag,
+            snapshot_id,
+            predecessor_tag,
+            None,
+        )
+    }
+
+    /// Localized variant of [`Self::set_predecessor_and_fill`] for the UI.
+    pub fn set_predecessor_and_fill_localized(
+        &self,
+        history: &HistoryStore,
+        anchor_tag: &str,
+        snapshot_id: &str,
+        predecessor_tag: Option<&str>,
+        locale: Option<&str>,
+    ) -> io::Result<(LineageData, usize)> {
+        let english = wants_english(locale);
         let mut data = self.load()?;
-        apply_predecessor(history, &mut data, anchor_tag, snapshot_id, predecessor_tag)?;
+        apply_predecessor_with_english(
+            history,
+            &mut data,
+            anchor_tag,
+            snapshot_id,
+            predecessor_tag,
+            english,
+        )?;
         self.save(&data)?;
         let applied = match predecessor_tag.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(tag) => self.fill_predecessor(history, anchor_tag, tag)?,
+            Some(tag) => self.fill_predecessor_with_english(history, anchor_tag, tag, english)?,
             None => 0,
         };
         Ok((self.load()?, applied))
@@ -197,16 +250,32 @@ impl LineageStore {
         anchor_tag: &str,
         predecessor_tag: &str,
     ) -> io::Result<usize> {
+        self.fill_predecessor_with_english(history, anchor_tag, predecessor_tag, false)
+    }
+
+    fn fill_predecessor_with_english(
+        &self,
+        history: &HistoryStore,
+        anchor_tag: &str,
+        predecessor_tag: &str,
+        english: bool,
+    ) -> io::Result<usize> {
         let (snapshots, _, _) = select_evolution_snapshots(history)?;
         let mut data = self.load()?;
         let anchor = anchor_tag.trim().to_ascii_uppercase();
         let predecessor = predecessor_tag.trim().to_ascii_uppercase();
         if anchor.is_empty() || predecessor.is_empty() {
-            return Err(invalid("Indica el tag actual y el predecesor."));
+            return Err(invalid(localize(
+                english,
+                "Indica el tag actual y el predecesor.",
+                "Enter the current tag and the predecessor.",
+            )));
         }
         if predecessor == anchor {
-            return Err(invalid(format!(
-                "El predecesor debe tener un tag distinto al actual ({anchor})."
+            return Err(invalid(localize(
+                english,
+                format!("El predecesor debe tener un tag distinto al actual ({anchor})."),
+                format!("The predecessor must have a tag different from the current one ({anchor})."),
             )));
         }
         let mut changed = 0usize;
@@ -228,12 +297,13 @@ impl LineageStore {
                     continue;
                 }
             }
-            if apply_predecessor(
+            if apply_predecessor_with_english(
                 history,
                 &mut data,
                 &anchor,
                 &snapshot.id,
                 Some(&predecessor),
+                english,
             )
             .is_ok()
             {
@@ -277,6 +347,17 @@ impl LineageStore {
     ) -> io::Result<LineageView> {
         let data = self.load()?;
         lineage_view(history, &data, anchor_tag)
+    }
+
+    /// Localized variant of [`Self::view`] for the UI.
+    pub fn view_localized(
+        &self,
+        history: &HistoryStore,
+        anchor_tag: Option<&str>,
+        locale: Option<&str>,
+    ) -> io::Result<LineageView> {
+        let data = self.load()?;
+        lineage_view_localized(history, &data, anchor_tag, locale)
     }
 }
 
@@ -323,21 +404,32 @@ fn validate_predecessor_assignment(
     snapshot: &Snapshot,
     anchor: &str,
     predecessor: &str,
+    english: bool,
 ) -> io::Result<()> {
     let Some(eco) = snapshot.economy.as_ref() else {
-        return Err(invalid(
+        return Err(invalid(localize(
+            english,
             "Ese snapshot no tiene análisis económico; no se puede asignar un predecesor.",
-        ));
+            "That snapshot has no economic analysis; no predecessor can be assigned.",
+        )));
     };
     if !eco.countries.iter().any(|c| c.tag == predecessor) {
-        return Err(invalid(format!(
-            "El país {predecessor} no está presente en esa save."
+        return Err(invalid(localize(
+            english,
+            format!("El país {predecessor} no está presente en esa save."),
+            format!("Country {predecessor} is not present in that save."),
         )));
     }
     let raw_tags = economy_tags(snapshot);
     if raw_tags.contains(anchor) {
-        return Err(invalid(format!(
-            "El tag {anchor} de esa save ya existe en la propia save; no se puede elegir predecesor ahí. Elige una save donde falte {anchor}."
+        return Err(invalid(localize(
+            english,
+            format!(
+                "El tag {anchor} de esa save ya existe en la propia save; no se puede elegir predecesor ahí. Elige una save donde falte {anchor}."
+            ),
+            format!(
+                "Tag {anchor} already exists in that save; no predecessor can be chosen there. Choose a save where {anchor} is missing."
+            ),
         )));
     }
 
@@ -349,8 +441,14 @@ fn validate_predecessor_assignment(
             // The predecessor exists in this save, so this other lineage's
             // anchor is present and represents itself (its own stored link is
             // ignored): the raw tag cannot be taken by another lineage.
-            return Err(invalid(format!(
-                "El tag {predecessor} de esa save pertenece al linaje de {predecessor}; no puede ser predecesor de {anchor}."
+            return Err(invalid(localize(
+                english,
+                format!(
+                    "El tag {predecessor} de esa save pertenece al linaje de {predecessor}; no puede ser predecesor de {anchor}."
+                ),
+                format!(
+                    "Tag {predecessor} in that save belongs to the {predecessor} lineage; it cannot be a predecessor of {anchor}."
+                ),
             )));
         }
         if other
@@ -361,9 +459,16 @@ fn validate_predecessor_assignment(
         {
             // The other lineage's anchor is absent, so its valid stored
             // predecessor claims this raw tag in this save.
-            return Err(invalid(format!(
-                "El país {predecessor} de esa save ya está asignado como predecesor de {}.",
-                other.anchor_tag
+            return Err(invalid(localize(
+                english,
+                format!(
+                    "El país {predecessor} de esa save ya está asignado como predecesor de {}.",
+                    other.anchor_tag
+                ),
+                format!(
+                    "Country {predecessor} in that save is already assigned as a predecessor of {}.",
+                    other.anchor_tag
+                ),
             )));
         }
     }
@@ -384,13 +489,39 @@ pub fn apply_predecessor(
     snapshot_id: &str,
     predecessor_tag: Option<&str>,
 ) -> io::Result<()> {
+    apply_predecessor_with_english(
+        history,
+        data,
+        anchor_tag,
+        snapshot_id,
+        predecessor_tag,
+        false,
+    )
+}
+
+fn apply_predecessor_with_english(
+    history: &HistoryStore,
+    data: &mut LineageData,
+    anchor_tag: &str,
+    snapshot_id: &str,
+    predecessor_tag: Option<&str>,
+    english: bool,
+) -> io::Result<()> {
     let anchor = anchor_tag.trim().to_ascii_uppercase();
     if anchor.is_empty() {
-        return Err(invalid("Indica el tag del país actual del linaje."));
+        return Err(invalid(localize(
+            english,
+            "Indica el tag del país actual del linaje.",
+            "Enter the tag of the lineage's current country.",
+        )));
     }
     let snapshot_id = snapshot_id.trim();
     if snapshot_id.is_empty() {
-        return Err(invalid("Indica el snapshot de la save."));
+        return Err(invalid(localize(
+            english,
+            "Indica el snapshot de la save.",
+            "Specify the save's snapshot.",
+        )));
     }
     data.normalize();
 
@@ -398,15 +529,23 @@ pub fn apply_predecessor(
         Some(raw) => {
             let predecessor = raw.trim().to_ascii_uppercase();
             if predecessor.is_empty() {
-                return Err(invalid("El tag del predecesor está vacío."));
+                return Err(invalid(localize(
+                    english,
+                    "El tag del predecesor está vacío.",
+                    "The predecessor tag is empty.",
+                )));
             }
             if predecessor == anchor {
-                return Err(invalid(format!(
-                    "El predecesor debe tener un tag distinto al actual ({anchor})."
+                return Err(invalid(localize(
+                    english,
+                    format!("El predecesor debe tener un tag distinto al actual ({anchor})."),
+                    format!(
+                        "The predecessor must have a tag different from the current one ({anchor})."
+                    ),
                 )));
             }
             let snapshot = history.get(snapshot_id)?;
-            validate_predecessor_assignment(data, &snapshot, &anchor, &predecessor)?;
+            validate_predecessor_assignment(data, &snapshot, &anchor, &predecessor, english)?;
             let entry = match data.lineages.iter_mut().find(|l| l.anchor_tag == anchor) {
                 Some(lineage) => lineage,
                 None => {
@@ -798,6 +937,7 @@ fn suggestions_for(
     anchor_names: &[String],
     raw_aliases: &BTreeMap<String, Vec<String>>,
     excluded: &BTreeSet<String>,
+    english: bool,
 ) -> Vec<LineageSuggestion> {
     let snapshot = &snapshots[index];
     let Some(eco) = snapshot.economy.as_ref() else {
@@ -832,9 +972,16 @@ fn suggestions_for(
             let next_differs = next.is_some() && next_player != snapshot_player;
             if next.is_some() && next_player == anchor {
                 score += 40.0;
-                reasons.push(format!(
-                    "Era el país jugado en esta save y el tag jugado pasa a {anchor} en la siguiente ({})",
-                    next.map(|s| s.game_date.as_str()).unwrap_or("")
+                reasons.push(localize(
+                    english,
+                    format!(
+                        "Era el país jugado en esta save y el tag jugado pasa a {anchor} en la siguiente ({})",
+                        next.map(|s| s.game_date.as_str()).unwrap_or("")
+                    ),
+                    format!(
+                        "Was the played country in this save and the played tag becomes {anchor} in the next one ({})",
+                        next.map(|s| s.game_date.as_str()).unwrap_or("")
+                    ),
                 ));
             } else if prev_differs || next_differs {
                 score += 15.0;
@@ -846,12 +993,23 @@ fn suggestions_for(
                 if let Some(n) = next {
                     parts.push(format!("{} ({})", n.player, n.game_date));
                 }
-                reasons.push(format!(
-                    "El tag del país jugado cambia entre saves consecutivas: {}",
-                    parts.join(" → ")
+                reasons.push(localize(
+                    english,
+                    format!(
+                        "El tag del país jugado cambia entre saves consecutivas: {}",
+                        parts.join(" → ")
+                    ),
+                    format!(
+                        "The played country tag changes between consecutive saves: {}",
+                        parts.join(" → ")
+                    ),
                 ));
             } else {
-                reasons.push(format!("Era el país jugado en esta save ({tag})"));
+                reasons.push(localize(
+                    english,
+                    format!("Era el país jugado en esta save ({tag})"),
+                    format!("Was the played country in this save ({tag})"),
+                ));
             }
         }
 
@@ -859,9 +1017,16 @@ fn suggestions_for(
         if let Some(next_tags) = &next_tags {
             if !next_tags.contains(tag) {
                 score += 25.0;
-                reasons.push(format!(
-                    "Presente en esta save y ausente en la siguiente ({})",
-                    next.map(|s| s.game_date.as_str()).unwrap_or("")
+                reasons.push(localize(
+                    english,
+                    format!(
+                        "Presente en esta save y ausente en la siguiente ({})",
+                        next.map(|s| s.game_date.as_str()).unwrap_or("")
+                    ),
+                    format!(
+                        "Present in this save and absent in the next one ({})",
+                        next.map(|s| s.game_date.as_str()).unwrap_or("")
+                    ),
                 ));
             }
         }
@@ -871,10 +1036,14 @@ fn suggestions_for(
         let sim = best_name_similarity(&candidate_names, anchor_names);
         if sim >= 0.45 {
             score += sim * 35.0;
-            reasons.push(format!(
-                "Nombre parecido al actual: {} ~ {}",
-                c.name,
-                anchor_names.first().map(String::as_str).unwrap_or(anchor)
+            let anchor_display = anchor_names.first().map(String::as_str).unwrap_or(anchor);
+            reasons.push(localize(
+                english,
+                format!("Nombre parecido al actual: {} ~ {}", c.name, anchor_display),
+                format!(
+                    "Similar name to the current one: {} ~ {}",
+                    c.name, anchor_display
+                ),
             ));
         }
 
@@ -899,10 +1068,16 @@ fn suggestions_for(
                 let avg = sims.iter().sum::<f64>() / sims.len() as f64;
                 if avg >= 0.5 {
                     score += avg * 30.0;
-                    reasons.push(format!(
-                        "Tamaño continuo respecto a {anchor} en {} (PIB/población/ejército, {:.0} % de similitud)",
-                        snapshots[ref_index].game_date,
-                        avg * 100.0
+                    let date = snapshots[ref_index].game_date.as_str();
+                    let pct = avg * 100.0;
+                    reasons.push(localize(
+                        english,
+                        format!(
+                            "Tamaño continuo respecto a {anchor} en {date} (PIB/población/ejército, {pct:.0} % de similitud)"
+                        ),
+                        format!(
+                            "Continuity in size with {anchor} in {date} (GDP/population/army, {pct:.0}% similarity)"
+                        ),
                     ));
                 }
             }
@@ -946,11 +1121,24 @@ pub fn lineage_view(
     lineages: &LineageData,
     anchor_tag: Option<&str>,
 ) -> io::Result<LineageView> {
+    lineage_view_localized(history, lineages, anchor_tag, None)
+}
+
+/// Localized variant of [`lineage_view`] for the UI.
+pub fn lineage_view_localized(
+    history: &HistoryStore,
+    lineages: &LineageData,
+    anchor_tag: Option<&str>,
+    locale: Option<&str>,
+) -> io::Result<LineageView> {
+    let english = wants_english(locale);
     let (snapshots, _, _) = select_evolution_snapshots(history)?;
     if snapshots.is_empty() {
-        return Err(invalid(
+        return Err(invalid(localize(
+            english,
             "No hay snapshots con análisis económico en el historial.",
-        ));
+            "There are no snapshots with economic analysis in history.",
+        )));
     }
     let mut data = lineages.clone();
     data.normalize();
@@ -959,11 +1147,19 @@ pub fn lineage_view(
         Some(tag) => tag.to_ascii_uppercase(),
         None => {
             let latest = snapshots.last().ok_or_else(|| {
-                invalid("No hay snapshots con análisis económico en el historial.")
+                invalid(localize(
+                    english,
+                    "No hay snapshots con análisis económico en el historial.",
+                    "There are no snapshots with economic analysis in history.",
+                ))
             })?;
             let raw_player = latest.player.trim().to_ascii_uppercase();
             if raw_player.is_empty() {
-                return Err(invalid("No se pudo determinar el país actual del linaje."));
+                return Err(invalid(localize(
+                    english,
+                    "No se pudo determinar el país actual del linaje.",
+                    "Could not determine the lineage's current country.",
+                )));
             }
             effective_tag_of_raw(latest, &data, &raw_player)
         }
@@ -1017,15 +1213,29 @@ pub fn lineage_view(
         let mut ignored = None;
         if let Some(tag) = stored {
             if anchor_present {
-                warnings.push(format!(
-                    "{}: el tag actual {anchor} ya existe en esta save; no se permite elegir predecesor y el vínculo guardado {tag} se ignora.",
-                    snapshot.game_date
+                warnings.push(localize(
+                    english,
+                    format!(
+                        "{}: el tag actual {anchor} ya existe en esta save; no se permite elegir predecesor y el vínculo guardado {tag} se ignora.",
+                        snapshot.game_date
+                    ),
+                    format!(
+                        "{}: the current tag {anchor} already exists in this save; choosing a predecessor is not allowed and the stored link {tag} is ignored.",
+                        snapshot.game_date
+                    ),
                 ));
                 ignored = Some(tag);
             } else if tag == anchor || !raw_tags.contains(&tag) {
-                warnings.push(format!(
-                    "{}: el predecesor guardado {tag} no existe en esa save; se ignora.",
-                    snapshot.game_date
+                warnings.push(localize(
+                    english,
+                    format!(
+                        "{}: el predecesor guardado {tag} no existe en esa save; se ignora.",
+                        snapshot.game_date
+                    ),
+                    format!(
+                        "{}: the stored predecessor {tag} does not exist in that save; it is ignored.",
+                        snapshot.game_date
+                    ),
                 ));
                 ignored = Some(tag);
             } else {
@@ -1079,6 +1289,7 @@ pub fn lineage_view(
                 &anchor_names,
                 &raw_aliases,
                 &excluded,
+                english,
             )
         } else {
             Vec::new()

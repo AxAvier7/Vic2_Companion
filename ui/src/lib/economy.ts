@@ -1,6 +1,13 @@
 import type { EconomyProduct } from "./types";
 import { localeTag, t } from "./i18n.svelte";
 
+function moneyText(value: string): string {
+  if (value.startsWith("-")) {
+    return `-${t("format.money", { value: value.slice(1) })}`;
+  }
+  return t("format.money", { value });
+}
+
 /** Compact number with K/M/B suffixes (matching the Java analyzer). */
 export function formatCompact(n: number, digits?: number): string {
   if (!Number.isFinite(n)) return "-";
@@ -23,22 +30,28 @@ export function formatCompact(n: number, digits?: number): string {
 
 export function formatMoney(n: number): string {
   if (!Number.isFinite(n)) return "-";
-  return `${formatCompact(n)} £`;
+  return moneyText(formatCompact(n));
 }
 
 export function formatPerCapita(n: number): string {
   if (!Number.isFinite(n)) return "-";
-  return `${n.toLocaleString(localeTag(), { minimumFractionDigits: 2, maximumFractionDigits: 2 })} £`;
+  return moneyText(
+    n.toLocaleString(localeTag(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+  );
 }
 
 export function formatPercent(n: number, digits = 1): string {
   if (!Number.isFinite(n)) return "-";
-  return `${n.toLocaleString(localeTag(), { maximumFractionDigits: digits })} %`;
+  return t("format.percent", {
+    value: n.toLocaleString(localeTag(), { maximumFractionDigits: digits }),
+  });
 }
 
 export function formatPrice(n: number): string {
   if (!Number.isFinite(n)) return "-";
-  return `${n.toLocaleString(localeTag(), { minimumFractionDigits: 2, maximumFractionDigits: 2 })} £`;
+  return moneyText(
+    n.toLocaleString(localeTag(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+  );
 }
 
 export function categoryLabel(category: string): string {

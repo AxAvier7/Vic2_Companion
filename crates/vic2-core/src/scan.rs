@@ -21,6 +21,18 @@ use crate::localisation::load_country_names;
 use crate::mods::resolve_mods;
 use crate::save::SaveFile;
 
+fn wants_english(locale: Option<&str>) -> bool {
+    locale.is_some_and(|value| value.trim().to_ascii_lowercase().starts_with("en"))
+}
+
+fn localize(english: bool, es: impl Into<String>, en: impl Into<String>) -> String {
+    if english {
+        en.into()
+    } else {
+        es.into()
+    }
+}
+
 /// Result for one save file found during a folder scan.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -94,7 +106,7 @@ fn file_meta(path: &Path) -> (u64, Option<u64>) {
 
 const HEADER_READ_LIMIT: u64 = 512 * 1024;
 
-fn read_save_metadata(path: &Path) -> io::Result<crate::model::SaveMetadata> {
+fn read_save_metadata(path: &Path, english: bool) -> io::Result<crate::model::SaveMetadata> {
     let mut head = Vec::new();
     File::open(path)?
         .take(HEADER_READ_LIMIT)
@@ -108,7 +120,11 @@ fn read_save_metadata(path: &Path) -> io::Result<crate::model::SaveMetadata> {
     if meta.date.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "el archivo no parece un save de Victoria II (falta date)",
+            localize(
+                english,
+                "el archivo no parece un save de Victoria II (falta date)",
+                "the file does not look like a Victoria II save (missing date)",
+            ),
         ));
     }
     Ok(meta)
@@ -126,7 +142,7 @@ fn is_recorded_snapshot(snapshot: &SnapshotSummary, candidate: &FolderSaveCandid
 /// Lists the `.v2` files directly inside `folder`, reading only their header
 /// metadata so the caller can choose which saves to analyse.
 pub fn list_folder_saves(folder: &Path, config: &GameConfig) -> io::Result<FolderSaveListing> {
-    list_folder_saves_inner(folder, config, None)
+    list_folder_saves_inner(folder, config, None, false)
 }
 
 /// Same as [`list_folder_saves`] but marks files that already have an
@@ -137,15 +153,27 @@ pub fn list_folder_saves_for_store(
     store: &HistoryStore,
 ) -> io::Result<FolderSaveListing> {
     let recorded = store.list()?;
-    list_folder_saves_inner(folder, config, Some(&recorded))
+    list_folder_saves_inner(folder, config, Some(&recorded), false)
+}
+
+/// Localized variant of [`list_folder_saves_for_store`] for the UI.
+pub fn list_folder_saves_for_store_localized(
+    folder: &Path,
+    config: &GameConfig,
+    store: &HistoryStore,
+    locale: Option<&str>,
+) -> io::Result<FolderSaveListing> {
+    let recorded = store.list()?;
+    list_folder_saves_inner(folder, config, Some(&recorded), wants_english(locale))
 }
 
 fn list_folder_saves_inner(
     folder: &Path,
     config: &GameConfig,
     recorded: Option<&[SnapshotSummary]>,
+    english: bool,
 ) -> io::Result<FolderSaveListing> {
-    let files = list_v2_files(folder)?;
+    let files = list_v2_files(folder, english)?;
     let folder_text = folder.to_string_lossy().to_string();
     let mut saves: Vec<FolderSaveCandidate> = Vec::with_capacity(files.len());
 
@@ -156,7 +184,7 @@ fn list_folder_saves_inner(
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| path_text.clone());
         let (size, modified_ms) = file_meta(path);
-        match read_save_metadata(path) {
+        match read_save_metadata(path, english) {
             Ok(meta) => saves.push(FolderSaveCandidate {
                 path: path_text,
                 file_name,
@@ -172,7 +200,11 @@ fn list_folder_saves_inner(
                 file_name,
                 modified_ms,
                 size,
-                error: Some(format!("No se pudo leer la cabecera del save: {error}")),
+                error: Some(localize(
+                    english,
+                    format!("No se pudo leer la cabecera del save: {error}"),
+                    format!("Could not read the save header: {error}"),
+                )),
                 ..Default::default()
             }),
         }
@@ -265,11 +297,18 @@ fn is_v2_file(path: &Path) -> bool {
             .is_some_and(|e| e.eq_ignore_ascii_case("v2"))
 }
 
-fn list_v2_files(folder: &Path) -> io::Result<Vec<PathBuf>> {
+fn list_v2_files(folder: &Path, english: bool) -> io::Result<Vec<PathBuf>> {
     if !folder.is_dir() {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
-            format!("La carpeta no existe o no es un directorio: {}", folder.display()),
+            localize(
+                english,
+                format!("La carpeta no existe o no es un directorio: {}", folder.display()),
+                format!(
+                    "The folder does not exist or is not a directory: {}",
+                    folder.display()
+                ),
+            ),
         ));
     }
     let mut files: Vec<PathBuf> = fs::read_dir(folder)?
@@ -300,13 +339,30 @@ where
     R: FnMut(&Path, &WarContext, Option<&EconomyContext>) -> io::Result<RecordOutcome>,
     F: FnMut(&FolderSaveOutcome),
 {
-    let files = list_v2_files(folder)?;
+    scan_folder_saves_with_localized(folder, config, record, on_progress, None)
+}
+
+/// Localized variant of [`scan_folder_saves_with`] for the UI.
+pub fn scan_folder_saves_with_localized<R, F>(
+    folder: &Path,
+    config: &GameConfig,
+    record: R,
+    on_progress: F,
+    locale: Option<&str>,
+) -> io::Result<FolderScanReport>
+where
+    R: FnMut(&Path, &WarContext, Option<&EconomyContext>) -> io::Result<RecordOutcome>,
+    F: FnMut(&FolderSaveOutcome),
+{
+    let english = wants_english(locale);
+    let files = list_v2_files(folder, english)?;
     Ok(scan_paths_with(
         &files,
         &folder.to_string_lossy(),
         config,
         record,
         on_progress,
+        english,
     ))
 }
 
@@ -322,12 +378,34 @@ where
     R: FnMut(&Path, &WarContext, Option<&EconomyContext>) -> io::Result<RecordOutcome>,
     F: FnMut(&FolderSaveOutcome),
 {
+    scan_save_files_with_localized(files, config, record, on_progress, None)
+}
+
+/// Localized variant of [`scan_save_files_with`] for the UI.
+pub fn scan_save_files_with_localized<R, F>(
+    files: &[PathBuf],
+    config: &GameConfig,
+    record: R,
+    on_progress: F,
+    locale: Option<&str>,
+) -> FolderScanReport
+where
+    R: FnMut(&Path, &WarContext, Option<&EconomyContext>) -> io::Result<RecordOutcome>,
+    F: FnMut(&FolderSaveOutcome),
+{
     let folder = files
         .first()
         .and_then(|path| path.parent())
         .map(|path| path.to_string_lossy().to_string())
         .unwrap_or_default();
-    scan_paths_with(files, &folder, config, record, on_progress)
+    scan_paths_with(
+        files,
+        &folder,
+        config,
+        record,
+        on_progress,
+        wants_english(locale),
+    )
 }
 
 fn scan_paths_with<R, F>(
@@ -336,6 +414,7 @@ fn scan_paths_with<R, F>(
     config: &GameConfig,
     mut record: R,
     mut on_progress: F,
+    english: bool,
 ) -> FolderScanReport
 where
     R: FnMut(&Path, &WarContext, Option<&EconomyContext>) -> io::Result<RecordOutcome>,
@@ -354,7 +433,7 @@ where
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| path_text.clone());
 
-        let outcome = match analyze_save(path, config, &mut record) {
+        let outcome = match analyze_save(path, config, &mut record, english) {
             Ok((created, updated, snapshot)) => {
                 let status = if created {
                     report.created += 1;
@@ -417,16 +496,32 @@ fn analyze_save<R>(
     path: &Path,
     config: &GameConfig,
     record: &mut R,
+    english: bool,
 ) -> Result<(bool, bool, RecordOutcome), String>
 where
     R: FnMut(&Path, &WarContext, Option<&EconomyContext>) -> io::Result<RecordOutcome>,
 {
-    let (war, _resolution) = analyze_wars_with(path, config)
-        .map_err(|e| format!("No se pudieron leer las guerras: {e}"))?;
-    let (economy, _economy_resolution) = analyze_economy_with(path, config)
-        .map_err(|e| format!("No se pudo analizar la economía: {e}"))?;
-    let outcome = record(path, &war, Some(&economy))
-        .map_err(|e| format!("No se pudo guardar el snapshot: {e}"))?;
+    let (war, _resolution) = analyze_wars_with(path, config).map_err(|e| {
+        localize(
+            english,
+            format!("No se pudieron leer las guerras: {e}"),
+            format!("Could not read the wars: {e}"),
+        )
+    })?;
+    let (economy, _economy_resolution) = analyze_economy_with(path, config).map_err(|e| {
+        localize(
+            english,
+            format!("No se pudo analizar la economía: {e}"),
+            format!("Could not analyse the economy: {e}"),
+        )
+    })?;
+    let outcome = record(path, &war, Some(&economy)).map_err(|e| {
+        localize(
+            english,
+            format!("No se pudo guardar el snapshot: {e}"),
+            format!("Could not save the snapshot: {e}"),
+        )
+    })?;
     Ok((outcome.created, outcome.updated, outcome))
 }
 

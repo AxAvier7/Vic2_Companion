@@ -109,8 +109,8 @@ watcher solo funcionan en la app Tauri.
    - Usa **Exportar** para JSON/CSV y **PNG** en la gráfica Top 10 países.
 4. **Historial**
    - Cada análisis se guarda como snapshot (si está activado).
-   - Selecciona **Desde** y **Hasta**, pulsa **Comparar** y revisa KPIs,
-     países, productos y guerras.
+   - Selecciona **Desde (base)** y **Hasta (nuevo)**, pulsa **Comparar** y revisa
+     KPIs, países, productos y guerras.
    - Exporta la comparativa a JSON/CSV o elimina snapshots.
    - Datos en: `%APPDATA%\com.vic2companion.app\history`.
 5. **Evolución**

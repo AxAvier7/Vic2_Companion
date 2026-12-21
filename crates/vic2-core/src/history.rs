@@ -375,11 +375,32 @@ pub fn build_snapshot(
 #[derive(Debug, Clone)]
 pub struct HistoryStore {
     root: PathBuf,
+    english: bool,
+}
+
+fn localize(english: bool, es: impl Into<String>, en: impl Into<String>) -> String {
+    if english {
+        en.into()
+    } else {
+        es.into()
+    }
 }
 
 impl HistoryStore {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            english: false,
+        }
+    }
+
+    /// Selects the language of user-facing store errors (English when `locale`
+    /// starts with `en`, Spanish otherwise).
+    pub fn localized(mut self, locale: Option<&str>) -> Self {
+        self.english = locale.is_some_and(|value| {
+            value.trim().to_ascii_lowercase().starts_with("en")
+        });
+        self
     }
 
     pub fn root(&self) -> &Path {
@@ -409,7 +430,11 @@ impl HistoryStore {
         let mut list: Vec<SnapshotSummary> = serde_json::from_slice(&bytes).map_err(|e| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!("historial corrupto ({}): {e}", path.display()),
+                localize(
+                    self.english,
+                    format!("historial corrupto ({}): {e}", path.display()),
+                    format!("corrupt history ({}): {e}", path.display()),
+                ),
             )
         })?;
         list.sort_by(|a, b| {
@@ -424,7 +449,11 @@ impl HistoryStore {
         if !is_safe_id(id) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                format!("id de snapshot inválido: {id}"),
+                localize(
+                    self.english,
+                    format!("id de snapshot inválido: {id}"),
+                    format!("invalid snapshot id: {id}"),
+                ),
             ));
         }
         let path = self.snapshot_path(id);
@@ -432,7 +461,11 @@ impl HistoryStore {
         serde_json::from_slice(&bytes).map_err(|e| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!("snapshot corrupto ({}): {e}", path.display()),
+                localize(
+                    self.english,
+                    format!("snapshot corrupto ({}): {e}", path.display()),
+                    format!("corrupt snapshot ({}): {e}", path.display()),
+                ),
             )
         })
     }
@@ -442,7 +475,11 @@ impl HistoryStore {
         if !is_safe_id(&snapshot.id) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                format!("id de snapshot inválido: {}", snapshot.id),
+                localize(
+                    self.english,
+                    format!("id de snapshot inválido: {}", snapshot.id),
+                    format!("invalid snapshot id: {}", snapshot.id),
+                ),
             ));
         }
         fs::create_dir_all(self.snapshots_dir())?;
@@ -468,7 +505,11 @@ impl HistoryStore {
         if !is_safe_id(id) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                format!("id de snapshot inválido: {id}"),
+                localize(
+                    self.english,
+                    format!("id de snapshot inválido: {id}"),
+                    format!("invalid snapshot id: {id}"),
+                ),
             ));
         }
         let index = self.list()?;

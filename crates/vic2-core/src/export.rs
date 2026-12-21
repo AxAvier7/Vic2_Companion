@@ -159,9 +159,25 @@ pub fn export_analysis(
     wars: Option<&WarContext>,
     economy: Option<&EconomyContext>,
 ) -> Result<String, String> {
+    export_analysis_localized(kind, wars, economy, None)
+}
+
+/// Localized variant of [`export_analysis`] for the UI.
+pub fn export_analysis_localized(
+    kind: ExportKind,
+    wars: Option<&WarContext>,
+    economy: Option<&EconomyContext>,
+    locale: Option<&str>,
+) -> Result<String, String> {
+    let english = locale.is_some_and(|value| value.trim().to_ascii_lowercase().starts_with("en"));
     if kind.requires_economy() {
-        let economy = economy
-            .ok_or_else(|| "La economía aún no está analizada para este save.".to_string())?;
+        let economy = economy.ok_or_else(|| {
+            if english {
+                "The economy has not been analysed for this save yet.".to_string()
+            } else {
+                "La economía aún no está analizada para este save.".to_string()
+            }
+        })?;
         return Ok(match kind {
             ExportKind::EconomyJson => serde_json::to_string(economy).map_err(json_error)?,
             ExportKind::EconomySummaryCsv => economy_summary_csv(economy),
@@ -171,7 +187,11 @@ pub fn export_analysis(
         });
     }
     let wars = wars.ok_or_else(|| {
-        "El análisis de guerras aún no está disponible para este save.".to_string()
+        if english {
+            "The war analysis is not available for this save yet.".to_string()
+        } else {
+            "El análisis de guerras aún no está disponible para este save.".to_string()
+        }
     })?;
     Ok(match kind {
         ExportKind::WarsJson => serde_json::to_string_pretty(wars).map_err(json_error)?,

@@ -135,7 +135,7 @@
         <span class="priority" title={t("settings.game.priority", { n: i + 1 })}>{i + 1}</span>
         <input
           type="text"
-          placeholder="D:\...\mod\GFM  (o la carpeta mod que contiene varios mods)"
+          placeholder={t("settings.game.modPathPlaceholder")}
           bind:value={settings.modPaths[i]}
           aria-label={t("settings.game.modPathAria", { n: i + 1 })}
         />

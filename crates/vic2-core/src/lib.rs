@@ -42,8 +42,8 @@ pub use evolution::{
 pub use export::{
     battles_csv, comparison_countries_csv, comparison_products_csv, comparison_summary_csv,
     comparison_wars_csv, countries_csv, economy_countries_csv, economy_products_csv,
-    economy_summary_csv, export_analysis, export_comparison, export_snapshot_json, wars_csv,
-    with_utf8_bom, ExportKind, HistoryExportKind,
+    economy_summary_csv, export_analysis, export_analysis_localized, export_comparison,
+    export_snapshot_json, wars_csv, with_utf8_bom, ExportKind, HistoryExportKind,
 };
 pub use flags::{base64_encode, FlagImage, FlagKind, FlagProvider};
 pub use history::{
@@ -52,9 +52,9 @@ pub use history::{
     SnapshotCountry, SnapshotEconomy, SnapshotProduct, SnapshotSummary, SnapshotWar,
 };
 pub use lineage::{
-    apply_predecessor, effective_tag_for, effective_tag_of_raw, lineage_view, resolve_snapshot,
-    Lineage, LineageCountryOption, LineageData, LineageSnapshotView, LineageStore,
-    LineageSuggestion, LineageView, ResolvedCountry,
+    apply_predecessor, effective_tag_for, effective_tag_of_raw, lineage_view,
+    lineage_view_localized, resolve_snapshot, Lineage, LineageCountryOption, LineageData,
+    LineageSnapshotView, LineageStore, LineageSuggestion, LineageView, ResolvedCountry,
 };
 pub use localisation::read_governments_from_path;
 pub use model::*;
@@ -62,7 +62,8 @@ pub use mods::{resolve_mods, ModResolution};
 pub use product_icons::{IconImage, ProductIconProvider};
 pub use save::{SaveData, SaveFile};
 pub use scan::{
-    list_folder_saves, list_folder_saves_for_store, scan_folder_saves, scan_folder_saves_with,
-    scan_save_files, scan_save_files_with, FolderSaveCandidate, FolderSaveListing,
-    FolderSaveOutcome, FolderScanReport,
+    list_folder_saves, list_folder_saves_for_store, list_folder_saves_for_store_localized,
+    scan_folder_saves, scan_folder_saves_with, scan_folder_saves_with_localized,
+    scan_save_files, scan_save_files_with, scan_save_files_with_localized, FolderSaveCandidate,
+    FolderSaveListing, FolderSaveOutcome, FolderScanReport,
 };

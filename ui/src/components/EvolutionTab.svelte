@@ -16,7 +16,7 @@
     savePngDataUrl,
   } from "../lib/export";
   import { formatNumber } from "../lib/format";
-  import { localeTag, t } from "../lib/i18n.svelte";
+  import { localeTag, popTypeLabel, t } from "../lib/i18n.svelte";
   import { settings } from "../lib/settings.svelte";
   import type {
     BreakdownSeries,
@@ -186,6 +186,13 @@
   let pngError = $state("");
 
   const dates = $derived(ctx?.points.map((p) => p.gameDate) ?? []);
+  const popTypeNames = $derived.by(() => {
+    const out: Record<string, string> = {};
+    for (const [key, value] of Object.entries(ctx?.popTypeNames ?? {})) {
+      out[key] = popTypeLabel(key, value);
+    }
+    return out;
+  });
   const latestDate = $derived(
     ctx && ctx.points.length > 0 ? ctx.points[ctx.points.length - 1].gameDate : "",
   );
@@ -2405,7 +2412,7 @@
           dates={dates}
           values={breakdownPopTypes}
           population={breakdownPopulation}
-          names={ctx.popTypeNames}
+          names={popTypeNames}
           scopeLabel={scopeTitle}
           gameDate={latestDate}
           prefix="vic2-evolucion-pop-types"

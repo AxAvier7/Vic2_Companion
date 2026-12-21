@@ -136,7 +136,7 @@
         const lr = r * 0.62;
         const lx = cx + ox + Math.cos(mid) * lr;
         const ly = cy + oy + Math.sin(mid) * lr;
-        const text = `${Math.round(ratio * 100)}%`;
+        const text = formatPercent(ratio * 100, 0);
         ctx.save();
         ctx.font = "600 11px 'Segoe UI', system-ui, sans-serif";
         ctx.textAlign = "center";
@@ -276,7 +276,7 @@
         const mid = start + angle / 2;
         const lx = cx + Math.cos(mid) * r * 0.62;
         const ly = cy + Math.sin(mid) * r * 0.62;
-        const text = `${Math.round(ratio * 100)}%`;
+        const text = formatPercent(ratio * 100, 0);
         ctx.font = "600 11px 'Segoe UI', system-ui, sans-serif";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
