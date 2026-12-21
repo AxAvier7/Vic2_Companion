@@ -93,8 +93,11 @@ watcher solo funcionan en la app Tauri.
    - Se muestran primero las guerras y después la economía en segundo plano.
 3. **Resumen / Guerras / Economía**
    - Explora guerras, países (con su esfera y si son puppet o subestado de otro
-     país), productos, esferas de influencia (economía y ejércitos agregados de
-     cada esfera) y gráficas. Los productos muestran el icono de la hoja del
+     país), productos, las 8 esferas de influencia y gráficas. Cada esfera
+     incluye su PIB, porcentaje del PIB mundial, reparto del PIB entre sus
+     países, producción por producto, población, ejércitos, armadas, comercio,
+     ingresos de oro y los puppets/subestados marcados dentro de sus países
+     (sin una sección aparte). Los productos muestran el icono de la hoja del
      mod/juego (con swatch de color si faltara).
    - Pulsa **Esc** o **Backspace** (fuera de un campo de texto) para volver a
      la pestaña anterior.

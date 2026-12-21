@@ -26,10 +26,15 @@ use crate::save::SaveFile;
 use crate::value::{Block, TokenCursor, Value};
 
 const TOTAL_TAG: &str = "TOT";
-/// In Victoria II saves, a country's relation entry has
-/// `influence_value=100.000` exactly when that country is in its sphere.
-/// Values below 100 represent regular diplomatic influence.
+/// In Victoria II saves, a relation entry with `level=5` marks the target as
+/// a member of the source great power's sphere of influence. `influence_value`
+/// stores accumulated influence points (often below 100 for existing members),
+/// so it is only used as a legacy fallback when `level` is absent.
+const SPHERE_RELATION_LEVEL: i64 = 5;
 const SPHERE_INFLUENCE_THRESHOLD: f64 = 99.5;
+/// The game always tracks eight great powers; their eight spheres are shown
+/// even when a leader currently has no members.
+const GREAT_POWER_COUNT: usize = 8;
 const GOODS_CATEGORIES: &[&str] = &[
     "military_goods",
     "raw_material_goods",
@@ -94,6 +99,19 @@ pub struct MilitaryStats {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SphereProduct {
+    /// Internal good name (`grain`, `steel`…).
+    pub name: String,
+    /// Units sold in the market by countries in the sphere.
+    pub output: f64,
+    /// Contribution to the sphere's GDP in pounds.
+    pub gdp: f64,
+    /// Share of the sphere's GDP (%).
+    pub gdp_part: f64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct InfluenceSphere {
     /// Great power that leads the sphere.
     pub leader: String,
@@ -103,13 +121,28 @@ pub struct InfluenceSphere {
     pub gdp: f64,
     /// Sphere GDP as percent of total world GDP.
     pub gdp_part: f64,
+    /// GDP per capita using the same scale as `EconomyCountry`.
+    #[serde(default)]
+    pub gdp_per_capita: f64,
     pub population: i64,
+    /// Sphere population as percent of total world population.
+    #[serde(default)]
+    pub population_part: f64,
     pub army_brigades: i64,
     /// Men in land forces (`army_strength`), not brigades.
     pub army_strength: f64,
     pub navy_ships: i64,
     /// Full-strength ship equivalents.
     pub navy_strength: f64,
+    #[serde(default)]
+    pub gold_income: i64,
+    #[serde(default)]
+    pub exports: f64,
+    #[serde(default)]
+    pub imports: f64,
+    /// Main goods produced by the sphere, sorted by GDP contribution.
+    #[serde(default)]
+    pub production: Vec<SphereProduct>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -496,6 +529,9 @@ struct CountryState {
     navy_ships: i64,
     navy_strength: f64,
     navy_types: BTreeMap<String, i64>,
+    // Great-power tracking (`last_greatness_date` + `prestige` tie-break).
+    last_greatness_date: String,
+    prestige: f64,
     // Computed after parsing.
     total_supply: f64,
     sold: f64,
@@ -513,7 +549,7 @@ struct EconomyRaw {
     pop_count: u64,
     products: BTreeMap<String, ProductState>,
     countries: BTreeMap<String, CountryState>,
-    /// Leader tag -> member tags (`influence_value=100` in the leader's relations).
+    /// Leader tag -> member tags (`level=5` in the leader's relations).
     spheres: BTreeMap<String, BTreeSet<String>>,
     /// Puppet tag -> overlord tag from `diplomacy.vassal`.
     puppets: BTreeMap<String, String>,
@@ -523,6 +559,14 @@ struct EconomyRaw {
 
 fn parse_f64(s: &str) -> f64 {
     s.trim().parse::<f64>().unwrap_or(0.0)
+}
+
+fn parse_date_key(s: &str) -> (i32, i32, i32) {
+    let mut parts = s.trim().split('.');
+    let year = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+    let month = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+    let day = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+    (year, month, day)
 }
 
 fn parse_i64(s: &str) -> i64 {
@@ -727,8 +771,9 @@ fn load_country(
     countries: &mut BTreeMap<String, CountryState>,
     spheres: &mut BTreeMap<String, BTreeSet<String>>,
 ) {
-    // Membership in a sphere is encoded in the leader's relation block as
-    // `influence_value=100.000`. Lower values are ordinary influence points.
+    // Membership in a sphere is encoded in the leader's relation blocks: the
+    // target has `level=5`. `influence_value=100` alone is only accumulated
+    // influence and is kept as a fallback for saves without a `level` field.
     for (target, value) in &block.fields {
         if target == tag || !is_country_block_key(target) {
             continue;
@@ -736,10 +781,14 @@ fn load_country(
         let Value::Block(relation) = value else {
             continue;
         };
-        let Some(influence) = relation.get_scalar("influence_value") else {
-            continue;
+        let in_sphere = match relation.get_scalar("level") {
+            Some(level) => parse_i64(level) == SPHERE_RELATION_LEVEL,
+            None => relation
+                .get_scalar("influence_value")
+                .map(parse_f64)
+                .is_some_and(|influence| influence >= SPHERE_INFLUENCE_THRESHOLD),
         };
-        if parse_f64(influence) >= SPHERE_INFLUENCE_THRESHOLD {
+        if in_sphere {
             spheres
                 .entry(tag.to_string())
                 .or_default()
@@ -748,6 +797,15 @@ fn load_country(
     }
 
     let country = countries.entry(tag.to_string()).or_default();
+    if let Some(date) = block.get_scalar("last_greatness_date") {
+        let date = date.trim();
+        if !date.is_empty() {
+            country.last_greatness_date = date.to_string();
+        }
+    }
+    if let Some(prestige) = block.get_scalar("prestige") {
+        country.prestige = parse_f64(prestige);
+    }
 
     for (container, kind) in [
         ("saved_country_supply", 0u8),
@@ -1301,13 +1359,60 @@ fn build_context(
         .collect();
 
     let real_set: BTreeSet<&str> = real_tags.iter().map(String::as_str).collect();
+
+    // The eight great powers are the countries with the most recent
+    // `last_greatness_date` values. Current great powers refresh that date
+    // while former great powers keep an older one.
+    let mut greatness: Vec<((i32, i32, i32), f64, String)> = real_tags
+        .iter()
+        .filter_map(|tag| {
+            let c = &raw.countries[tag];
+            let date = c.last_greatness_date.trim();
+            if date.is_empty() {
+                return None;
+            }
+            Some((parse_date_key(date), c.prestige, tag.clone()))
+        })
+        .collect();
+    greatness.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| {
+                b.1.partial_cmp(&a.1)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .then_with(|| a.2.cmp(&b.2))
+    });
+    let great_power_tags: Vec<String> = if greatness.is_empty() {
+        // Legacy/modded saves without greatness dates: keep any leader that
+        // already has a detected sphere.
+        let mut leaders: Vec<String> = raw
+            .spheres
+            .keys()
+            .filter(|tag| real_set.contains(tag.as_str()))
+            .cloned()
+            .collect();
+        leaders.sort();
+        leaders
+    } else {
+        greatness
+            .into_iter()
+            .take(GREAT_POWER_COUNT)
+            .map(|(_, _, tag)| tag)
+            .collect()
+    };
+    let great_power_set: BTreeSet<&str> =
+        great_power_tags.iter().map(String::as_str).collect();
+
     let mut sphere_of: BTreeMap<String, String> = BTreeMap::new();
-    for (leader, members) in &raw.spheres {
-        if !real_set.contains(leader.as_str()) {
+    for leader in &great_power_tags {
+        let Some(members) = raw.spheres.get(leader) else {
             continue;
-        }
+        };
         for member in members {
-            if member != leader && real_set.contains(member.as_str()) {
+            if member != leader
+                && real_set.contains(member.as_str())
+                && !great_power_set.contains(member.as_str())
+            {
                 sphere_of
                     .entry(member.clone())
                     .or_insert_with(|| leader.clone());
@@ -1431,31 +1536,44 @@ fn build_context(
         .collect();
     countries.sort_by_key(|c| c.rank);
 
-    // Aggregate each sphere's economy and military (leader + members).
+    // Aggregate each great power's sphere, including spheres with no members.
     let country_by_tag: BTreeMap<&str, &EconomyCountry> = countries
         .iter()
         .map(|c| (c.tag.as_str(), c))
         .collect();
+    let price_by_product: BTreeMap<&str, f64> =
+        products.iter().map(|p| (p.name.as_str(), p.price)).collect();
     let mut spheres: Vec<InfluenceSphere> = Vec::new();
-    for (leader, member_tags) in &raw.spheres {
+    for leader in &great_power_tags {
         let Some(leader_country) = country_by_tag.get(leader.as_str()).copied() else {
             continue;
         };
-        let mut members: Vec<&EconomyCountry> = member_tags
-            .iter()
-            .filter(|member| member.as_str() != leader.as_str())
+        let mut members: Vec<&EconomyCountry> = raw
+            .spheres
+            .get(leader)
+            .into_iter()
+            .flatten()
+            .filter(|member| {
+                member.as_str() != leader.as_str()
+                    && real_set.contains(member.as_str())
+                    && !great_power_set.contains(member.as_str())
+                    && sphere_of
+                        .get(member.as_str())
+                        .is_some_and(|assigned| assigned == leader)
+            })
             .filter_map(|member| country_by_tag.get(member.as_str()).copied())
             .collect();
-        if members.is_empty() {
-            continue;
-        }
         members.sort_by_key(|c| c.rank);
+
         let mut gdp = leader_country.gdp;
         let mut population = leader_country.population;
         let mut army_brigades = leader_country.military.army_brigades;
         let mut army_strength = leader_country.military.army_strength;
         let mut navy_ships = leader_country.military.navy_ships;
         let mut navy_strength = leader_country.military.navy_strength;
+        let mut gold_income = leader_country.gold_income;
+        let mut exports = leader_country.exported;
+        let mut imports = leader_country.imported;
         for member in &members {
             gdp += member.gdp;
             population += member.population;
@@ -1463,7 +1581,45 @@ fn build_context(
             army_strength += member.military.army_strength;
             navy_ships += member.military.navy_ships;
             navy_strength += member.military.navy_strength;
+            gold_income += member.gold_income;
+            exports += member.exported;
+            imports += member.imported;
         }
+
+        let mut production_totals: BTreeMap<String, (f64, f64)> = BTreeMap::new();
+        for country in std::iter::once(leader_country).chain(members.iter().copied()) {
+            for (good, storage) in &country.storage {
+                let price = price_by_product.get(good.as_str()).copied().unwrap_or(0.0);
+                let output = storage.sold.max(0.0);
+                let value = storage.gdp * price;
+                if output > 0.0 || value > 0.0 {
+                    let entry = production_totals.entry(good.clone()).or_default();
+                    entry.0 += output;
+                    entry.1 += value;
+                }
+            }
+        }
+        let mut production: Vec<SphereProduct> = production_totals
+            .into_iter()
+            .map(|(name, (output, value))| SphereProduct {
+                name,
+                output,
+                gdp: value,
+                gdp_part: if gdp != 0.0 { value / gdp * 100.0 } else { 0.0 },
+            })
+            .collect();
+        production.sort_by(|a, b| {
+            b.gdp
+                .partial_cmp(&a.gdp)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| {
+                    b.output
+                        .partial_cmp(&a.output)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .then_with(|| a.name.cmp(&b.name))
+        });
+
         spheres.push(InfluenceSphere {
             leader: leader.clone(),
             members: members.iter().map(|c| c.tag.clone()).collect(),
@@ -1473,11 +1629,25 @@ fn build_context(
             } else {
                 0.0
             },
+            gdp_per_capita: if population > 0 {
+                gdp / population as f64 * 100000.0
+            } else {
+                0.0
+            },
             population,
+            population_part: if total_population > 0 {
+                population as f64 / total_population as f64 * 100.0
+            } else {
+                0.0
+            },
             army_brigades,
             army_strength,
             navy_ships,
             navy_strength,
+            gold_income,
+            exports,
+            imports,
+            production,
         });
     }
     spheres.sort_by(|a, b| {
@@ -1951,12 +2121,14 @@ worldmarket = { price_pool = { grain = 3.0 } }
 4 = { owner="DDD" farmers = { size = 7 } }
 AAA = {
     government="monarchy"
+    last_greatness_date="1880.1.1"
+    prestige=50.0
     saved_country_supply = { grain = 10 }
     actual_sold_domestic = { grain = 10 }
-    BBB = { influence_value=100.000 level=5 value=80 }
+    BBB = { level=5 influence_value=10.000 value=80 }
     CCC = { influence_value=50.000 level=4 value=40 }
-    DDD = { influence_value=100.000 level=5 value=70 }
-    ZZZ = { influence_value=100.000 level=5 value=10 }
+    DDD = { level=5 value=70 }
+    ZZZ = { level=5 influence_value=10.000 value=10 }
     army = {
         regiment = { count = 2 strength = 1.0 type = infantry }
     }
@@ -1970,7 +2142,7 @@ BBB = {
     saved_country_supply = { grain = 20 }
     actual_sold_domestic = { grain = 20 }
     AAA = { influence_value=25.000 }
-    ZZZ = { influence_value=100.000 }
+    ZZZ = { level=5 }
     army = {
         regiment = { count = 1 strength = 2.0 type = infantry }
     }
@@ -2042,18 +2214,24 @@ diplomacy = {
         let loc = std::collections::HashMap::new();
         let ctx = build_context(save, raw, &resolution, &loc);
 
-        // Relations are filtered to real countries and empty spheres omitted.
+        // Only great powers contribute spheres; empty spheres are kept too.
         assert_eq!(ctx.spheres.len(), 1);
         let sphere = &ctx.spheres[0];
         assert_eq!(sphere.leader, "AAA");
         assert_eq!(sphere.members, vec!["BBB", "DDD"]);
         assert_eq!(sphere.gdp, 111.0);
         assert!((sphere.gdp_part - 111.0 / 126.0 * 100.0).abs() < 1e-9);
+        assert!((sphere.population_part - 148.0 / 168.0 * 100.0).abs() < 1e-9);
         assert_eq!(sphere.population, 148);
         assert_eq!(sphere.army_brigades, 7);
         assert_eq!(sphere.army_strength, 6000.0);
         assert_eq!(sphere.navy_ships, 4);
         assert_eq!(sphere.navy_strength, 2.5);
+        assert_eq!(sphere.production.len(), 1);
+        assert_eq!(sphere.production[0].name, "grain");
+        assert_eq!(sphere.production[0].output, 37.0);
+        assert_eq!(sphere.production[0].gdp, 111.0);
+        assert!((sphere.production[0].gdp_part - 100.0).abs() < 1e-9);
 
         let country = |tag: &str| ctx.countries.iter().find(|c| c.tag == tag).unwrap();
         assert_eq!(country("AAA").sphere_leader, None);
@@ -2064,6 +2242,68 @@ diplomacy = {
         assert_eq!(country("DDD").substate_of.as_deref(), Some("AAA"));
         assert_eq!(country("CCC").sphere_leader, None);
         assert_eq!(country("CCC").puppet_of.as_deref(), Some("AAA"));
+    }
+
+    #[test]
+    fn keeps_eight_great_power_spheres_with_level_five_members() {
+        let great_powers = [
+            ("G01", "1892.1.1"),
+            ("G02", "1892.1.1"),
+            ("G03", "1892.1.1"),
+            ("G04", "1892.1.1"),
+            ("G05", "1892.1.1"),
+            ("G06", "1892.1.1"),
+            ("G07", "1892.1.1"),
+            ("G08", "1891.12.28"),
+            ("G09", "1891.3.1"),
+            ("G10", "1880.1.1"),
+        ];
+        let mut save = String::from(
+            "date=\"1892.1.1\"\nplayer=\"G01\"\nworldmarket = { price_pool = { grain = 3.0 } }\n",
+        );
+        for (idx, (tag, date)) in great_powers.iter().enumerate() {
+            let relations = if *tag == "G01" {
+                "M01 = { level=5 influence_value=1.0 value=0 }\nG09 = { level=4 influence_value=100.0 value=0 }\n"
+            } else {
+                ""
+            };
+            save.push_str(&format!(
+                "{tag} = {{\n  last_greatness_date=\"{date}\"\n  prestige=1.0\n  {relations}  saved_country_supply = {{ grain = 1 }}\n  actual_sold_domestic = {{ grain = 1 }}\n  state = {{ }}\n}}\n"
+            ));
+            save.push_str(&format!(
+                "{} = {{ owner=\"{tag}\" farmers = {{ size = 1 }} }}\n",
+                100 + idx
+            ));
+        }
+        save.push_str(
+            "M01 = {\n  saved_country_supply = { grain = 2 }\n  actual_sold_domestic = { grain = 2 }\n  state = { }\n}\n",
+        );
+        save.push_str("200 = { owner=\"M01\" farmers = { size = 2 } }\n");
+
+        let mut catalog = BTreeMap::new();
+        catalog.insert("grain".to_string(), tiny_goods());
+        let raw = parse_economy_save(save.as_bytes(), &catalog);
+        let resolution = ModResolution::default();
+        let loc = std::collections::HashMap::new();
+        let ctx = build_context(save.as_bytes(), raw, &resolution, &loc);
+
+        assert_eq!(ctx.spheres.len(), 8);
+        let leaders: BTreeSet<&str> = ctx
+            .spheres
+            .iter()
+            .map(|sphere| sphere.leader.as_str())
+            .collect();
+        assert!(leaders.contains("G08"));
+        assert!(!leaders.contains("G09"));
+        assert!(!leaders.contains("G10"));
+        let g01 = ctx.spheres.iter().find(|s| s.leader == "G01").unwrap();
+        assert_eq!(g01.members, vec!["M01"]);
+        assert!(g01.production.iter().any(|p| p.name == "grain"));
+        // Empty spheres are retained so there are always eight spheres.
+        assert!(ctx.spheres.iter().any(|s| s.leader == "G02" && s.members.is_empty()));
+        let country = |tag: &str| ctx.countries.iter().find(|c| c.tag == tag).unwrap();
+        assert_eq!(country("M01").sphere_leader.as_deref(), Some("G01"));
+        assert_eq!(country("G09").sphere_leader, None);
     }
 }
 

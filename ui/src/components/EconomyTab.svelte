@@ -22,6 +22,7 @@
   import EcoBarChart from "./EcoBarChart.svelte";
   import ExportMenu from "./ExportMenu.svelte";
   import Flag from "./Flag.svelte";
+  import PieChart from "./PieChart.svelte";
   import ProductIcon from "./ProductIcon.svelte";
 
   let { economy, elapsedMs = 0 }: { economy: EconomyContext; elapsedMs?: number } = $props();
@@ -170,48 +171,13 @@
     return spheresByLeader.has(tag);
   }
 
+  function shareOfSphere(c: EconomyCountry, sphere: InfluenceSphere): number {
+    return sphere.gdp > 0 ? (c.gdp / sphere.gdp) * 100 : 0;
+  }
+
   const sphereMembersCount = $derived(
     economy.spheres.reduce((sum, sphere) => sum + sphere.members.length, 0),
   );
-  const puppetCountries = $derived(economy.countries.filter((c) => c.puppetOf));
-  const substateCountries = $derived(economy.countries.filter((c) => c.substateOf));
-
-  interface DependencyRow {
-    kind: "puppet" | "substate";
-    kindLabel: string;
-    country: EconomyCountry;
-    overlordTag: string;
-  }
-
-  const dependencyRows = $derived.by((): DependencyRow[] => {
-    const rows: DependencyRow[] = [];
-    for (const c of economy.countries) {
-      if (c.puppetOf) {
-        rows.push({
-          kind: "puppet",
-          kindLabel: "Puppet",
-          country: c,
-          overlordTag: c.puppetOf,
-        });
-      }
-      if (c.substateOf) {
-        rows.push({
-          kind: "substate",
-          kindLabel: "Subestado",
-          country: c,
-          overlordTag: c.substateOf,
-        });
-      }
-    }
-    rows.sort((a, b) => {
-      if (a.kind !== b.kind) return a.kind === "puppet" ? -1 : 1;
-      return (
-        (a.country.name || a.country.tag).localeCompare(b.country.name || b.country.tag, "es") ||
-        a.country.tag.localeCompare(b.country.tag)
-      );
-    });
-    return rows;
-  });
 
   const sphereRowsByLeader = $derived.by(() => {
     const map = new Map<string, EconomyCountry[]>();
@@ -227,6 +193,122 @@
       map.set(sphere.leader, rows);
     }
     return map;
+  });
+
+  interface SphereProductRow {
+    name: string;
+    displayName: string;
+    color: string;
+    output: number;
+    gdp: number;
+    gdpPart: number;
+  }
+
+  const sphereProductRowsByLeader = $derived.by(() => {
+    const map = new Map<string, SphereProductRow[]>();
+    for (const sphere of economy.spheres) {
+      map.set(
+        sphere.leader,
+        sphere.production.slice(0, 12).map((p) => {
+          const product = productsByName.get(p.name);
+          return {
+            name: p.name,
+            displayName: product?.displayName ?? prettyId(p.name),
+            color: product ? productColor(product) : "#8a93a3",
+            output: p.output,
+            gdp: p.gdp,
+            gdpPart: p.gdpPart,
+          };
+        }),
+      );
+    }
+    return map;
+  });
+
+  const sphereProductionChartsByLeader = $derived.by(() => {
+    const map = new Map<
+      string,
+      { labels: string[]; fullLabels: string[]; values: number[] }
+    >();
+    for (const sphere of economy.spheres) {
+      const top = (sphereProductRowsByLeader.get(sphere.leader) ?? []).slice(0, 10);
+      map.set(sphere.leader, {
+        labels: top.map((r) => shortLabel(r.displayName, 12)),
+        fullLabels: top.map(
+          (r) =>
+            `${r.displayName} · ${formatCompact(r.output)} uds · ${formatPercent(r.gdpPart)} del PIB de la esfera`,
+        ),
+        values: top.map((r) => r.gdp),
+      });
+    }
+    return map;
+  });
+
+  const spherePieByLeader = $derived.by(() => {
+    const map = new Map<string, { label: string; detail?: string; value: number }[]>();
+    for (const sphere of economy.spheres) {
+      const rows = sphereRowsByLeader.get(sphere.leader) ?? [];
+      map.set(
+        sphere.leader,
+        rows
+          .filter((c) => c.gdp > 0)
+          .map((c) => ({
+            label: c.name || c.tag,
+            detail: c.tag,
+            value: c.gdp,
+          })),
+      );
+    }
+    return map;
+  });
+
+  const sphereGdpChart = $derived({
+    labels: economy.spheres.map((s) => shortLabel(countryLabel(s.leader), 12)),
+    fullLabels: economy.spheres.map(
+      (s) =>
+        `${countryLabel(s.leader)} · ${formatPercent(s.gdpPart)} del PIB mundial · ${s.members.length} ${s.members.length === 1 ? "miembro" : "miembros"}`,
+    ),
+    flagTags: economy.spheres.map((s) => s.leader),
+    values: economy.spheres.map((s) => s.gdp),
+  });
+
+  const sphereWorldPieItems = $derived.by(() => {
+    if (economy.spheres.length === 0) return [];
+    const spheresGdp = economy.spheres.reduce((sum, s) => sum + s.gdp, 0);
+    const items: { label: string; detail?: string; value: number }[] = economy.spheres.map(
+      (s) => ({
+        label: countryLabel(s.leader),
+        detail: `${s.members.length} ${s.members.length === 1 ? "miembro" : "miembros"}`,
+        value: s.gdp,
+      }),
+    );
+    const rest = Math.max(0, economy.summary.totalGdp - spheresGdp);
+    if (rest > 0) {
+      items.push({ label: "Resto del mundo", value: rest });
+    }
+    return items;
+  });
+
+  const sphereDependencyCountsByLeader = $derived.by(() => {
+    const map = new Map<string, { puppets: number; substates: number }>();
+    for (const sphere of economy.spheres) {
+      const rows = sphereRowsByLeader.get(sphere.leader) ?? [];
+      map.set(sphere.leader, {
+        puppets: rows.filter((c) => c.puppetOf).length,
+        substates: rows.filter((c) => c.substateOf).length,
+      });
+    }
+    return map;
+  });
+
+  const sphereDependencyTotals = $derived.by(() => {
+    let puppets = 0;
+    let substates = 0;
+    for (const counts of sphereDependencyCountsByLeader.values()) {
+      puppets += counts.puppets;
+      substates += counts.substates;
+    }
+    return { puppets, substates };
   });
   const categoriesList = $derived(
     [...new Set(economy.products.map((p) => p.category))].sort((a, b) =>
@@ -552,11 +634,6 @@
         <strong>{economy.spheres.length}</strong>
         <small class="muted">{sphereMembersCount} países en esferas</small>
       </div>
-      <div class="card">
-        <span class="muted">Puppets</span>
-        <strong>{puppetCountries.length}</strong>
-        <small class="muted">{substateCountries.length} subestados</small>
-      </div>
     </div>
 
     <section class="panel">
@@ -702,9 +779,11 @@
     </div>
   {:else if view === "spheres"}
     <p class="note muted sphere-note">
-      Las esferas se detectan por <span class="code">influence_value=100</span> en las relaciones de
-      la save. Los totales incluyen al líder y a sus miembros; los ejércitos suman brigadas y
-      hombres, y las armadas barcos y fuerza naval.
+      Las 8 esferas corresponden a las grandes potencias con
+      <span class="code">last_greatness_date</span> más reciente de la save. Los miembros se leen de
+      las relaciones <span class="code">level=5</span> de cada líder; los totales incluyen al líder
+      y a sus miembros, y los ejércitos y armadas suman brigadas, hombres, barcos y fuerza naval.
+      Los países con 0 miembros también conservan su esfera.
     </p>
 
     {#if economy.spheres.length === 0}
@@ -712,9 +791,48 @@
         <p class="muted">Esta save no registra esferas de influencia.</p>
       </section>
     {:else}
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Resumen de las esferas</h2>
+          <span class="muted small">
+            {economy.spheres.length} esferas · {sphereMembersCount} miembros ·
+            {sphereDependencyTotals.puppets} puppets · {sphereDependencyTotals.substates} subestados
+          </span>
+        </div>
+        <div class="sphere-charts">
+          <div>
+            <h3>PIB por esfera</h3>
+            <EcoBarChart
+              categories={sphereGdpChart.labels}
+              fullLabels={sphereGdpChart.fullLabels}
+              flagTags={sphereGdpChart.flagTags}
+              values={sphereGdpChart.values}
+              formatter={formatMoney}
+              height={220}
+              ariaLabel="PIB de cada esfera de influencia"
+              emptyText="Sin PIB registrado para las esferas."
+            />
+          </div>
+          <div>
+            <h3>Reparto del PIB mundial</h3>
+            <PieChart
+              items={sphereWorldPieItems}
+              height={200}
+              valueFormatter={formatMoney}
+              ariaLabel="Peso de cada esfera en el PIB mundial"
+              emptyText="Sin datos de PIB."
+            />
+          </div>
+        </div>
+      </section>
+
       {#each economy.spheres as sphere (sphere.leader)}
         {@const leader = countriesByTag.get(sphere.leader)}
         {@const rows = sphereRowsByLeader.get(sphere.leader) ?? []}
+        {@const productRows = sphereProductRowsByLeader.get(sphere.leader) ?? []}
+        {@const productChart = sphereProductionChartsByLeader.get(sphere.leader) ?? { labels: [], fullLabels: [], values: [] }}
+        {@const productMax = productRows[0]?.gdp || 1}
+        {@const deps = sphereDependencyCountsByLeader.get(sphere.leader) ?? { puppets: 0, substates: 0 }}
         <section class="panel sphere-panel">
           <div class="panel-head">
             <h2 class="with-flag">
@@ -725,7 +843,8 @@
             </h2>
             <span class="muted small">
               {sphere.members.length} {sphere.members.length === 1 ? "miembro" : "miembros"} ·
-              {formatPercent(sphere.gdpPart)} del PIB total
+              {deps.puppets} puppets · {deps.substates} subestados ·
+              {formatPercent(sphere.gdpPart)} del PIB mundial
             </span>
           </div>
 
@@ -736,8 +855,13 @@
               <small class="muted">{formatPercent(sphere.gdpPart)} del PIB mundial</small>
             </div>
             <div class="stat">
+              <span class="muted">PIB per cápita</span>
+              <strong>{formatPerCapita(sphere.gdpPerCapita)}</strong>
+            </div>
+            <div class="stat">
               <span class="muted">Población</span>
               <strong>{formatCompact(sphere.population)}</strong>
+              <small class="muted">{formatPercent(sphere.populationPart)} de la población mundial</small>
             </div>
             <div class="stat">
               <span class="muted">Ejército</span>
@@ -749,7 +873,64 @@
               <strong>{sphere.navyShips.toLocaleString("es-ES")} barcos</strong>
               <small class="muted">Fuerza naval {formatCompact(sphere.navyStrength)}</small>
             </div>
+            <div class="stat">
+              <span class="muted">Ingresos de oro</span>
+              <strong>{formatMoney(sphere.goldIncome)}</strong>
+            </div>
+            <div class="stat">
+              <span class="muted">Comercio</span>
+              <strong>{formatMoney(sphere.exports)}</strong>
+              <small class="muted">Importa {formatMoney(sphere.imports)}</small>
+            </div>
           </div>
+
+          <div class="sphere-charts">
+            <div>
+              <h3>Reparto del PIB de la esfera</h3>
+              <PieChart
+                items={spherePieByLeader.get(sphere.leader) ?? []}
+                height={190}
+                valueFormatter={formatMoney}
+                ariaLabel={`Reparto del PIB de la esfera de ${leader?.name || sphere.leader}`}
+                emptyText="Sin PIB registrado para los países de esta esfera."
+              />
+            </div>
+            <div>
+              <h3>Producción por producto (aporte al PIB)</h3>
+              <EcoBarChart
+                categories={productChart.labels}
+                fullLabels={productChart.fullLabels}
+                values={productChart.values}
+                formatter={formatMoney}
+                height={200}
+                color="#e07a5f"
+                ariaLabel={`Producción de la esfera de ${leader?.name || sphere.leader}`}
+                emptyText="Sin producción registrada en esta esfera."
+              />
+            </div>
+          </div>
+
+          {#if productRows.length > 0}
+            <h3>Principales productos de la esfera</h3>
+            <div class="bar-list sphere-products">
+              {#each productRows.slice(0, 6) as p (p.name)}
+                <div class="bar-row static">
+                  <div class="bar-label">
+                    <span class="tag" title={p.displayName}>
+                      <ProductIcon name={p.name} color={p.color} />
+                      <span>{p.displayName}</span>
+                    </span>
+                    <span class="muted">
+                      {formatCompact(p.output)} uds · {formatMoney(p.gdp)} · {formatPercent(p.gdpPart)}
+                    </span>
+                  </div>
+                  <div class="bar alt">
+                    <span style={`width:${barWidth(p.gdp, productMax)}`}></span>
+                  </div>
+                </div>
+              {/each}
+            </div>
+          {/if}
 
           <h3>Composición de la esfera</h3>
           <div class="table-wrap inner">
@@ -757,8 +938,10 @@
               <thead>
                 <tr>
                   <th>País</th>
-                  <th>Papel</th>
+                  <th>Papel y relaciones</th>
                   <th class="num">PIB £</th>
+                  <th class="num">% esfera</th>
+                  <th class="num">% mundo</th>
                   <th class="num">Población</th>
                   <th class="num">Brigadas</th>
                   <th class="num">Hombres</th>
@@ -785,19 +968,33 @@
                       </span>
                     </td>
                     <td>
-                      {#if c.tag === sphere.leader}
-                        <span class="badge sphere">Líder</span>
-                      {:else}
-                        <span class="badge">Miembro</span>
-                      {/if}
-                      {#if c.puppetOf}
-                        <span class="badge puppet">Puppet de {c.puppetOf}</span>
-                      {/if}
-                      {#if c.substateOf}
-                        <span class="badge substate">Subestado de {c.substateOf}</span>
-                      {/if}
+                      <div class="badges">
+                        {#if c.tag === sphere.leader}
+                          <span class="badge sphere">Líder</span>
+                        {:else}
+                          <span class="badge">Miembro</span>
+                        {/if}
+                        {#if c.puppetOf}
+                          <span
+                            class="badge puppet"
+                            title={`Puppet de ${countryLabel(c.puppetOf)} (${c.puppetOf})`}
+                          >
+                            Puppet de {countryLabel(c.puppetOf)}
+                          </span>
+                        {/if}
+                        {#if c.substateOf}
+                          <span
+                            class="badge substate"
+                            title={`Subestado de ${countryLabel(c.substateOf)} (${c.substateOf})`}
+                          >
+                            Subestado de {countryLabel(c.substateOf)}
+                          </span>
+                        {/if}
+                      </div>
                     </td>
                     <td class="num">{formatMoney(c.gdp)}</td>
+                    <td class="num">{formatPercent(shareOfSphere(c, sphere))}</td>
+                    <td class="num">{formatPercent(c.gdpPart)}</td>
                     <td class="num">{formatCompact(c.population)}</td>
                     <td class="num">{c.military.armyBrigades.toLocaleString("es-ES")}</td>
                     <td class="num">{formatCompact(c.military.armyStrength)}</td>
@@ -811,97 +1008,6 @@
         </section>
       {/each}
     {/if}
-
-    <section class="panel">
-      <div class="panel-head">
-        <h2>Puppets y subestados</h2>
-        <span class="muted small">
-          {puppetCountries.length} puppets · {substateCountries.length} subestados
-        </span>
-      </div>
-      {#if dependencyRows.length === 0}
-        <p class="muted">No hay países puppet ni subestados en esta save.</p>
-      {:else}
-        <div class="table-wrap inner">
-          <table>
-            <thead>
-              <tr>
-                <th>País</th>
-                <th>Relación</th>
-                <th>Señor</th>
-                <th>Esfera del país</th>
-                <th>Esfera del señor</th>
-              </tr>
-            </thead>
-            <tbody>
-              {#each dependencyRows as row (`${row.kind}-${row.country.tag}`)}
-                {@const country = row.country}
-                {@const overlord = countriesByTag.get(row.overlordTag)}
-                <tr
-                  class="clickable"
-                  onclick={() => {
-                    selectedTag = country.tag;
-                    view = "countries";
-                  }}
-                >
-                  <td>
-                    <span class="tag" title={`${country.name} (${country.tag})`}>
-                      <Flag tag={country.tag} />
-                      <span>{country.name}</span>
-                      {#if country.name !== country.tag}
-                        <small class="muted code">{country.tag}</small>
-                      {/if}
-                    </span>
-                  </td>
-                  <td>
-                    <span
-                      class="badge"
-                      class:puppet={row.kind === "puppet"}
-                      class:substate={row.kind === "substate"}
-                    >
-                      {row.kindLabel}
-                    </span>
-                  </td>
-                  <td>
-                    <span class="tag" title={overlord?.name || row.overlordTag}>
-                      <Flag tag={row.overlordTag} />
-                      <span>{overlord?.name || row.overlordTag}</span>
-                      {#if overlord && overlord.name !== row.overlordTag}
-                        <small class="muted code">{row.overlordTag}</small>
-                      {/if}
-                    </span>
-                  </td>
-                  <td>
-                    {#if country.sphereLeader}
-                      <span class="tag">
-                        <Flag tag={country.sphereLeader} width={18} />
-                        <span>{countryLabel(country.sphereLeader)}</span>
-                      </span>
-                    {:else if isSphereLeader(country.tag)}
-                      <span class="badge sphere">Líder de esfera</span>
-                    {:else}
-                      <span class="muted">—</span>
-                    {/if}
-                  </td>
-                  <td>
-                    {#if overlord?.sphereLeader}
-                      <span class="tag">
-                        <Flag tag={overlord.sphereLeader} width={18} />
-                        <span>{countryLabel(overlord.sphereLeader)}</span>
-                      </span>
-                    {:else if isSphereLeader(row.overlordTag)}
-                      <span class="badge sphere">Líder de esfera</span>
-                    {:else}
-                      <span class="muted">—</span>
-                    {/if}
-                  </td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-        </div>
-      {/if}
-    </section>
   {:else if view === "countries"}
     <div class="toolbar">
       <input
@@ -1583,6 +1689,21 @@
   }
   .sphere-note {
     margin: 0;
+  }
+  .sphere-charts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 0.8rem;
+    margin-top: 0.4rem;
+  }
+  .sphere-charts > div {
+    min-width: 0;
+  }
+  .sphere-products {
+    margin-bottom: 0.3rem;
+  }
+  .sphere-panel .badges {
+    margin-top: 0;
   }
   .badge.sphere {
     background: rgba(127, 179, 213, 0.22);

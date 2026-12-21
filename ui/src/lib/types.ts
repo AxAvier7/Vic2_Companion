@@ -161,6 +161,18 @@ export interface EconomyCountry {
   substateOf: string | null;
 }
 
+/** Product output within an influence sphere. */
+export interface SphereProduct {
+  /** Internal good name (`grain`, `steel`…). */
+  name: string;
+  /** Units sold in the market by countries in the sphere. */
+  output: number;
+  /** Contribution to the sphere's GDP in pounds. */
+  gdp: number;
+  /** Share of the sphere's GDP (%). */
+  gdpPart: number;
+}
+
 /** Sphere of influence with its leader's and members' combined figures. */
 export interface InfluenceSphere {
   leader: string;
@@ -168,13 +180,22 @@ export interface InfluenceSphere {
   members: string[];
   gdp: number;
   gdpPart: number;
+  /** GDP per capita using the same scale as `EconomyCountry`. */
+  gdpPerCapita: number;
   population: number;
+  /** Sphere population as percent of total world population. */
+  populationPart: number;
   armyBrigades: number;
   /** Men in land forces (`strength * 1000 * count`). */
   armyStrength: number;
   navyShips: number;
   /** Full-strength ship equivalents. */
   navyStrength: number;
+  goldIncome: number;
+  exports: number;
+  imports: number;
+  /** Main goods produced by the sphere, sorted by GDP contribution. */
+  production: SphereProduct[];
 }
 
 export interface EconomyProduct {
