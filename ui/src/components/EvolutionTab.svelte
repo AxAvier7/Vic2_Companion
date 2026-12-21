@@ -16,6 +16,7 @@
     savePngDataUrl,
   } from "../lib/export";
   import { formatNumber } from "../lib/format";
+  import { localeTag, t } from "../lib/i18n.svelte";
   import { settings } from "../lib/settings.svelte";
   import type {
     BreakdownSeries,
@@ -65,9 +66,9 @@
   type Tone = "pos" | "neg" | "muted";
 
   const formatMetric = (n: number) =>
-    n.toLocaleString("es-ES", { maximumFractionDigits: 2 });
+    n.toLocaleString(localeTag(), { maximumFractionDigits: 2 });
   const formatRate = (n: number) => formatPercent(n * 100);
-  const formatInt = (n: number) => Math.round(n).toLocaleString("es-ES");
+  const formatInt = (n: number) => Math.round(n).toLocaleString(localeTag());
 
   function finite(v: number | null | undefined): v is number {
     return v !== null && v !== undefined && Number.isFinite(v);
@@ -97,11 +98,12 @@
     withPct = true,
   ): { text: string; tone: Tone } {
     const { first, last, count } = nonNullStats(values);
-    if (last === null) return { text: "Sin datos", tone: "muted" };
-    if (first === null || count < 2) return { text: "Primer dato", tone: "muted" };
+    if (last === null) return { text: t("evolution.card.noData"), tone: "muted" };
+    if (first === null || count < 2)
+      return { text: t("evolution.card.firstData"), tone: "muted" };
     const delta = last - first;
     if (Math.abs(delta) < 1e-12) {
-      return { text: "Sin cambios desde el inicio", tone: "muted" };
+      return { text: t("evolution.card.noChange"), tone: "muted" };
     }
     const pct =
       withPct && first !== 0 ? (delta / Math.abs(first)) * 100 : null;
@@ -111,7 +113,9 @@
         ? ` (${pct > 0 ? "+" : "−"}${formatPercent(Math.abs(pct))})`
         : "";
     return {
-      text: `${sign}${deltaFormatter(Math.abs(delta))}${pctText} desde el inicio`,
+      text: t("evolution.card.sinceStart", {
+        change: `${sign}${deltaFormatter(Math.abs(delta))}${pctText}`,
+      }),
       tone: delta > 0 ? "pos" : "neg",
     };
   }
@@ -266,9 +270,11 @@
       ? (ctx.countries.find((c) => c.tag === selectedTag) ?? null)
       : null,
   );
-  const scopeName = $derived(selectedCountry?.name || selectedTag || "Mundo");
+  const scopeName = $derived(
+    selectedCountry?.name || selectedTag || t("evolution.world"),
+  );
   const scopeTitle = $derived(
-    selectedTag ? `${scopeName} (${selectedTag})` : "Mundo",
+    selectedTag ? `${scopeName} (${selectedTag})` : t("evolution.world"),
   );
 
   interface ScopeSeries {
@@ -353,22 +359,63 @@
         tone: delta.tone,
       });
     };
-    add("PIB total", s.gdp, formatMoney, formatCompact);
-    add("PIB per cápita", s.gdpPerCapita, formatPerCapita, formatCompact);
+    add(t("evolution.metric.gdpTotal"), s.gdp, formatMoney, formatCompact);
+    add(
+      t("evolution.metric.gdpPerCapita"),
+      s.gdpPerCapita,
+      formatPerCapita,
+      formatCompact,
+    );
     if (s.gdpShare) {
-      add("Cuota del PIB mundial", s.gdpShare, formatPercent, formatPercent, false);
+      add(
+        t("evolution.metric.worldGdpShare"),
+        s.gdpShare,
+        formatPercent,
+        formatPercent,
+        false,
+      );
     }
-    add("Población", s.population, formatCompact, formatCompact);
-    add("Exportaciones", s.exports, formatMoney, formatCompact);
-    add("Importaciones", s.imports, formatMoney, formatCompact);
-    add("Ingresos de oro", s.goldIncome, formatMoney, formatCompact);
-    add("Alfabetización", s.literacy, formatRate, formatRate, false);
-    add("Militancia", s.militancy, formatMetric, formatMetric);
-    add("Conciencia", s.consciousness, formatMetric, formatMetric);
-    add("Brigadas terrestres", s.armyBrigades, formatInt, formatInt);
-    add("Fuerza militar (hombres)", s.armyStrength, formatCompact, formatCompact);
-    add("Barcos de guerra", s.navyShips, formatInt, formatInt);
-    add("Fuerza naval", s.navyStrength, formatMetric, formatMetric);
+    add(
+      t("evolution.metric.population"),
+      s.population,
+      formatCompact,
+      formatCompact,
+    );
+    add(t("evolution.metric.exports"), s.exports, formatMoney, formatCompact);
+    add(t("evolution.metric.imports"), s.imports, formatMoney, formatCompact);
+    add(
+      t("evolution.metric.goldIncome"),
+      s.goldIncome,
+      formatMoney,
+      formatCompact,
+    );
+    add(t("evolution.metric.literacy"), s.literacy, formatRate, formatRate, false);
+    add(t("evolution.metric.militancy"), s.militancy, formatMetric, formatMetric);
+    add(
+      t("evolution.metric.consciousness"),
+      s.consciousness,
+      formatMetric,
+      formatMetric,
+    );
+    add(
+      t("evolution.metric.armyBrigades"),
+      s.armyBrigades,
+      formatInt,
+      formatInt,
+    );
+    add(
+      t("evolution.metric.armyStrength"),
+      s.armyStrength,
+      formatCompact,
+      formatCompact,
+    );
+    add(t("evolution.metric.warships"), s.navyShips, formatInt, formatInt);
+    add(
+      t("evolution.metric.navalStrength"),
+      s.navyStrength,
+      formatMetric,
+      formatMetric,
+    );
     return out;
   });
 
@@ -391,8 +438,7 @@
     (scope?.literacy ?? []).map((v) => (finite(v) ? v * 100 : null)),
   );
 
-  const noEvolutionText =
-    "Sin datos para estas fechas: los snapshots antiguos no incluyen sociedad o fuerzas armadas. Vuelve a analizar o escanea la carpeta para actualizarlos.";
+  const noEvolutionText = $derived(t("evolution.noEvolutionText"));
 
   const gdpSeries = $derived(
     scope
@@ -406,59 +452,125 @@
   );
   const shareSeries = $derived(
     scope?.gdpShare
-      ? [{ label: "Cuota mundial", color: PALETTE[3], values: scope.gdpShare }]
+      ? [
+          {
+            label: t("evolution.metric.worldShareShort"),
+            color: PALETTE[3],
+            values: scope.gdpShare,
+          },
+        ]
       : [],
   );
   const tradeSeries = $derived(
     scope
       ? [
-          { label: "Exportaciones", color: PALETTE[1], values: scope.exports },
-          { label: "Importaciones", color: PALETTE[2], values: scope.imports },
+          {
+            label: t("evolution.metric.exports"),
+            color: PALETTE[1],
+            values: scope.exports,
+          },
+          {
+            label: t("evolution.metric.imports"),
+            color: PALETTE[2],
+            values: scope.imports,
+          },
         ]
       : [],
   );
   const goldSeries = $derived(
     scope
-      ? [{ label: "Ingresos de oro", color: PALETTE[0], values: scope.goldIncome }]
+      ? [
+          {
+            label: t("evolution.metric.goldIncome"),
+            color: PALETTE[0],
+            values: scope.goldIncome,
+          },
+        ]
       : [],
   );
   const populationSeries = $derived(
     scope
-      ? [{ label: "Población", color: PALETTE[0], values: scope.population }]
+      ? [
+          {
+            label: t("evolution.metric.population"),
+            color: PALETTE[0],
+            values: scope.population,
+          },
+        ]
       : [],
   );
   const growthSeries = $derived([
-    { label: "Crecimiento", color: PALETTE[4], values: populationGrowth },
+    {
+      label: t("evolution.metric.growth"),
+      color: PALETTE[4],
+      values: populationGrowth,
+    },
   ]);
   const literacySeries = $derived([
-    { label: "Alfabetización", color: PALETTE[3], values: literacyPercent },
+    {
+      label: t("evolution.metric.literacy"),
+      color: PALETTE[3],
+      values: literacyPercent,
+    },
   ]);
   const societySeries = $derived(
     scope
       ? [
-          { label: "Militancia", color: PALETTE[2], values: scope.militancy },
-          { label: "Conciencia", color: PALETTE[1], values: scope.consciousness },
+          {
+            label: t("evolution.metric.militancy"),
+            color: PALETTE[2],
+            values: scope.militancy,
+          },
+          {
+            label: t("evolution.metric.consciousness"),
+            color: PALETTE[1],
+            values: scope.consciousness,
+          },
         ]
       : [],
   );
   const armyBrigadesSeries = $derived(
     scope
-      ? [{ label: "Brigadas", color: PALETTE[0], values: scope.armyBrigades }]
+      ? [
+          {
+            label: t("evolution.metric.brigades"),
+            color: PALETTE[0],
+            values: scope.armyBrigades,
+          },
+        ]
       : [],
   );
   const armyStrengthSeries = $derived(
     scope
-      ? [{ label: "Fuerza militar", color: PALETTE[2], values: scope.armyStrength }]
+      ? [
+          {
+            label: t("evolution.metric.armyStrength"),
+            color: PALETTE[2],
+            values: scope.armyStrength,
+          },
+        ]
       : [],
   );
   const navyShipsSeries = $derived(
     scope
-      ? [{ label: "Barcos", color: PALETTE[1], values: scope.navyShips }]
+      ? [
+          {
+            label: t("evolution.metric.ships"),
+            color: PALETTE[1],
+            values: scope.navyShips,
+          },
+        ]
       : [],
   );
   const navyStrengthSeries = $derived(
     scope
-      ? [{ label: "Fuerza naval", color: PALETTE[3], values: scope.navyStrength }]
+      ? [
+          {
+            label: t("evolution.metric.navalStrength"),
+            color: PALETTE[3],
+            values: scope.navyStrength,
+          },
+        ]
       : [],
   );
 
@@ -499,7 +611,10 @@
           name,
           value,
           valueText: formatMoney(value),
-          secondary: share !== null ? `${formatPercent(share)} mundial` : "",
+          secondary:
+            share !== null
+              ? t("evolution.shareWorld", { share: formatPercent(share) })
+              : "",
         });
       } else if (metric === "population") {
         const value = country.population[index];
@@ -509,8 +624,11 @@
           tag: country.tag,
           name,
           value,
-          valueText: `${formatCompact(value)} hab.`,
-          secondary: share !== null ? `${formatPercent(share)} mundial` : "",
+          valueText: t("evolution.peopleValue", { value: formatCompact(value) }),
+          secondary:
+            share !== null
+              ? t("evolution.shareWorld", { share: formatPercent(share) })
+              : "",
         });
       } else if (metric === "army") {
         const value = country.armyStrength[index];
@@ -520,8 +638,10 @@
           tag: country.tag,
           name,
           value,
-          valueText: `${formatCompact(value)} hombres`,
-          secondary: finite(brigades) ? `${formatInt(brigades)} brigadas` : "",
+          valueText: t("evolution.menValue", { value: formatCompact(value) }),
+          secondary: finite(brigades)
+            ? t("evolution.brigadesValue", { n: formatInt(brigades) })
+            : "",
         });
       } else {
         const value = country.navyStrength[index];
@@ -531,12 +651,18 @@
           tag: country.tag,
           name,
           value,
-          valueText: `${formatMetric(value)} fuerza`,
-          secondary: finite(ships) ? `${formatInt(ships)} barcos` : "",
+          valueText: t("evolution.strengthValue", {
+            value: formatMetric(value),
+          }),
+          secondary: finite(ships)
+            ? t("evolution.shipsValue", { n: formatInt(ships) })
+            : "",
         });
       }
     }
-    rows.sort((a, b) => b.value - a.value || a.name.localeCompare(b.name));
+    rows.sort(
+      (a, b) => b.value - a.value || a.name.localeCompare(b.name, localeTag()),
+    );
     return rows.slice(0, 12);
   }
 
@@ -546,22 +672,27 @@
   const navyRanking = $derived(buildRanking("navy"));
 
   const rankings = $derived<RankingDef[]>([
-    { key: "gdp", title: "PIB", rows: gdpRanking, formatter: formatMoney },
+    {
+      key: "gdp",
+      title: t("evolution.metric.gdp"),
+      rows: gdpRanking,
+      formatter: formatMoney,
+    },
     {
       key: "population",
-      title: "Población",
+      title: t("evolution.metric.population"),
       rows: populationRanking,
       formatter: formatCompact,
     },
     {
       key: "army",
-      title: "Fuerza militar",
+      title: t("evolution.metric.armyStrength"),
       rows: armyRanking,
       formatter: formatCompact,
     },
     {
       key: "navy",
-      title: "Fuerza naval",
+      title: t("evolution.metric.navalStrength"),
       rows: navyRanking,
       formatter: formatCompact,
     },
@@ -616,9 +747,9 @@
     const restValue = total - shown;
     if (restCount > 0 && restValue > 0) {
       items.push({
-        label: `Resto del mundo (${restCount})`,
+        label: t("evolution.ranking.restOfWorld", { n: restCount }),
         value: restValue,
-        detail: "otros países",
+        detail: t("evolution.ranking.otherCountries"),
         color: "#6b7280",
       });
     }
@@ -633,7 +764,7 @@
       `${rank.title} · ${latestDate}`,
     );
     if (!dataUrl) {
-      rankPngError = "La gráfica aún no está lista.";
+      rankPngError = t("evolution.png.notReady");
       return;
     }
     rankPngBusy = rank.key;
@@ -641,11 +772,11 @@
       const path = await pickExportPath(
         exportFileName(`vic2-evolucion-ranking-${rank.key}`, latestDate || "timeline", "png"),
         "png",
-        "Imagen PNG",
+        t("evolution.png.filter"),
       );
       if (!path) return;
       const result = await savePngDataUrl(dataUrl, path);
-      rankPngMsg = `PNG exportado: ${result.path}`;
+      rankPngMsg = t("evolution.png.done", { path: result.path });
     } catch (e) {
       rankPngError = String(e);
     } finally {
@@ -660,26 +791,43 @@
   }
 
   const exportOptions = $derived.by((): ExportOption[] => {
-    const scopeLabel = selectedTag ? ` (${selectedTag})` : " (mundo)";
+    const scopeLabel = selectedTag
+      ? ` (${selectedTag})`
+      : t("evolution.export.scopeWorld");
     return [
-      { kind: "evolution-json", label: "JSON completo", ext: "json", filter: "JSON" },
-      { kind: "evolution-world-csv", label: "CSV mundo", ext: "csv", filter: "CSV" },
-      { kind: "evolution-countries-csv", label: "CSV países", ext: "csv", filter: "CSV" },
+      {
+        kind: "evolution-json",
+        label: t("evolution.export.fullJson"),
+        ext: "json",
+        filter: "JSON",
+      },
+      {
+        kind: "evolution-world-csv",
+        label: t("evolution.export.worldCsv"),
+        ext: "csv",
+        filter: "CSV",
+      },
+      {
+        kind: "evolution-countries-csv",
+        label: t("evolution.export.countriesCsv"),
+        ext: "csv",
+        filter: "CSV",
+      },
       {
         kind: "evolution-cultures-csv",
-        label: `CSV culturas${scopeLabel}`,
+        label: t("evolution.export.culturesCsv", { scope: scopeLabel }),
         ext: "csv",
         filter: "CSV",
       },
       {
         kind: "evolution-religions-csv",
-        label: `CSV religiones${scopeLabel}`,
+        label: t("evolution.export.religionsCsv", { scope: scopeLabel }),
         ext: "csv",
         filter: "CSV",
       },
       {
         kind: "evolution-pop-types-csv",
-        label: `CSV tipos POP${scopeLabel}`,
+        label: t("evolution.export.popTypesCsv", { scope: scopeLabel }),
         ext: "csv",
         filter: "CSV",
       },
@@ -720,15 +868,21 @@
     const campaigns = [...new Set(selectedCandidates.map((c) => c.saveMod ?? ""))];
     const parts: string[] = [];
     if (players.length > 1) {
-      parts.push(`países/partidas distintos (${players.join(", ")})`);
+      parts.push(
+        t("evolution.select.differentPlayers", { list: players.join(", ") }),
+      );
     }
     if (campaigns.length > 1) {
       parts.push(
-        `mods de partida distintos (${campaigns.map((m) => m || "vanilla").join(", ")})`,
+        t("evolution.select.differentMods", {
+          list: campaigns.map((m) => m || "vanilla").join(", "),
+        }),
       );
     }
     return parts.length > 0
-      ? `Atención: has marcado saves de ${parts.join(" y ")}. Se combinarán en la misma línea temporal; deja marcados solo los de una partida si quieres una evolución limpia.`
+      ? t("evolution.select.warning", {
+          parts: parts.join(t("evolution.select.and")),
+        })
       : "";
   });
 
@@ -856,21 +1010,23 @@
       .map((p) => p.trim())
       .filter(Boolean)
       .map((p) => p.split(/[\\/]/).pop() || p);
-    const gameText = game ? game.split(/[\\/]/).pop() || game : "automática";
-    const modText = mods.length > 0 ? mods.join(", ") : "ninguno";
-    return `Configuración activa de Ajustes · Juego: ${gameText} · Mods: ${modText}`;
+    const gameText = game
+      ? game.split(/[\\/]/).pop() || game
+      : t("evolution.config.automatic");
+    const modText = mods.length > 0 ? mods.join(", ") : t("evolution.config.none");
+    return t("evolution.config.summary", { game: gameText, mods: modText });
   });
 
   function statusLabel(status: string): string {
     switch (status) {
       case "created":
-        return "nuevo";
+        return t("evolution.status.created");
       case "updated":
-        return "actualizado";
+        return t("evolution.status.updated");
       case "unchanged":
-        return "sin cambios";
+        return t("evolution.status.unchanged");
       case "error":
-        return "error";
+        return t("evolution.status.error");
       default:
         return status;
     }
@@ -909,7 +1065,7 @@
     if (!tag) {
       breakdown = {
         tag: "WORLD",
-        name: "Mundo",
+        name: t("evolution.world"),
         population: context.world.population,
         popTypes: context.world.populationByType,
         cultures: context.world.cultures,
@@ -975,14 +1131,14 @@
       lineagePickQuery = { ...lineagePickQuery, [snapshotId]: "" };
       lineagePickTag = { ...lineagePickTag, [snapshotId]: "" };
       const snap = result.view.snapshots.find((s) => s.snapshotId === snapshotId);
-      const date = snap?.gameDate ?? "la save";
+      const date = snap?.gameDate ?? t("evolution.lineage.theSave");
       lineageNotice = predecessorTag
-        ? `Predecesor ${predecessorTag} asignado en ${date}.${
+        ? `${t("evolution.lineage.assigned", { tag: predecessorTag, date })}${
             result.applied > 0
-              ? ` Aplicado automáticamente en ${result.applied} save(s) más con ese tag.`
+              ? t("evolution.lineage.appliedMore", { n: result.applied })
               : ""
           }`
-        : `Predecesor quitado en ${date}.`;
+        : t("evolution.lineage.removed", { date });
       if (onHistoryChanged) onHistoryChanged();
       else await loadEvolution();
     } catch (e) {
@@ -994,14 +1150,15 @@
 
   async function clearLineage(anchorTag: string) {
     if (!desktop || lineageBusy) return;
-    if (!window.confirm(`¿Quitar todos los predecesores del linaje ${anchorTag}?`)) return;
+    if (!window.confirm(t("evolution.lineage.clearConfirm", { tag: anchorTag })))
+      return;
     lineageBusy = "all";
     lineageError = "";
     lineageNotice = "";
     try {
       const result = await invoke<LineageView>("lineage_clear", { anchorTag });
       lineage = result;
-      lineageNotice = `Linaje de ${anchorTag} sin predecesores.`;
+      lineageNotice = t("evolution.lineage.cleared", { tag: anchorTag });
       if (onHistoryChanged) onHistoryChanged();
       else await loadEvolution();
     } catch (e) {
@@ -1025,7 +1182,7 @@
       const picked = await open({
         directory: true,
         multiple: false,
-        title: "Elegir carpeta con saves de Victoria II (.v2)",
+        title: t("evolution.scan.pickFolderTitle"),
       });
       if (typeof picked === "string" && picked.trim()) {
         scanFolder = picked;
@@ -1038,12 +1195,12 @@
 
   async function loadFolderSaves() {
     if (!isTauri()) {
-      scanError = "El escaneo de carpetas solo está disponible en la app de escritorio.";
+      scanError = t("evolution.scan.desktopOnly");
       return;
     }
     const folder = scanFolder.trim();
     if (!folder) {
-      scanError = "Elige una carpeta que contenga archivos .v2.";
+      scanError = t("evolution.scan.chooseFolder");
       return;
     }
     scanError = "";
@@ -1077,12 +1234,12 @@
 
   async function analyzeSelectedSaves() {
     if (!isTauri()) {
-      scanError = "El escaneo de carpetas solo está disponible en la app de escritorio.";
+      scanError = t("evolution.scan.desktopOnly");
       return;
     }
     const paths = selectedCandidates.map((c) => c.path);
     if (paths.length === 0) {
-      scanError = "Marca al menos un save (.v2) de la lista para analizar.";
+      scanError = t("evolution.scan.selectAtLeastOne");
       return;
     }
     scanError = "";
@@ -1097,7 +1254,13 @@
         config,
       });
       scanReport = report;
-      notice = `Análisis completado: ${report.files} save(s) seleccionados · ${report.created} nuevos · ${report.updated} actualizados · ${report.unchanged} sin cambios · ${report.failed} errores.`;
+      notice = t("evolution.scan.completed", {
+        files: report.files,
+        created: report.created,
+        updated: report.updated,
+        unchanged: report.unchanged,
+        failed: report.failed,
+      });
       // Refresh the listing so "en historial" badges reflect the new snapshots,
       // keeping the user's selection and the per-file result visible.
       try {
@@ -1139,7 +1302,10 @@
       const path = await pickExportPath(name, option.ext, option.filter);
       if (!path) return;
       const result = await exportEvolutionFile(option.kind, tag, path);
-      exportMessage = `Exportado ${result.path} (${formatBytes(result.bytes)})`;
+      exportMessage = t("export.done", {
+        path: result.path,
+        size: formatBytes(result.bytes),
+      });
     } catch (e) {
       exportError = String(e);
     } finally {
@@ -1157,7 +1323,7 @@
     pngError = "";
     const dataUrl = chart?.pngDataUrl(title);
     if (!dataUrl) {
-      pngError = "La gráfica aún no está lista.";
+      pngError = t("evolution.png.notReady");
       return;
     }
     pngBusy = key;
@@ -1165,11 +1331,11 @@
       const path = await pickExportPath(
         exportFileName(prefix, latestDate || "timeline", "png"),
         "png",
-        "Imagen PNG",
+        t("evolution.png.filter"),
       );
       if (!path) return;
       const result = await savePngDataUrl(dataUrl, path);
-      pngMessage = `PNG exportado: ${result.path}`;
+      pngMessage = t("evolution.png.done", { path: result.path });
     } catch (e) {
       pngError = String(e);
     } finally {
@@ -1238,11 +1404,8 @@
 <div class="evolution">
   <div class="head-row">
     <div>
-      <h2>Evolución</h2>
-      <p class="muted small">
-        Series temporales por fecha de juego construidas con los snapshots del historial: economía,
-        población, culturas y etnias, religiones, ejército y marina, por país y para el mundo.
-      </p>
+      <h2>{t("evolution.title")}</h2>
+      <p class="muted small">{t("evolution.intro")}</p>
     </div>
     <div class="head-actions">
       <button
@@ -1250,30 +1413,23 @@
         onclick={() => void loadEvolution()}
         disabled={loading || !desktop}
       >
-        {loading ? "Cargando…" : "Actualizar"}
+        {loading ? t("evolution.loading") : t("evolution.refresh")}
       </button>
     </div>
   </div>
 
   {#if !desktop}
     <div class="empty-panel panel">
-      <p class="muted">
-        La evolución, el análisis de carpetas de saves y la exportación están disponibles en la app
-        de escritorio (Tauri).
-      </p>
+      <p class="muted">{t("evolution.desktopOnly")}</p>
     </div>
   {:else}
     <section class="panel scan-panel">
       <div class="panel-head">
-        <h3>Analizar carpeta de saves</h3>
-        <span class="muted small">elige qué saves .v2 incluir en el historial</span>
+        <h3>{t("evolution.scan.title")}</h3>
+        <span class="muted small">{t("evolution.scan.subtitle")}</span>
       </div>
       <p class="muted small">
-        Lista los archivos <code>.v2</code> que haya directamente en la carpeta con su fecha de
-        juego, país y mods, y marca solo los saves de la partida que quieras incluir. Pulsa
-        <strong>Shift+clic</strong> o arrastra el ratón sobre la lista para seleccionar varias saves
-        a la vez. Los seleccionados se analizan y registran como snapshots ordenados por fecha de
-        juego; un error en un archivo no detiene el resto.
+        {t("evolution.scan.descriptionBefore")}<code>.v2</code>{t("evolution.scan.descriptionMiddle")}<strong>{t("evolution.scan.shiftClick")}</strong>{t("evolution.scan.descriptionAfter")}
       </p>
       <div class="scan-row">
         <input
@@ -1281,7 +1437,7 @@
           placeholder="C:\...\Documents\Paradox Interactive\Victoria II\save games"
           bind:value={scanFolder}
           disabled={scanning || listing}
-          aria-label="Carpeta de saves a analizar"
+          aria-label={t("evolution.scan.folderAria")}
           onkeydown={(e) => {
             if (e.key === "Enter") void loadFolderSaves();
           }}
@@ -1290,7 +1446,7 @@
           class="secondary"
           onclick={() => void pickScanFolder()}
           disabled={scanning || listing}
-          title="Elegir carpeta"
+          title={t("evolution.scan.pickFolder")}
         >
           …
         </button>
@@ -1299,14 +1455,16 @@
           onclick={() => void loadFolderSaves()}
           disabled={scanning || listing || !scanFolder.trim()}
         >
-          {listing ? "Listando…" : "Listar saves"}
+          {listing ? t("evolution.scan.listing") : t("evolution.scan.listSaves")}
         </button>
         <button
           class="primary"
           onclick={() => void analyzeSelectedSaves()}
           disabled={scanning || listing || selectedCount === 0}
         >
-          {scanning ? "Analizando…" : `Analizar seleccionados (${selectedCount})`}
+          {scanning
+            ? t("evolution.scan.analysing")
+            : t("evolution.scan.analyseSelected", { n: selectedCount })}
         </button>
       </div>
       <p class="muted small config-note">{configSummary}</p>
@@ -1314,14 +1472,20 @@
         <p class="banner error">{scanError}</p>
       {/if}
       {#if listing}
-        <p class="scan-progress"><span class="dot"></span> Leyendo cabeceras de los saves…</p>
+        <p class="scan-progress">
+          <span class="dot"></span> {t("evolution.scan.readingHeaders")}
+        </p>
       {/if}
       {#if folderListing}
         <div class="candidate-box">
           <div class="candidate-summary">
             <span class="muted small">
-              {folderListing.files} archivo(s) .v2 · {eligibleCandidates.length} legibles ·
-              {recordedCount} ya en el historial · {selectedCount} seleccionado(s)
+              {t("evolution.scan.candidatesSummary", {
+                files: folderListing.files,
+                readable: eligibleCandidates.length,
+                recorded: recordedCount,
+                selected: selectedCount,
+              })}
             </span>
             <div class="candidate-actions">
               <button
@@ -1329,29 +1493,29 @@
                 onclick={() => selectCandidates(() => true)}
                 disabled={scanning || eligibleCandidates.length === 0}
               >
-                Seleccionar todos
+                {t("evolution.scan.selectAll")}
               </button>
               <button
                 class="secondary tiny"
                 onclick={() => selectCandidates((c) => !c.recorded)}
                 disabled={scanning || eligibleCandidates.length === 0}
-                title="Marca solo los saves que aún no tienen un snapshot actualizado"
+                title={t("evolution.scan.onlyPendingTitle")}
               >
-                Solo pendientes
+                {t("evolution.scan.onlyPending")}
               </button>
               <button
                 class="secondary tiny"
                 onclick={() => selectCandidates(() => false)}
                 disabled={scanning || selectedCount === 0}
               >
-                Ninguno
+                {t("evolution.scan.selectNone")}
               </button>
               <input
                 type="search"
                 class="candidate-filter"
-                placeholder="Filtrar por archivo, fecha, país o mod…"
+                placeholder={t("evolution.scan.filterPlaceholder")}
                 bind:value={saveQuery}
-                aria-label="Filtrar saves de la carpeta"
+                aria-label={t("evolution.scan.filterAria")}
               />
             </div>
           </div>
@@ -1363,7 +1527,7 @@
             bind:this={candidateListEl}
             role="listbox"
             aria-multiselectable="true"
-            aria-label="Saves de la carpeta"
+            aria-label={t("evolution.scan.listAria")}
           >
             {#each filteredCandidates as c, index (c.path)}
               <li
@@ -1387,13 +1551,16 @@
                     type="checkbox"
                     checked={selectedPaths[c.path] === true}
                     disabled={scanning || !!c.error}
-                    aria-label={`Incluir ${c.fileName}`}
+                    aria-label={t("evolution.scan.includeFile", { file: c.fileName })}
                   />
                   <span class="file">{c.fileName}</span>
                 </span>
-                <span class="cand-date">{c.gameDate || "sin fecha"}</span>
+                <span class="cand-date">{c.gameDate || t("evolution.noDate")}</span>
                 {#if c.player || c.playerName}
-                  <span class="cand-player" title={`País jugado: ${c.player}`}>
+                  <span
+                    class="cand-player"
+                    title={t("evolution.scan.playedCountry", { tag: c.player })}
+                  >
                     {#if c.player}
                       <Flag tag={c.player} width={16} />
                     {/if}
@@ -1404,20 +1571,24 @@
                   </span>
                 {/if}
                 {#if c.recorded}
-                  <span class="badge recorded">en historial</span>
+                  <span class="badge recorded">{t("evolution.scan.inHistory")}</span>
                 {:else if !c.error}
-                  <span class="badge pending">pendiente</span>
+                  <span class="badge pending">{t("evolution.scan.pending")}</span>
                 {/if}
                 {#if c.mods.length > 0}
                   <span class="cand-meta muted" title={c.mods.join(", ")}>
-                    mods: {c.mods.join(", ")}
+                    {t("evolution.scan.modsInline", { list: c.mods.join(", ") })}
                   </span>
                 {/if}
                 {#if c.saveMod}
-                  <span class="cand-meta muted">partida: {c.saveMod}</span>
+                  <span class="cand-meta muted">
+                    {t("evolution.scan.campaignInline", { mod: c.saveMod })}
+                  </span>
                 {/if}
                 {#if c.startDate}
-                  <span class="cand-meta muted">inicio {c.startDate}</span>
+                  <span class="cand-meta muted">
+                    {t("evolution.scan.startInline", { date: c.startDate })}
+                  </span>
                 {/if}
                 {#if c.error}
                   <span class="candidate-error">{c.error}</span>
@@ -1426,26 +1597,34 @@
             {:else}
               <li class="candidate muted small">
                 {saveQuery.trim()
-                  ? "Ningún save coincide con el filtro."
-                  : "No se encontraron archivos .v2 en esta carpeta."}
+                  ? t("evolution.scan.noMatch")
+                  : t("evolution.scan.noFiles")}
               </li>
             {/each}
           </ul>
         </div>
       {/if}
       {#if scanning && scanOutcomes.length === 0}
-        <p class="scan-progress"><span class="dot"></span> Analizando los saves seleccionados…</p>
+        <p class="scan-progress">
+          <span class="dot"></span> {t("evolution.scan.analysingSelected")}
+        </p>
       {/if}
       {#if scanOutcomes.length > 0}
         <div class="scan-results">
           {#if scanning}
             <p class="scan-progress">
-              <span class="dot"></span> Procesados {scanOutcomes.length} archivos…
+              <span class="dot"></span>
+              {t("evolution.scan.processedFiles", { n: scanOutcomes.length })}
             </p>
           {:else if scanReport}
             <p class="muted small">
-              {scanReport.files} archivos · {scanReport.created} nuevos · {scanReport.updated}
-              actualizados · {scanReport.unchanged} sin cambios · {scanReport.failed} errores
+              {t("evolution.scan.summary", {
+                files: scanReport.files,
+                created: scanReport.created,
+                updated: scanReport.updated,
+                unchanged: scanReport.unchanged,
+                failed: scanReport.failed,
+              })}
             </p>
           {/if}
           <ul class="outcome-list">
@@ -1478,20 +1657,15 @@
 
     {#if loading && !ctx}
       <div class="empty-panel panel">
-        <p class="muted">Cargando la evolución del historial…</p>
+        <p class="muted">{t("evolution.loadingEvolution")}</p>
       </div>
     {:else if ctx && ctx.points.length === 0}
       <div class="empty-panel panel">
-        <h3>Sin snapshots con economía en el historial</h3>
-        <p class="muted small">
-          Carga saves con la app o pulsa «Listar saves» y analiza los seleccionados para poblar la
-          línea temporal. Cada fecha de juego con análisis económico se convierte en un punto de
-          las series.
-        </p>
+        <h3>{t("evolution.empty.title")}</h3>
+        <p class="muted small">{t("evolution.empty.body")}</p>
         {#if ctx.skippedSnapshots > 0}
           <p class="muted small">
-            {ctx.skippedSnapshots} snapshot(s) del historial no tienen análisis económico y se han
-            omitido.
+            {t("evolution.empty.skipped", { n: ctx.skippedSnapshots })}
           </p>
         {/if}
       </div>
@@ -1499,30 +1673,34 @@
       <section class="panel selector-panel">
         <div class="selector-row">
           <div class="scope-select">
-            <span class="muted small">Ámbito</span>
+            <span class="muted small">{t("evolution.scope.label")}</span>
             <div class="scope-inputs">
               <input
                 type="search"
                 class="country-search"
-                placeholder="Buscar país, tag o alias…"
+                placeholder={t("evolution.scope.searchPlaceholder")}
                 bind:value={countryQuery}
-                aria-label="Buscar país en la evolución"
+                aria-label={t("evolution.scope.searchAria")}
               />
-              <select bind:value={selectedTag} aria-label="Ámbito de la evolución">
-                <option value="">Mundo (todos los países)</option>
+              <select bind:value={selectedTag} aria-label={t("evolution.scope.selectAria")}>
+                <option value="">{t("evolution.scope.worldOption")}</option>
                 {#if playerCountry}
                   <option value={playerCountry.tag}>
                     {playerCountry.name || playerCountry.tag} ({playerCountry.tag}){previousTagsFor(
                       playerCountry,
                     ).length
-                      ? ` · antes ${previousTagsFor(playerCountry).join(", ")}`
-                      : ""} · país del jugador
+                      ? ` · ${t("evolution.scope.beforeBadge", {
+                          tags: previousTagsFor(playerCountry).join(", "),
+                        })}`
+                      : ""}{t("evolution.scope.playerCountrySuffix")}
                   </option>
                 {/if}
                 {#each filteredCountries as c (c.tag)}
                   <option value={c.tag}>
                     {c.name || c.tag} ({c.tag}){previousTagsFor(c).length
-                      ? ` · antes ${previousTagsFor(c).join(", ")}`
+                      ? ` · ${t("evolution.scope.beforeBadge", {
+                          tags: previousTagsFor(c).join(", "),
+                        })}`
                       : ""}
                   </option>
                 {/each}
@@ -1530,7 +1708,7 @@
             </div>
             {#if countrySearchEmpty}
               <span class="muted small search-hint">
-                Sin coincidencias por nombre, tag o alias; el país del jugador sigue disponible.
+                {t("evolution.scope.searchEmpty")}
               </span>
             {/if}
           </div>
@@ -1541,14 +1719,16 @@
               <span class="muted small">{selectedTag}</span>
               {#if previousTagsFor(selectedCountry).length > 0}
                 <span class="badge lineage-badge">
-                  antes {previousTagsFor(selectedCountry).join(", ")}
+                  {t("evolution.scope.beforeBadge", {
+                    tags: previousTagsFor(selectedCountry).join(", "),
+                  })}
                 </span>
               {/if}
             </span>
           {:else}
             <span class="selected-country">
-              <strong>Mundo</strong>
-              <span class="muted small">todos los países</span>
+              <strong>{t("evolution.world")}</strong>
+              <span class="muted small">{t("evolution.scope.allCountries")}</span>
             </span>
           {/if}
           <div class="export-menu">
@@ -1558,9 +1738,9 @@
               disabled={exportBusy !== ""}
               aria-haspopup="menu"
               aria-expanded={exportOpen}
-              title="Exportar la evolución a JSON o CSV"
+              title={t("evolution.export.title")}
             >
-              {exportBusy ? "Exportando…" : "Exportar ▾"}
+              {exportBusy ? t("export.exporting") : t("export.button")}
             </button>
             {#if exportOpen}
               <div class="menu" role="menu">
@@ -1575,12 +1755,17 @@
           </div>
         </div>
         <p class="muted small meta">
-          {ctx.points.length} fecha(s) de juego ({ctx.points[0].gameDate} → {ctx.points[
-            ctx.points.length - 1
-          ].gameDate}) · {ctx.countries.length} países con datos
+          {t("evolution.meta.dates", {
+            n: ctx.points.length,
+            from: ctx.points[0].gameDate,
+            to: ctx.points[ctx.points.length - 1].gameDate,
+          })} · {t("evolution.meta.countriesWithData", { n: ctx.countries.length })}
           {#if latestPoint}
-            · último snapshot: {latestPoint.playerName || latestPoint.player} ({latestPoint.playerEffective || latestPoint.player}){latestPoint.mods.length > 0
-              ? ` · mods: ${latestPoint.mods.join(", ")}`
+            · {t("evolution.meta.lastSnapshot", {
+              name: latestPoint.playerName || latestPoint.player,
+              tag: latestPoint.playerEffective || latestPoint.player,
+            })}{latestPoint.mods.length > 0
+              ? ` · ${t("evolution.meta.mods", { mods: latestPoint.mods.join(", ") })}`
               : ""}
           {/if}
         </p>
@@ -1592,10 +1777,10 @@
         {#if ctx.skippedSnapshots > 0 || ctx.mergedDuplicates > 0}
           <p class="muted small">
             {#if ctx.skippedSnapshots > 0}
-              {ctx.skippedSnapshots} snapshot(s) sin economía omitidos.
+              {t("evolution.meta.skipped", { n: ctx.skippedSnapshots })}
             {/if}
             {#if ctx.mergedDuplicates > 0}
-              {ctx.mergedDuplicates} snapshot(s) duplicados en la misma fecha combinados.
+              {t("evolution.meta.merged", { n: ctx.mergedDuplicates })}
             {/if}
           </p>
         {/if}
@@ -1610,10 +1795,12 @@
               onclick={() => (lineageOpen = !lineageOpen)}
               aria-expanded={lineageOpen}
               aria-controls="lineage-panel-body"
-              title={lineageOpen ? "Plegar el panel de linaje" : "Desplegar el panel de linaje"}
+              title={lineageOpen
+                ? t("evolution.lineage.collapse")
+                : t("evolution.lineage.expand")}
             >
               <span class="caret" aria-hidden="true">{lineageOpen ? "▾" : "▸"}</span>
-              <span>Linaje y predecesores por save</span>
+              <span>{t("evolution.lineage.title")}</span>
             </button>
             <div class="lineage-head-actions">
               <button
@@ -1621,32 +1808,39 @@
                 onclick={() => void loadLineage(lineage?.anchorTag || lineageAnchor)}
                 disabled={lineageLoading || lineageBusy !== ""}
               >
-                {lineageLoading ? "Cargando…" : "Actualizar linaje"}
+                {lineageLoading
+                  ? t("evolution.loading")
+                  : t("evolution.lineage.refresh")}
               </button>
               {#if lineage?.hasLinks}
                 <button
                   class="secondary tiny danger"
                   onclick={() => void clearLineage(activeLineageAnchor)}
                   disabled={lineageBusy !== ""}
-                  title="Quitar todos los predecesores de este linaje"
+                  title={t("evolution.lineage.clearTitle")}
                 >
-                  Quitar todo el linaje
+                  {t("evolution.lineage.clearAll")}
                 </button>
               {/if}
             </div>
           </div>
           <p class="muted small lineage-summary">
             {#if lineage}
-              País ancla: <strong>{lineage.anchorName}</strong>
+              {t("evolution.lineage.anchorCountry")}
+              <strong>{lineage.anchorName}</strong>
               (<code>{lineage.anchorTag}</code>)
               {#if lineage.previousTags.length > 0}
-                · predecesores usados: {lineage.previousTags.join(", ")}
+                {t("evolution.lineage.usedPredecessors", {
+                  tags: lineage.previousTags.join(", "),
+                })}
               {/if}
               {#if lineage.anchorAliases.length > 0}
-                · nombres históricos: {lineage.anchorAliases.join(", ")}
+                {t("evolution.lineage.historicalNames", {
+                  names: lineage.anchorAliases.join(", "),
+                })}
               {/if}
             {:else}
-              Ancla de linaje: {lineageAnchor || "—"}
+              {t("evolution.lineage.anchorFallback", { anchor: lineageAnchor || "—" })}
             {/if}
           </p>
           {#if lineageError}
@@ -1658,14 +1852,7 @@
           {#if lineageOpen}
             <div id="lineage-panel-body" class="lineage-body">
               <p class="muted small">
-                Asigna como máximo un país con etiqueta distinta por save para representar a este
-                país en fechas anteriores. Las sugerencias son solo propuestas con su motivo: no se
-                aplican solas y puedes elegir cualquier otro país presente en esa save. Al asignar
-                un predecesor, su tag se aplica automáticamente en las demás saves anteriores o
-                posteriores donde exista ese tag y falte el actual, sin reemplazar otro predecesor
-                explícito ni saltarse conflictos. Si el tag actual ya existe en una save, esa save
-                no admite predecesor y se cuenta a sí misma (cualquier vínculo guardado ahí se
-                ignora).
+                {t("evolution.lineage.description")}
               </p>
               {#if lineage && lineage.warnings.length > 0}
                 <div class="lineage-warnings">
@@ -1675,37 +1862,48 @@
                 </div>
               {/if}
               {#if lineageLoading && !lineage}
-                <p class="muted small">Cargando países y sugerencias por save…</p>
+                <p class="muted small">{t("evolution.lineage.loading")}</p>
               {:else if lineage}
                 <ul class="lineage-list">
                   {#each lineage.snapshots as snap (snap.snapshotId)}
                     <li class="lineage-item" class:has-link={!!snap.assignedPredecessor}>
                       <div class="lineage-line">
-                        <strong>{snap.gameDate || "sin fecha"}</strong>
+                        <strong>{snap.gameDate || t("evolution.noDate")}</strong>
                         <span class="muted small">
-                          jugador: {snap.playerName || snap.player} ({snap.player})
+                          {t("evolution.lineage.playerLine", {
+                            name: snap.playerName || snap.player,
+                            tag: snap.player,
+                          })}
                         </span>
                         {#if snap.assignedPredecessor}
                           <span class="badge lineage-badge">
-                            predecesor: {lineageCountryName(snap, snap.assignedPredecessor)} ({snap
-                              .assignedPredecessor})
+                            {t("evolution.lineage.predecessorBadge", {
+                              name: lineageCountryName(snap, snap.assignedPredecessor),
+                              tag: snap.assignedPredecessor,
+                            })}
                           </span>
                           <span class="muted small">
-                            cuenta como {lineage.anchorTag}
+                            {t("evolution.lineage.countsAs", { tag: lineage.anchorTag })}
                             {#if snap.effectiveTag && snap.effectiveTag !== lineage.anchorTag}
-                              (tag efectivo {snap.effectiveTag})
+                              {t("evolution.lineage.effectiveTag", { tag: snap.effectiveTag })}
                             {/if}
                           </span>
                         {:else if snap.anchorPresent}
                           <span class="badge neutral">
-                            cuenta {snap.effectiveTag ?? lineage.anchorTag} (tag actual presente)
+                            {t("evolution.lineage.countsCurrent", {
+                              tag: snap.effectiveTag ?? lineage.anchorTag,
+                            })}
                           </span>
                         {:else}
-                          <span class="badge neutral">sin representante en esta save</span>
+                          <span class="badge neutral">
+                            {t("evolution.lineage.noRepresentative")}
+                          </span>
                         {/if}
                         {#if snap.ignoredPredecessor}
                           <span class="badge warn-badge">
-                            vínculo {snap.ignoredPredecessor} ignorado
+                            {t("evolution.lineage.ignoredLink", {
+                              tag: snap.ignoredPredecessor,
+                            })}
                           </span>
                         {/if}
                         {#if snap.assignedPredecessor}
@@ -1719,28 +1917,38 @@
                               )}
                             disabled={lineageBusy === snap.snapshotId}
                           >
-                            Quitar predecesor
+                            {t("evolution.lineage.removePredecessor")}
                           </button>
                         {/if}
                       </div>
                       <div class="lineage-meta muted small">
                         {#if !snap.canAssign}
-                          {lineage.anchorTag} ya existe en esta save{snap.anchorName
-                            ? ` como ${snap.anchorName}`
-                            : ""}; no se elige predecesor y se cuenta {snap.effectiveTag ??
-                            lineage.anchorTag}.
+                          {t("evolution.lineage.alreadyExistsSentence", {
+                            tag: lineage.anchorTag,
+                            extra: snap.anchorName
+                              ? t("evolution.lineage.alreadyExistsAs", {
+                                  name: snap.anchorName,
+                                })
+                              : "",
+                            effective: snap.effectiveTag ?? lineage.anchorTag,
+                          })}
                         {:else}
-                          {lineage.anchorTag} no existe en esta save; puedes asignar qué país la
-                          representa.
+                          {t("evolution.lineage.notExistsSentence", {
+                            tag: lineage.anchorTag,
+                          })}
                         {/if}
                         {#if snap.countries.length > 0}
-                          · {snap.countries.length} país(es) disponibles en la save
+                          {t("evolution.lineage.availableCountries", {
+                            n: snap.countries.length,
+                          })}
                         {/if}
                       </div>
                       {#if snap.canAssign}
                         {#if snap.suggestions.length > 0}
                           <div class="suggestion-row">
-                            <span class="muted small">Sugerencias:</span>
+                            <span class="muted small">
+                              {t("evolution.lineage.suggestions")}
+                            </span>
                             {#each snap.suggestions as suggestion (suggestion.tag)}
                               <button
                                 class="suggestion"
@@ -1767,8 +1975,7 @@
                           </div>
                         {:else if !snap.assignedPredecessor}
                           <p class="muted small">
-                            Sin sugerencias automáticas para esta save; elige cualquier país en el
-                            selector.
+                            {t("evolution.lineage.noSuggestions")}
                           </p>
                         {/if}
                         <div class="lineage-pick">
@@ -1778,30 +1985,36 @@
                             aria-expanded={!!lineagePickOpen[snap.snapshotId]}
                           >
                             {lineagePickOpen[snap.snapshotId]
-                              ? "Ocultar selector de países"
-                              : "Elegir cualquier país de esta save…"}
+                              ? t("evolution.lineage.hidePicker")
+                              : t("evolution.lineage.showPicker")}
                           </button>
                           {#if lineagePickOpen[snap.snapshotId]}
                             <div class="picker-row">
                               <input
                                 type="search"
-                                placeholder="Buscar por nombre, tag o alias…"
+                                placeholder={t("evolution.lineage.pickerSearchPlaceholder")}
                                 value={lineagePickQuery[snap.snapshotId] ?? ""}
                                 oninput={(event) =>
                                   setLineagePickQuery(snap.snapshotId, event.currentTarget.value)}
-                                aria-label={`Buscar país en la save ${snap.gameDate}`}
+                                aria-label={t("evolution.lineage.pickerSearchAria", {
+                                  date: snap.gameDate,
+                                })}
                               />
                               <select
                                 value={lineagePickTag[snap.snapshotId] ?? ""}
                                 onchange={(event) =>
                                   setLineagePickTag(snap.snapshotId, event.currentTarget.value)}
-                                aria-label={`Países de la save ${snap.gameDate}`}
+                                aria-label={t("evolution.lineage.pickerSelectAria", {
+                                  date: snap.gameDate,
+                                })}
                               >
-                                <option value="">Elige un país…</option>
+                                <option value="">{t("evolution.lineage.pickCountry")}</option>
                                 {#each lineagePickerCountries(snap) as option (option.tag)}
                                   <option value={option.tag}>
                                     {option.name || option.tag} ({option.tag})
-                                    {option.tag === snap.assignedPredecessor ? " · asignado" : ""}
+                                    {option.tag === snap.assignedPredecessor
+                                      ? t("evolution.lineage.assignedSuffix")
+                                      : ""}
                                   </option>
                                 {/each}
                               </select>
@@ -1820,19 +2033,21 @@
                                   }
                                 }}
                               >
-                                Asignar
+                                {t("evolution.lineage.assign")}
                               </button>
                             </div>
                             {#if lineagePickerCountries(snap).length === 0}
                               <p class="muted small">
-                                Ningún país de esta save coincide con la búsqueda.
+                                {t("evolution.lineage.noPickerMatches")}
                               </p>
                             {/if}
                           {/if}
                         </div>
                       {:else}
                         <p class="muted small">
-                          Esta save ya contiene {lineage.anchorTag}: no se ofrece elegir predecesor.
+                          {t("evolution.lineage.alreadyContains", {
+                            tag: lineage.anchorTag,
+                          })}
                         </p>
                       {/if}
                     </li>
@@ -1846,9 +2061,10 @@
 
       {#if legacyCount > 0}
         <p class="banner warn">
-          {legacyCount} de {ctx.points.length} fechas son snapshots antiguos sin datos de sociedad,
-          culturas, religiones o fuerzas armadas. Vuelve a analizar esos saves o escanea su carpeta
-          para actualizarlos y completar las gráficas.
+          {t("evolution.legacyWarning", {
+            legacy: legacyCount,
+            total: ctx.points.length,
+          })}
         </p>
       {/if}
 
@@ -1871,26 +2087,32 @@
       {#if scope}
         <section class="group">
           <div class="group-head">
-            <h3>Economía</h3>
-            <span class="muted small">{scopeTitle} · libras esterlinas (£)</span>
+            <h3>{t("evolution.group.economy")}</h3>
+            <span class="muted small">
+              {t("evolution.group.currencyNote", { scope: scopeTitle })}
+            </span>
           </div>
           <div class="chart-grid">
             <div class="chart-block">
               <div class="chart-head">
-                <h4>PIB total (£)</h4>
+                <h4>{t("evolution.chart.gdpTotalPounds")}</h4>
                 <button
                   class="secondary"
                   onclick={() =>
                     void exportChartPng(
                       "gdp",
                       gdpChart,
-                      `PIB total · ${scopeTitle} · ${latestDate}`,
+                      t("evolution.chart.pngTitle", {
+                        title: t("evolution.metric.gdpTotal"),
+                        scope: scopeTitle,
+                        date: latestDate,
+                      }),
                       "vic2-evolucion-pib",
                     )}
                   disabled={pngBusy !== ""}
-                  title="Exportar esta gráfica como PNG"
+                  title={t("evolution.png.exportTitle")}
                 >
-                  {pngBusy === "gdp" ? "Exportando…" : "PNG"}
+                  {pngBusy === "gdp" ? t("export.exporting") : "PNG"}
                 </button>
               </div>
               <EvolutionLineChart
@@ -1898,53 +2120,68 @@
                 dates={dates}
                 series={gdpSeries}
                 formatter={formatCompact}
-                title={`PIB total · ${scopeTitle}`}
-                ariaLabel="Evolución del PIB total"
+                title={t("evolution.chart.titled", {
+                  title: t("evolution.metric.gdpTotal"),
+                  scope: scopeTitle,
+                })}
+                ariaLabel={t("evolution.chart.gdpTotalAria")}
                 emptyText={noEvolutionText}
               />
             </div>
             <div class="chart-block">
-              <h4>PIB per cápita (£ por habitante)</h4>
+              <h4>{t("evolution.chart.gdpPerCapitaPounds")}</h4>
               <EvolutionLineChart
                 dates={dates}
                 series={gdpPerCapitaSeries}
                 formatter={formatCompact}
-                title={`PIB per cápita · ${scopeTitle}`}
-                ariaLabel="Evolución del PIB per cápita"
+                title={t("evolution.chart.titled", {
+                  title: t("evolution.metric.gdpPerCapita"),
+                  scope: scopeTitle,
+                })}
+                ariaLabel={t("evolution.chart.gdpPerCapitaAria")}
                 emptyText={noEvolutionText}
               />
             </div>
             <div class="chart-block">
-              <h4>Comercio exterior (£)</h4>
+              <h4>{t("evolution.chart.tradePounds")}</h4>
               <EvolutionLineChart
                 dates={dates}
                 series={tradeSeries}
                 formatter={formatCompact}
-                title={`Exportaciones e importaciones · ${scopeTitle}`}
-                ariaLabel="Evolución de exportaciones e importaciones"
+                title={t("evolution.chart.titled", {
+                  title: t("evolution.chart.tradeTitle"),
+                  scope: scopeTitle,
+                })}
+                ariaLabel={t("evolution.chart.tradeAria")}
                 emptyText={noEvolutionText}
               />
             </div>
             <div class="chart-block">
-              <h4>Ingresos de oro (£)</h4>
+              <h4>{t("evolution.chart.goldPounds")}</h4>
               <EvolutionLineChart
                 dates={dates}
                 series={goldSeries}
                 formatter={formatCompact}
-                title={`Ingresos de oro · ${scopeTitle}`}
-                ariaLabel="Evolución de los ingresos de oro"
+                title={t("evolution.chart.titled", {
+                  title: t("evolution.metric.goldIncome"),
+                  scope: scopeTitle,
+                })}
+                ariaLabel={t("evolution.chart.goldAria")}
                 emptyText={noEvolutionText}
               />
             </div>
             {#if scope.gdpShare}
               <div class="chart-block">
-                <h4>Cuota del PIB mundial (%)</h4>
+                <h4>{t("evolution.chart.worldSharePct")}</h4>
                 <EvolutionLineChart
                   dates={dates}
                   series={shareSeries}
                   formatter={formatPercent}
-                  title={`Cuota del PIB mundial · ${scopeTitle}`}
-                  ariaLabel="Evolución de la cuota mundial del PIB"
+                  title={t("evolution.chart.titled", {
+                    title: t("evolution.metric.worldGdpShare"),
+                    scope: scopeTitle,
+                  })}
+                  ariaLabel={t("evolution.chart.worldShareAria")}
                   emptyText={noEvolutionText}
                 />
               </div>
@@ -1954,26 +2191,30 @@
 
         <section class="group">
           <div class="group-head">
-            <h3>Población y sociedad</h3>
+            <h3>{t("evolution.group.populationSociety")}</h3>
             <span class="muted small">{scopeTitle}</span>
           </div>
           <div class="chart-grid">
             <div class="chart-block">
               <div class="chart-head">
-                <h4>Población total</h4>
+                <h4>{t("evolution.chart.populationTotal")}</h4>
                 <button
                   class="secondary"
                   onclick={() =>
                     void exportChartPng(
                       "population",
                       populationChart,
-                      `Población · ${scopeTitle} · ${latestDate}`,
+                      t("evolution.chart.pngTitle", {
+                        title: t("evolution.metric.population"),
+                        scope: scopeTitle,
+                        date: latestDate,
+                      }),
                       "vic2-evolucion-poblacion",
                     )}
                   disabled={pngBusy !== ""}
-                  title="Exportar esta gráfica como PNG"
+                  title={t("evolution.png.exportTitle")}
                 >
-                  {pngBusy === "population" ? "Exportando…" : "PNG"}
+                  {pngBusy === "population" ? t("export.exporting") : "PNG"}
                 </button>
               </div>
               <EvolutionLineChart
@@ -1981,41 +2222,53 @@
                 dates={dates}
                 series={populationSeries}
                 formatter={formatCompact}
-                title={`Población · ${scopeTitle}`}
-                ariaLabel="Evolución de la población"
+                title={t("evolution.chart.titled", {
+                  title: t("evolution.metric.population"),
+                  scope: scopeTitle,
+                })}
+                ariaLabel={t("evolution.chart.populationAria")}
                 emptyText={noEvolutionText}
               />
             </div>
             <div class="chart-block">
-              <h4>Crecimiento de la población (%)</h4>
+              <h4>{t("evolution.chart.populationGrowthPct")}</h4>
               <EvolutionLineChart
                 dates={dates}
                 series={growthSeries}
                 formatter={formatPercent}
-                title={`Crecimiento de la población · ${scopeTitle}`}
-                ariaLabel="Crecimiento de la población entre fechas"
+                title={t("evolution.chart.titled", {
+                  title: t("evolution.metric.populationGrowth"),
+                  scope: scopeTitle,
+                })}
+                ariaLabel={t("evolution.chart.populationGrowthAria")}
                 emptyText={noEvolutionText}
               />
             </div>
             <div class="chart-block">
-              <h4>Alfabetización (%)</h4>
+              <h4>{t("evolution.chart.literacyPct")}</h4>
               <EvolutionLineChart
                 dates={dates}
                 series={literacySeries}
                 formatter={formatPercent}
-                title={`Alfabetización · ${scopeTitle}`}
-                ariaLabel="Evolución de la alfabetización"
+                title={t("evolution.chart.titled", {
+                  title: t("evolution.metric.literacy"),
+                  scope: scopeTitle,
+                })}
+                ariaLabel={t("evolution.chart.literacyAria")}
                 emptyText={noEvolutionText}
               />
             </div>
             <div class="chart-block">
-              <h4>Militancia y conciencia (0–10)</h4>
+              <h4>{t("evolution.chart.societyRange")}</h4>
               <EvolutionLineChart
                 dates={dates}
                 series={societySeries}
                 formatter={formatMetric}
-                title={`Militancia y conciencia · ${scopeTitle}`}
-                ariaLabel="Evolución de militancia y conciencia"
+                title={t("evolution.chart.titled", {
+                  title: t("evolution.metric.society"),
+                  scope: scopeTitle,
+                })}
+                ariaLabel={t("evolution.chart.societyAria")}
                 emptyText={noEvolutionText}
               />
             </div>
@@ -2024,37 +2277,44 @@
 
         <section class="group">
           <div class="group-head">
-            <h3>Ejército y marina</h3>
+            <h3>{t("evolution.group.military")}</h3>
             <span class="muted small">{scopeTitle}</span>
           </div>
           <div class="chart-grid">
             <div class="chart-block">
-              <h4>Brigadas terrestres</h4>
+              <h4>{t("evolution.metric.armyBrigades")}</h4>
               <EvolutionLineChart
                 dates={dates}
                 series={armyBrigadesSeries}
                 formatter={formatInt}
-                title={`Brigadas terrestres · ${scopeTitle}`}
-                ariaLabel="Evolución de las brigadas terrestres"
+                title={t("evolution.chart.titled", {
+                  title: t("evolution.metric.armyBrigades"),
+                  scope: scopeTitle,
+                })}
+                ariaLabel={t("evolution.chart.armyBrigadesAria")}
                 emptyText={noEvolutionText}
               />
             </div>
             <div class="chart-block">
               <div class="chart-head">
-                <h4>Fuerza militar (hombres)</h4>
+                <h4>{t("evolution.chart.armyStrengthMen")}</h4>
                 <button
                   class="secondary"
                   onclick={() =>
                     void exportChartPng(
                       "army",
                       armyChart,
-                      `Fuerza militar · ${scopeTitle} · ${latestDate}`,
+                      t("evolution.chart.pngTitle", {
+                        title: t("evolution.metric.armyStrength"),
+                        scope: scopeTitle,
+                        date: latestDate,
+                      }),
                       "vic2-evolucion-ejercito",
                     )}
                   disabled={pngBusy !== ""}
-                  title="Exportar esta gráfica como PNG"
+                  title={t("evolution.png.exportTitle")}
                 >
-                  {pngBusy === "army" ? "Exportando…" : "PNG"}
+                  {pngBusy === "army" ? t("export.exporting") : "PNG"}
                 </button>
               </div>
               <EvolutionLineChart
@@ -2062,38 +2322,48 @@
                 dates={dates}
                 series={armyStrengthSeries}
                 formatter={formatCompact}
-                title={`Fuerza militar · ${scopeTitle}`}
-                ariaLabel="Evolución de la fuerza militar"
+                title={t("evolution.chart.titled", {
+                  title: t("evolution.metric.armyStrength"),
+                  scope: scopeTitle,
+                })}
+                ariaLabel={t("evolution.chart.armyStrengthAria")}
                 emptyText={noEvolutionText}
               />
             </div>
             <div class="chart-block">
-              <h4>Barcos de guerra</h4>
+              <h4>{t("evolution.metric.warships")}</h4>
               <EvolutionLineChart
                 dates={dates}
                 series={navyShipsSeries}
                 formatter={formatInt}
-                title={`Barcos de guerra · ${scopeTitle}`}
-                ariaLabel="Evolución de los barcos de guerra"
+                title={t("evolution.chart.titled", {
+                  title: t("evolution.metric.warships"),
+                  scope: scopeTitle,
+                })}
+                ariaLabel={t("evolution.chart.warshipsAria")}
                 emptyText={noEvolutionText}
               />
             </div>
             <div class="chart-block">
               <div class="chart-head">
-                <h4>Fuerza naval</h4>
+                <h4>{t("evolution.metric.navalStrength")}</h4>
                 <button
                   class="secondary"
                   onclick={() =>
                     void exportChartPng(
                       "navy",
                       navyChart,
-                      `Fuerza naval · ${scopeTitle} · ${latestDate}`,
+                      t("evolution.chart.pngTitle", {
+                        title: t("evolution.metric.navalStrength"),
+                        scope: scopeTitle,
+                        date: latestDate,
+                      }),
                       "vic2-evolucion-marina",
                     )}
                   disabled={pngBusy !== ""}
-                  title="Exportar esta gráfica como PNG"
+                  title={t("evolution.png.exportTitle")}
                 >
-                  {pngBusy === "navy" ? "Exportando…" : "PNG"}
+                  {pngBusy === "navy" ? t("export.exporting") : "PNG"}
                 </button>
               </div>
               <EvolutionLineChart
@@ -2101,16 +2371,21 @@
                 dates={dates}
                 series={navyStrengthSeries}
                 formatter={formatMetric}
-                title={`Fuerza naval · ${scopeTitle}`}
-                ariaLabel="Evolución de la fuerza naval"
+                title={t("evolution.chart.titled", {
+                  title: t("evolution.metric.navalStrength"),
+                  scope: scopeTitle,
+                })}
+                ariaLabel={t("evolution.chart.navalStrengthAria")}
                 emptyText={noEvolutionText}
               />
             </div>
           </div>
           <p class="muted small formula-note">
-            Brigadas = regimientos del ejército (suma de <code>count</code>) · fuerza militar =
-            hombres (<code>strength × count × 1000</code>) · barcos = unidades navales · fuerza
-            naval = <code>strength × count / 100</code>.
+            {t("evolution.formula.beforeCount")}<code>count</code>{t(
+              "evolution.formula.betweenCountAndStrength",
+            )}<code>strength × count × 1000</code>{t(
+              "evolution.formula.betweenStrengthAndShips",
+            )}<code>strength × count / 100</code>{t("evolution.formula.end")}
           </p>
         </section>
       {/if}
@@ -2120,11 +2395,13 @@
       {/if}
       {#if breakdownLoading}
         <div class="panel loading-panel">
-          <p class="muted small">Cargando el desglose de población de {scopeTitle}…</p>
+          <p class="muted small">
+            {t("evolution.breakdown.loading", { scope: scopeTitle })}
+          </p>
         </div>
       {:else if breakdown}
         <BreakdownSection
-          title="Tipos de POP"
+          title={t("evolution.breakdown.popTypes")}
           dates={dates}
           values={breakdownPopTypes}
           population={breakdownPopulation}
@@ -2134,7 +2411,7 @@
           prefix="vic2-evolucion-pop-types"
         />
         <BreakdownSection
-          title="Culturas y etnias"
+          title={t("evolution.breakdown.cultures")}
           dates={dates}
           values={breakdownCultures}
           population={breakdownPopulation}
@@ -2144,7 +2421,7 @@
           prefix="vic2-evolucion-culturas"
         />
         <BreakdownSection
-          title="Religiones"
+          title={t("evolution.breakdown.religions")}
           dates={dates}
           values={breakdownReligions}
           population={breakdownPopulation}
@@ -2157,14 +2434,12 @@
 
       <section class="group">
         <div class="group-head">
-          <h3>Comparación mundial</h3>
-          <span class="muted small">Última fecha: {latestDate}</span>
+          <h3>{t("evolution.ranking.title")}</h3>
+          <span class="muted small">
+            {t("evolution.ranking.latestDate", { date: latestDate })}
+          </span>
         </div>
-        <p class="muted small">
-          Mayores países en la última fecha del timeline. Alterna entre barras y pastel; en barras,
-          pulsa un país para ver su evolución individual (bandera y series por fecha); en pastel,
-          pulsa una porción de la leyenda.
-        </p>
+        <p class="muted small">{t("evolution.ranking.description")}</p>
         {#if rankPngError}
           <p class="banner error">{rankPngError}</p>
         {:else if rankPngMsg}
@@ -2182,7 +2457,7 @@
                   <div
                     class="mode-switch"
                     role="group"
-                    aria-label={`Tipo de gráfica para ${rank.title}`}
+                    aria-label={t("evolution.chart.typeAria", { title: rank.title })}
                   >
                     <button
                       type="button"
@@ -2190,7 +2465,7 @@
                       aria-pressed={rankMode(rank.key) === "bars"}
                       onclick={() => setRankMode(rank.key, "bars")}
                     >
-                      Barras
+                      {t("evolution.chart.bars")}
                     </button>
                     <button
                       type="button"
@@ -2198,29 +2473,29 @@
                       aria-pressed={rankMode(rank.key) === "pie"}
                       onclick={() => setRankMode(rank.key, "pie")}
                     >
-                      Pastel
+                      {t("evolution.chart.pie")}
                     </button>
                   </div>
                   <button
                     class="secondary rank-png"
                     onclick={() => void exportRankingPng(rank)}
                     disabled={rankPngBusy !== "" || rank.rows.length === 0}
-                    title="Exportar esta gráfica como PNG"
+                    title={t("evolution.png.exportTitle")}
                   >
                     {rankPngBusy === rank.key ? "…" : "PNG"}
                   </button>
                 </div>
               </div>
               {#if rank.rows.length === 0}
-                <p class="muted small empty-rank">Sin datos en la última fecha.</p>
+                <p class="muted small empty-rank">{t("evolution.ranking.empty")}</p>
               {:else if rankMode(rank.key) === "pie"}
                 <PieChart
                   bind:this={rankCharts[rank.key]}
                   items={rankPieItems(rank.key, rank.rows)}
                   height={250}
                   valueFormatter={rank.formatter}
-                  ariaLabel={`Distribución mundial de ${rank.title} en pastel`}
-                  emptyText="Sin datos en la última fecha."
+                  ariaLabel={t("evolution.ranking.pieAria", { title: rank.title })}
+                  emptyText={t("evolution.ranking.empty")}
                   onselect={(index) => {
                     const row = rank.rows[index];
                     if (row) selectedTag = row.tag;
@@ -2233,7 +2508,7 @@
                       class="rank-row"
                       class:selected={row.tag === selectedTag}
                       onclick={() => (selectedTag = row.tag)}
-                      title={`Ver evolución de ${row.name}`}
+                      title={t("evolution.ranking.viewEvolution", { country: row.name })}
                     >
                       <span class="rank-pos">{index + 1}</span>
                       <span class="rank-body">

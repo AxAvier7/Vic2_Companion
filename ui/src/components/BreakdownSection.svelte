@@ -7,6 +7,7 @@
   } from "../lib/export";
   import { formatCompact, formatPercent } from "../lib/economy";
   import { formatNumber } from "../lib/format";
+  import { localeTag, t } from "../lib/i18n.svelte";
   import EcoBarChart from "./EcoBarChart.svelte";
   import EvolutionLineChart from "./EvolutionLineChart.svelte";
   import PieChart from "./PieChart.svelte";
@@ -33,7 +34,7 @@
     scopeLabel = "",
     gameDate = "",
     prefix = "vic2-evolucion",
-    emptyText = "Sin datos para este desglose (los snapshots antiguos no incluyen sociedad).",
+    emptyText = "",
   }: {
     title: string;
     dates: string[];
@@ -45,6 +46,8 @@
     prefix?: string;
     emptyText?: string;
   } = $props();
+
+  const emptyLabel = $derived(emptyText || t("evolution.breakdown.emptyDefault"));
 
   interface Entry {
     key: string;
@@ -98,7 +101,7 @@
           : null;
       out.push({ key, name: displayName(key), latest, first, share });
     }
-    out.sort((a, b) => b.latest - a.latest || a.name.localeCompare(b.name));
+    out.sort((a, b) => b.latest - a.latest || a.name.localeCompare(b.name, localeTag()));
     return out;
   });
 
@@ -131,9 +134,9 @@
       const restValue = rest.reduce((sum, e) => sum + e.latest, 0);
       if (restValue > 0) {
         items.push({
-          label: `Otros (${rest.length})`,
+          label: t("evolution.breakdown.others", { n: rest.length }),
           value: restValue,
-          detail: "resto de grupos",
+          detail: t("evolution.breakdown.othersDetail"),
           color: "#6b7280",
         });
       }
@@ -172,10 +175,14 @@
     rankPngError = "";
     const handle = rankMode === "pie" ? rankPieChart : rankBarChart;
     const dataUrl = handle?.pngDataUrl(
-      `${title} · ranking · ${scopeLabel}${gameDate ? ` · ${gameDate}` : ""}`,
+      t("evolution.breakdown.rankingPngTitle", {
+        title,
+        scope: scopeLabel,
+        date: gameDate ? ` · ${gameDate}` : "",
+      }),
     );
     if (!dataUrl) {
-      rankPngError = "La gráfica aún no está lista.";
+      rankPngError = t("evolution.png.notReady");
       return;
     }
     rankPngBusy = true;
@@ -183,11 +190,11 @@
       const path = await pickExportPath(
         exportFileName(`${prefix}-ranking`, gameDate || "evolucion", "png"),
         "png",
-        "Imagen PNG",
+        t("evolution.png.filter"),
       );
       if (!path) return;
       const result = await savePngDataUrl(dataUrl, path);
-      rankPngMsg = `PNG exportado: ${result.path}`;
+      rankPngMsg = t("evolution.png.done", { path: result.path });
     } catch (e) {
       rankPngError = String(e);
     } finally {
@@ -202,7 +209,7 @@
       `${title} · ${scopeLabel}${gameDate ? ` · ${gameDate}` : ""}`,
     );
     if (!dataUrl) {
-      pngError = "La gráfica aún no está lista.";
+      pngError = t("evolution.png.notReady");
       return;
     }
     pngBusy = true;
@@ -210,11 +217,11 @@
       const path = await pickExportPath(
         exportFileName(prefix, gameDate || "evolucion", "png"),
         "png",
-        "Imagen PNG",
+        t("evolution.png.filter"),
       );
       if (!path) return;
       const result = await savePngDataUrl(dataUrl, path);
-      pngMsg = `PNG exportado: ${result.path}`;
+      pngMsg = t("evolution.png.done", { path: result.path });
     } catch (e) {
       pngError = String(e);
     } finally {
@@ -233,8 +240,11 @@
     </div>
     {#if entries.length > 0}
       <label class="lines-label muted">
-        Líneas
-        <select bind:value={limit} aria-label={`Número de líneas en ${title}`}>
+        {t("evolution.breakdown.lines")}
+        <select
+          bind:value={limit}
+          aria-label={t("evolution.breakdown.linesAria", { title })}
+        >
           <option value={5}>Top 5</option>
           <option value={8}>Top 8</option>
           <option value={12}>Top 12</option>
@@ -245,18 +255,18 @@
   </div>
 
   {#if entries.length === 0}
-    <p class="muted small empty">{emptyText}</p>
+    <p class="muted small empty">{emptyLabel}</p>
   {:else}
     <div class="chart-block">
       <div class="chart-head">
-        <h4>Evolución por fecha</h4>
+        <h4>{t("evolution.breakdown.evolutionByDate")}</h4>
         <button
           class="secondary"
           onclick={() => void exportPng()}
           disabled={pngBusy}
-          title="Exportar esta gráfica como PNG"
+          title={t("evolution.png.exportTitle")}
         >
-          {pngBusy ? "Exportando…" : "PNG"}
+          {pngBusy ? t("export.exporting") : "PNG"}
         </button>
       </div>
       <EvolutionLineChart
@@ -265,8 +275,8 @@
         series={chartSeries}
         formatter={formatCompact}
         title={`${title} · ${scopeLabel}`}
-        ariaLabel={`${title} por fecha`}
-        emptyText={emptyText}
+        ariaLabel={t("evolution.breakdown.evolutionByDateAria", { title })}
+        emptyText={emptyLabel}
       />
       {#if pngError}
         <p class="msg error">{pngError}</p>
@@ -277,11 +287,11 @@
 
     <div class="chart-block">
       <div class="rank-head">
-        <h4>Ranking en la última fecha</h4>
+        <h4>{t("evolution.breakdown.rankingLatest")}</h4>
         <div
           class="mode-switch"
           role="group"
-          aria-label={`Tipo de gráfica para ${title}`}
+          aria-label={t("evolution.breakdown.chartTypeAria", { title })}
         >
           <button
             type="button"
@@ -289,7 +299,7 @@
             aria-pressed={rankMode === "bars"}
             onclick={() => (rankMode = "bars")}
           >
-            Barras
+            {t("evolution.chart.bars")}
           </button>
           <button
             type="button"
@@ -297,16 +307,16 @@
             aria-pressed={rankMode === "pie"}
             onclick={() => (rankMode = "pie")}
           >
-            Pastel
+            {t("evolution.chart.pie")}
           </button>
         </div>
         <button
           class="secondary rank-png"
           onclick={() => void exportRankingPng()}
           disabled={rankPngBusy}
-          title="Exportar esta gráfica como PNG"
+          title={t("evolution.png.exportTitle")}
         >
-          {rankPngBusy ? "Exportando…" : "PNG"}
+          {rankPngBusy ? t("export.exporting") : "PNG"}
         </button>
       </div>
       {#if rankMode === "pie"}
@@ -315,8 +325,8 @@
           items={pieItems}
           height={250}
           valueFormatter={formatCompact}
-          ariaLabel={`Distribución de ${title} en pastel`}
-          emptyText={emptyText}
+          ariaLabel={t("evolution.breakdown.pieAria", { title })}
+          emptyText={emptyLabel}
         />
       {:else}
         <EcoBarChart
@@ -324,15 +334,15 @@
           categories={barEntries.map((e) => e.name)}
           fullLabels={barEntries.map(
             (e) =>
-              `${e.name} · ${formatNumber(e.latest)} hab.${
-                e.share !== null ? ` · ${formatPercent(e.share)}` : ""
-              }`,
+              `${e.name} · ${t("evolution.breakdown.peopleValue", {
+                value: formatNumber(e.latest),
+              })}${e.share !== null ? ` · ${formatPercent(e.share)}` : ""}`,
           )}
           values={barEntries.map((e) => e.latest)}
           formatter={formatCompact}
           height={210}
-          ariaLabel={`Ranking de ${title}`}
-          emptyText={emptyText}
+          ariaLabel={t("evolution.breakdown.rankingAria", { title })}
+          emptyText={emptyLabel}
         />
       {/if}
       {#if rankPngError}
@@ -344,12 +354,12 @@
 
     <div class="table-block">
       <div class="panel-head">
-        <h4>Tabla de {title.toLowerCase()}</h4>
+        <h4>{t("evolution.breakdown.tableTitle", { title: title.toLowerCase() })}</h4>
         <input
           type="search"
-          placeholder="Buscar…"
+          placeholder={t("evolution.searchPlaceholder")}
           bind:value={query}
-          aria-label={`Buscar en ${title}`}
+          aria-label={t("evolution.breakdown.searchAria", { title })}
         />
       </div>
       <div class="table-wrap">
@@ -357,10 +367,10 @@
           <thead>
             <tr>
               <th>#</th>
-              <th>Nombre</th>
-              <th class="num">Población</th>
-              <th class="num">% del ámbito</th>
-              <th class="num">Variación desde inicio</th>
+              <th>{t("evolution.breakdown.colName")}</th>
+              <th class="num">{t("economy.population")}</th>
+              <th class="num">{t("evolution.breakdown.colScopeShare")}</th>
+              <th class="num">{t("evolution.breakdown.colChangeFromStart")}</th>
             </tr>
           </thead>
           <tbody>
@@ -377,7 +387,7 @@
               </tr>
             {:else}
               <tr>
-                <td colspan="5" class="muted">Sin resultados.</td>
+                <td colspan="5" class="muted">{t("evolution.breakdown.noResults")}</td>
               </tr>
             {/each}
           </tbody>
@@ -385,7 +395,9 @@
       </div>
       {#if entries.length > 12}
         <button class="secondary more" onclick={() => (showAll = !showAll)}>
-          {showAll ? "Mostrar menos" : `Mostrar todos (${entries.length})`}
+          {showAll
+            ? t("evolution.showLess")
+            : t("evolution.breakdown.showAll", { n: entries.length })}
         </button>
       {/if}
     </div>

@@ -4,6 +4,7 @@
   import "uplot/dist/uPlot.min.css";
   import type { NumSeries } from "../lib/types";
   import { formatCompact } from "../lib/economy";
+  import { localeTag, t } from "../lib/i18n.svelte";
 
   export interface LineSeries {
     label: string;
@@ -16,9 +17,9 @@
     series,
     height = 230,
     formatter = formatCompact,
-    title = "Evolución",
-    ariaLabel = "Gráfica de evolución",
-    emptyText = "Sin datos para representar.",
+    title = "",
+    ariaLabel = "",
+    emptyText = "",
     zeroBaseline = true,
   }: {
     dates: string[];
@@ -32,6 +33,10 @@
     zeroBaseline?: boolean;
   } = $props();
 
+  const chartTitle = $derived(title || t("evolution.chart.defaultTitle"));
+  const chartAriaLabel = $derived(ariaLabel || t("evolution.chart.defaultAria"));
+  const chartEmptyText = $derived(emptyText || t("evolution.chart.empty"));
+
   let holder: HTMLDivElement | undefined = $state();
   let hover = $state<{ date: string; rows: Array<{ label: string; color: string; value: string }> } | null>(null);
   let chart: uPlot | null = null;
@@ -41,7 +46,7 @@
       series.some((s) => s.values.some((v) => v !== null && Number.isFinite(v))),
   );
   const signature = $derived(
-    `${dates.length}|${series.map((s) => `${s.label}~${s.color}`).join("|")}`,
+    `${localeTag()}|${dates.length}|${series.map((s) => `${s.label}~${s.color}`).join("|")}`,
   );
 
   function shortDate(date: string): string {
@@ -249,9 +254,9 @@
   }
 </script>
 
-<div class="line-box" aria-label={ariaLabel} title={title}>
+<div class="line-box" aria-label={chartAriaLabel} title={chartTitle}>
   {#if !hasData}
-    <p class="muted empty">{emptyText}</p>
+    <p class="muted empty">{chartEmptyText}</p>
   {:else}
     <div class="legend" aria-hidden="true">
       {#each series as s (s.label)}
@@ -274,7 +279,7 @@
           {/each}
         </span>
       {:else}
-        <span class="muted">Pasa el cursor por la gráfica para ver los valores por fecha</span>
+        <span class="muted">{t("evolution.chart.hoverHint")}</span>
       {/if}
     </div>
     <div class="plot" bind:this={holder}></div>

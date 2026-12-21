@@ -85,9 +85,8 @@ watcher solo funcionan en la app Tauri.
 
 1. **Ajustes**
    - Elige el idioma de la interfaz (español o inglés). El cambio es inmediato
-     y se guarda en el equipo. Por ahora están traducidos la interfaz general,
-     Ajustes, Resumen, Guerras, Economía e Historial; el resto de pestañas se irán
-     traduciendo.
+     y se guarda en el equipo. Están traducidas todas las pestañas: interfaz
+     general, Ajustes, Resumen, Guerras, Economía, Historial y Evolución.
    - Indica la carpeta de Victoria II (opcional si los mods están en `<juego>\mod`).
    - Añade una o varias carpetas de mods; **el orden es la prioridad** (arriba gana).
    - Configura historial/vigilancia: carpeta de saves, intervalo (1/2/5 s),
