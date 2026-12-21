@@ -1,3 +1,5 @@
+**Español** | [English](COMO_EJECUTAR.en.md)
+
 # Cómo ejecutar Victoria II Companion (estado actual, Fases 1–6)
 
 Guía breve para compilar, arrancar y probar la app con lo implementado hasta la Fase 6 (guerras, economía, multi-mod/banderas, historial, comparación, evolución, watcher y exportación).

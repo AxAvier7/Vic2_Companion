@@ -1,3 +1,5 @@
+**Español** | [English](README.en.md)
+
 # Victoria II Companion
 
 Aplicación de escritorio ligera y portable para analizar partidas de **Victoria II**. Funciona con el juego base y con mods, sin necesitar Java.

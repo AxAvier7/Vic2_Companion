@@ -1,0 +1,63 @@
+[Español](README.md) | **English**
+
+# Victoria II Companion
+
+Lightweight, portable desktop application for analysing **Victoria II** saves. Works with the base game and mods, with no Java required.
+
+## Main features
+
+- **Wars:** summary, search, filters and sorting; participants, war goals, casualties by side and battles with leaders and units.
+- **Economy:** GDP, GDP per capita, world market, prices and inflation, products, countries, employment, wages, gold income, trade, real product icons and the 8 spheres of influence of the great powers. Each sphere shows charts for its GDP, its share of world GDP, the distribution of GDP among its countries and its production by product, plus population, armies, navies, trade, gold income and dependency relations (puppets and substates) integrated into each country's sphere.
+- **History and comparison:** stores each analysed save as a snapshot, compares two dates and shows changes by country, product and war.
+- **Evolution:** timeline by game date with series for the world, the player's country and any country (with search); lets you list the `.v2` files in a folder and choose which saves to analyse, keeping the selection when switching tabs. Includes breakdowns of POP types, cultures/ethnicities and religions.
+- **Lineages per save:** collapsible panel in Evolution to manually assign at most one country with a different tag per save and represent a country on earlier dates (predecessors of formables or tag changes). The app proposes suggestions with their reason and lets you choose any country present in the save; if the current tag exists in a save, no predecessor can be chosen there. When you assign a predecessor, its tag is automatically applied to all earlier or later saves where it exists and the current tag is missing (without replacing another explicit predecessor or skipping conflicts). Links are stored per snapshot, tags are never merged automatically and each save counts one tag per lineage. They are applied in Evolution, comparisons and exports.
+- **Charts:** line charts by date, bar or pie rankings and filterable tables.
+- **Multi-mod:** loads several mods with configurable priority, detects the save's mod and applies its dependencies.
+- **Export:** JSON, CSV and charts as PNG.
+- **Settings:** interface language (Spanish/English), game folder, mods, history, auto-reload and saves folder watching.
+
+## Quick start
+
+1. Download the ZIP of the latest version from [Releases](https://github.com/AxAvier7/Vic2_Companion/releases/latest).
+2. Extract it and run `vic2-companion.exe`, keeping `WebView2Loader.dll` in the same folder.
+3. In **Settings**, set the Victoria II folder and add the folders of the mods you use.
+4. In **Wars** or **Economy**, choose a `.v2` save and analyse it.
+5. In **History**, compare snapshots; in **Evolution**, list a saves folder, select the ones you want to include (Shift+click or dragging the mouse lets you select several saves at once) and press **Analyse selected**.
+
+Requirements: Windows 10/11 with WebView2 (included by default).
+
+## Mods and flags
+
+- The **order of the mod list is the priority**: mods at the top take precedence over those below, and all of them over the base game.
+- A save's mod is detected automatically from its folder, name or initials; if it is a submod, its dependencies are loaded too.
+- Flags and country names are resolved from the active mods and base game, including variants based on government type.
+
+## Data and exports
+
+- History is stored in `%APPDATA%\com.vic2companion.app\history` (`index.json` and `snapshots\`). Manual lineages are stored separately in `history\lineages.json` and cleared when their snapshots are deleted.
+- The watcher monitors the saves folder and can notify or automatically reload when a new save appears.
+- CSV exports are spreadsheet-ready (UTF-8 with BOM, CRLF and decimal point).
+- Only the most recent version is kept on the Releases page.
+
+## Build from source
+
+Requirements: stable Rust, Node.js 20+ and Tauri CLI 2.
+
+```powershell
+cargo test --workspace
+cd ui
+npm install
+npm run tauri dev
+
+# Portable release (exe + WebView2Loader.dll in ZIP)
+powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
+```
+
+Detailed guide in [`COMO_EJECUTAR.en.md`](COMO_EJECUTAR.en.md).
+
+## Credits and licenses
+
+- **VickyWarAnalyzer** — [TKasekamp/VickyWarAnalyzer](https://github.com/TKasekamp/VickyWarAnalyzer): base for war, battle, casualty and war goal analysis. MIT License, © Tõnis Kasekamp.
+- **vic2_economy_analyzer** — [aekrylov/vic2_economy_analyzer](https://github.com/aekrylov/vic2_economy_analyzer): base for economic analysis, world market, GDP, population and products. BSD License, © Nashetovich and contributors.
+
+This project preserves both attributions and is distributed under `MIT OR BSD-3-Clause`. Credits also appear in **Settings → Credits and attributions**.
