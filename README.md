@@ -20,7 +20,7 @@ Aplicación de escritorio ligera y portable para analizar partidas de **Victoria
 2. Descomprímelo y ejecuta `vic2-companion.exe` manteniendo `WebView2Loader.dll` en la misma carpeta.
 3. En **Ajustes**, indica la carpeta de Victoria II y añade las carpetas de los mods que uses.
 4. En **Guerras** o **Economía**, elige un save `.v2` y analízalo.
-5. En **Historial** compara snapshots; en **Evolución**, lista una carpeta de saves, marca los que quieras incluir y pulsa **Analizar seleccionados**.
+5. En **Historial** compara snapshots; en **Evolución**, lista una carpeta de saves, marca los que quieras incluir (con Shift+clic o arrastrando el ratón puedes seleccionar varias saves a la vez) y pulsa **Analizar seleccionados**.
 
 Requisitos: Windows 10/11 con WebView2 (incluido de serie).
 

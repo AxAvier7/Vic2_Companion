@@ -149,6 +149,19 @@
   let scanReport = $state<FolderScanReport | null>(null);
   let scanLive = $state<FolderSaveOutcome[]>([]);
 
+  interface CandidateDragState {
+    pointerId: number;
+    base: Record<string, boolean>;
+    startIndex: number;
+    startX: number;
+    startY: number;
+    moved: boolean;
+  }
+  let candidateAnchorPath = "";
+  let candidateListEl: HTMLUListElement | undefined = $state();
+  let candidateDrag: CandidateDragState | null = null;
+  let suppressCandidateClick = false;
+
   let rankModes = $state<Record<string, "bars" | "pie">>({});
   let rankCharts = $state<Record<string, ChartHandle | null>>({});
   let rankPngBusy = $state("");
@@ -729,6 +742,112 @@
       if (filter(c)) next[c.path] = true;
     }
     selectedPaths = next;
+    candidateAnchorPath = "";
+    candidateDrag = null;
+  }
+
+  function applyCandidateRange(fromIndex: number, toIndex: number, base: Record<string, boolean>) {
+    const from = Math.min(fromIndex, toIndex);
+    const to = Math.max(fromIndex, toIndex);
+    const next = { ...base };
+    for (let i = from; i <= to; i++) {
+      const candidate = filteredCandidates[i];
+      if (candidate && !candidate.error) next[candidate.path] = true;
+    }
+    selectedPaths = next;
+  }
+
+  function selectCandidate(candidate: FolderSaveCandidate, index: number, shiftKey: boolean) {
+    if (shiftKey && candidateAnchorPath) {
+      const anchorIndex = filteredCandidates.findIndex((c) => c.path === candidateAnchorPath);
+      if (anchorIndex >= 0) {
+        applyCandidateRange(anchorIndex, index, selectedPaths);
+        return;
+      }
+    }
+    toggleCandidate(candidate.path);
+    candidateAnchorPath = candidate.path;
+  }
+
+  function handleCandidateClick(
+    event: MouseEvent,
+    candidate: FolderSaveCandidate,
+    index: number,
+  ) {
+    if (suppressCandidateClick) {
+      suppressCandidateClick = false;
+      event.preventDefault();
+      return;
+    }
+    if (scanning || candidate.error) return;
+    // Se gestiona aquí para que el checkbox solo refleje selectedPaths y no
+    // alterne dos veces al hacer Shift+clic o arrastrar.
+    event.preventDefault();
+    selectCandidate(candidate, index, event.shiftKey);
+  }
+
+  function handleCandidateKeyDown(
+    event: KeyboardEvent,
+    candidate: FolderSaveCandidate,
+    index: number,
+  ) {
+    if (event.target !== event.currentTarget) return;
+    if (event.key !== " " && event.key !== "Enter") return;
+    if (scanning || candidate.error) return;
+    event.preventDefault();
+    selectCandidate(candidate, index, event.shiftKey);
+  }
+
+  function handleCandidatePointerDown(
+    event: PointerEvent,
+    candidate: FolderSaveCandidate,
+    index: number,
+  ) {
+    if (event.button !== 0 || event.pointerType === "touch") return;
+    if (scanning || candidate.error) return;
+    candidateDrag = {
+      pointerId: event.pointerId,
+      base: { ...selectedPaths },
+      startIndex: index,
+      startX: event.clientX,
+      startY: event.clientY,
+      moved: false,
+    };
+  }
+
+  function handleCandidatePointerMove(event: PointerEvent) {
+    const drag = candidateDrag;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    if (!drag.moved) {
+      if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 4) return;
+      drag.moved = true;
+    }
+    event.preventDefault();
+    const list = candidateListEl;
+    if (list) {
+      const rect = list.getBoundingClientRect();
+      if (event.clientY < rect.top + 22) list.scrollTop -= 16;
+      else if (event.clientY > rect.bottom - 22) list.scrollTop += 16;
+    }
+    const hit = document.elementFromPoint(event.clientX, event.clientY);
+    const row = hit?.closest<HTMLElement>("[data-candidate-index]");
+    if (!row) return;
+    const index = Number(row.dataset.candidateIndex);
+    if (!Number.isInteger(index) || index < 0 || index >= filteredCandidates.length) return;
+    applyCandidateRange(drag.startIndex, index, drag.base);
+  }
+
+  function handleCandidatePointerUp(event: PointerEvent) {
+    const drag = candidateDrag;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    candidateDrag = null;
+    if (!drag.moved) return;
+    suppressCandidateClick = true;
+    const startPath = filteredCandidates[drag.startIndex]?.path;
+    if (startPath) candidateAnchorPath = startPath;
+    window.setTimeout(() => {
+      suppressCandidateClick = false;
+    }, 0);
   }
 
   const configSummary = $derived.by(() => {
@@ -940,10 +1059,16 @@
       folderListing = result;
       scanFolder = result.folder || folder;
       selectedPaths = {};
+      candidateAnchorPath = "";
+      candidateDrag = null;
+      suppressCandidateClick = false;
       saveQuery = "";
     } catch (e) {
       folderListing = null;
       selectedPaths = {};
+      candidateAnchorPath = "";
+      candidateDrag = null;
+      suppressCandidateClick = false;
       scanError = String(e);
     } finally {
       listing = false;
@@ -1104,6 +1229,12 @@
   });
 </script>
 
+<svelte:window
+  onpointermove={handleCandidatePointerMove}
+  onpointerup={handleCandidatePointerUp}
+  onpointercancel={handleCandidatePointerUp}
+/>
+
 <div class="evolution">
   <div class="head-row">
     <div>
@@ -1139,9 +1270,10 @@
       </div>
       <p class="muted small">
         Lista los archivos <code>.v2</code> que haya directamente en la carpeta con su fecha de
-        juego, país y mods, y marca solo los saves de la partida que quieras incluir. Los
-        seleccionados se analizan y registran como snapshots ordenados por fecha de juego; un
-        error en un archivo no detiene el resto.
+        juego, país y mods, y marca solo los saves de la partida que quieras incluir. Pulsa
+        <strong>Shift+clic</strong> o arrastra el ratón sobre la lista para seleccionar varias saves
+        a la vez. Los seleccionados se analizan y registran como snapshots ordenados por fecha de
+        juego; un error en un archivo no detiene el resto.
       </p>
       <div class="scan-row">
         <input
@@ -1226,15 +1358,28 @@
           {#if selectionWarning}
             <p class="banner warn small-banner">{selectionWarning}</p>
           {/if}
-          <ul class="candidate-list">
-            {#each filteredCandidates as c (c.path)}
+          <ul
+            class="candidate-list"
+            bind:this={candidateListEl}
+            role="listbox"
+            aria-multiselectable="true"
+            aria-label="Saves de la carpeta"
+          >
+            {#each filteredCandidates as c, index (c.path)}
               <li
                 class="candidate"
                 class:selected={selectedPaths[c.path] === true}
                 class:error={!!c.error}
                 class:recorded={c.recorded}
+                role="option"
+                aria-selected={selectedPaths[c.path] === true}
+                tabindex={scanning || c.error ? -1 : 0}
+                data-candidate-index={index}
+                onclick={(event) => handleCandidateClick(event, c, index)}
+                onkeydown={(event) => handleCandidateKeyDown(event, c, index)}
+                onpointerdown={(event) => handleCandidatePointerDown(event, c, index)}
               >
-                <label
+                <span
                   class="candidate-check"
                   title={c.error ?? c.path}
                 >
@@ -1242,11 +1387,10 @@
                     type="checkbox"
                     checked={selectedPaths[c.path] === true}
                     disabled={scanning || !!c.error}
-                    onchange={() => toggleCandidate(c.path)}
                     aria-label={`Incluir ${c.fileName}`}
                   />
                   <span class="file">{c.fileName}</span>
-                </label>
+                </span>
                 <span class="cand-date">{c.gameDate || "sin fecha"}</span>
                 {#if c.player || c.playerName}
                   <span class="cand-player" title={`País jugado: ${c.player}`}>
@@ -2585,9 +2729,14 @@
     border-bottom: 1px solid var(--border);
     font-size: 0.76rem;
     border-left: 3px solid transparent;
+    cursor: pointer;
+    user-select: none;
   }
   .candidate:last-child {
     border-bottom: none;
+  }
+  .candidate:not(.error):hover {
+    background: rgba(255, 255, 255, 0.03);
   }
   .candidate.selected {
     background: rgba(201, 162, 39, 0.1);
@@ -2595,6 +2744,7 @@
   }
   .candidate.error {
     border-left-color: var(--danger);
+    cursor: default;
   }
   .candidate-check {
     display: inline-flex;

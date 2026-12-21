@@ -115,7 +115,9 @@ watcher solo funcionan en la app Tauri.
      **Listar saves**: verás cada archivo con su fecha de juego, país, mods y
      si ya está en el historial. Marca solo los saves de la partida que quieras
      incluir (o usa **Seleccionar todos**, **Solo pendientes** / **Ninguno** y
-     el filtro) y pulsa **Analizar seleccionados**: se analizan con el
+     el filtro); también puedes seleccionar varias saves a la vez con
+     **Shift+clic** o arrastrando el ratón sobre la lista. Pulsa
+     **Analizar seleccionados**: se analizan con el
      juego/mods de Ajustes, se registran ordenados por fecha y se muestra el
      resultado por archivo. Si mezclas países o mods de partida distintos, la
      app avisa antes de combinar sus series. La selección de saves se
