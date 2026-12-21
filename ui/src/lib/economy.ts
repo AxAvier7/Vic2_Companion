@@ -1,6 +1,7 @@
 import type { EconomyProduct } from "./types";
+import { localeTag, t } from "./i18n.svelte";
 
-/** Compact Spanish number with K/M/B suffixes (matching the Java analyzer). */
+/** Compact number with K/M/B suffixes (matching the Java analyzer). */
 export function formatCompact(n: number, digits?: number): string {
   if (!Number.isFinite(n)) return "-";
   const abs = Math.abs(n);
@@ -13,11 +14,11 @@ export function formatCompact(n: number, digits?: number): string {
     if (abs >= div) {
       const scaled = n / div;
       const d = digits ?? (Math.abs(scaled) < 100 ? 2 : 1);
-      return `${scaled.toLocaleString("es-ES", { maximumFractionDigits: d })} ${suffix}`;
+      return `${scaled.toLocaleString(localeTag(), { maximumFractionDigits: d })} ${suffix}`;
     }
   }
   const d = digits ?? (abs > 0 && abs < 10 ? 2 : abs < 100 ? 1 : 0);
-  return n.toLocaleString("es-ES", { maximumFractionDigits: d });
+  return n.toLocaleString(localeTag(), { maximumFractionDigits: d });
 }
 
 export function formatMoney(n: number): string {
@@ -27,31 +28,31 @@ export function formatMoney(n: number): string {
 
 export function formatPerCapita(n: number): string {
   if (!Number.isFinite(n)) return "-";
-  return `${n.toLocaleString("es-ES", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} £`;
+  return `${n.toLocaleString(localeTag(), { minimumFractionDigits: 2, maximumFractionDigits: 2 })} £`;
 }
 
 export function formatPercent(n: number, digits = 1): string {
   if (!Number.isFinite(n)) return "-";
-  return `${n.toLocaleString("es-ES", { maximumFractionDigits: digits })} %`;
+  return `${n.toLocaleString(localeTag(), { maximumFractionDigits: digits })} %`;
 }
 
 export function formatPrice(n: number): string {
   if (!Number.isFinite(n)) return "-";
-  return `${n.toLocaleString("es-ES", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} £`;
+  return `${n.toLocaleString(localeTag(), { minimumFractionDigits: 2, maximumFractionDigits: 2 })} £`;
 }
 
 export function categoryLabel(category: string): string {
   switch (category) {
     case "military_goods":
-      return "Militares";
+      return t("economy.cat.military");
     case "raw_material_goods":
-      return "Materias primas";
+      return t("economy.cat.rawMaterial");
     case "industrial_goods":
-      return "Industriales";
+      return t("economy.cat.industrial");
     case "consumer_goods":
-      return "Consumo";
+      return t("economy.cat.consumer");
     default:
-      return "Otros";
+      return t("economy.cat.other");
   }
 }
 
@@ -61,9 +62,9 @@ export function productColor(product: Pick<EconomyProduct, "color">): string {
 }
 
 export function trendLabel(trend: EconomyProduct["trend"]): string {
-  if (trend === "UP") return "▲ Sube";
-  if (trend === "DOWN") return "▼ Baja";
-  return "— Estable";
+  if (trend === "UP") return t("economy.trend.up");
+  if (trend === "DOWN") return t("economy.trend.down");
+  return t("economy.trend.stable");
 }
 
 /** Truncates a label for chart axes. */

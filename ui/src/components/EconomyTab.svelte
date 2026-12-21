@@ -19,6 +19,7 @@
     trendLabel,
   } from "../lib/economy";
   import { exportFileName, pickExportPath, savePngDataUrl } from "../lib/export";
+  import { localeTag, t } from "../lib/i18n.svelte";
   import EcoBarChart from "./EcoBarChart.svelte";
   import ExportMenu from "./ExportMenu.svelte";
   import Flag from "./Flag.svelte";
@@ -27,12 +28,12 @@
 
   let { economy, elapsedMs = 0 }: { economy: EconomyContext; elapsedMs?: number } = $props();
 
-  const exportOptions: ExportOption[] = [
-    { kind: "economy-json", label: "JSON completo", ext: "json", filter: "JSON" },
-    { kind: "economy-summary-csv", label: "CSV de resumen", ext: "csv", filter: "CSV" },
-    { kind: "economy-countries-csv", label: "CSV de países", ext: "csv", filter: "CSV" },
-    { kind: "economy-products-csv", label: "CSV de productos", ext: "csv", filter: "CSV" },
-  ];
+  const exportOptions = $derived.by((): ExportOption[] => [
+    { kind: "economy-json", label: t("economy.exportFullJson"), ext: "json", filter: "JSON" },
+    { kind: "economy-summary-csv", label: t("economy.exportSummaryCsv"), ext: "csv", filter: "CSV" },
+    { kind: "economy-countries-csv", label: t("economy.exportCountriesCsv"), ext: "csv", filter: "CSV" },
+    { kind: "economy-products-csv", label: t("economy.exportProductsCsv"), ext: "csv", filter: "CSV" },
+  ]);
 
   let gdpChart = $state<{ pngDataUrl: (title?: string) => string | null } | null>(null);
   let pngBusy = $state(false);
@@ -42,9 +43,11 @@
   async function exportGdpPng() {
     pngMsg = "";
     pngError = "";
-    const dataUrl = gdpChart?.pngDataUrl(`Top países por PIB · ${economy.metadata.date}`);
+    const dataUrl = gdpChart?.pngDataUrl(
+      t("economy.png.title", { date: economy.metadata.date }),
+    );
     if (!dataUrl) {
-      pngError = "La gráfica aún no está lista.";
+      pngError = t("economy.png.notReady");
       return;
     }
     pngBusy = true;
@@ -52,11 +55,11 @@
       const path = await pickExportPath(
         exportFileName("vic2-pib-paises", economy.metadata.date, "png"),
         "png",
-        "Imagen PNG",
+        t("economy.png.filter"),
       );
       if (!path) return;
       const result = await savePngDataUrl(dataUrl, path);
-      pngMsg = `PNG exportado: ${result.path}`;
+      pngMsg = t("economy.png.done", { path: result.path });
     } catch (e) {
       pngError = String(e);
     } finally {
@@ -167,6 +170,10 @@
     return countriesByTag.get(tag)?.name || tag;
   }
 
+  function membersLabel(n: number): string {
+    return n === 1 ? t("economy.members.one") : t("economy.members.many", { n });
+  }
+
   function isSphereLeader(tag: string): boolean {
     return spheresByLeader.has(tag);
   }
@@ -234,9 +241,12 @@
       const top = (sphereProductRowsByLeader.get(sphere.leader) ?? []).slice(0, 10);
       map.set(sphere.leader, {
         labels: top.map((r) => shortLabel(r.displayName, 12)),
-        fullLabels: top.map(
-          (r) =>
-            `${r.displayName} · ${formatCompact(r.output)} uds · ${formatPercent(r.gdpPart)} del PIB de la esfera`,
+        fullLabels: top.map((r) =>
+          t("economy.spheres.productFull", {
+            name: r.displayName,
+            output: formatCompact(r.output),
+            share: formatPercent(r.gdpPart),
+          }),
         ),
         values: top.map((r) => r.gdp),
       });
@@ -264,9 +274,12 @@
 
   const sphereGdpChart = $derived({
     labels: economy.spheres.map((s) => shortLabel(countryLabel(s.leader), 12)),
-    fullLabels: economy.spheres.map(
-      (s) =>
-        `${countryLabel(s.leader)} · ${formatPercent(s.gdpPart)} del PIB mundial · ${s.members.length} ${s.members.length === 1 ? "miembro" : "miembros"}`,
+    fullLabels: economy.spheres.map((s) =>
+      t("economy.spheres.gdpFull", {
+        country: countryLabel(s.leader),
+        share: formatPercent(s.gdpPart),
+        members: membersLabel(s.members.length),
+      }),
     ),
     flagTags: economy.spheres.map((s) => s.leader),
     values: economy.spheres.map((s) => s.gdp),
@@ -278,13 +291,13 @@
     const items: { label: string; detail?: string; value: number }[] = economy.spheres.map(
       (s) => ({
         label: countryLabel(s.leader),
-        detail: `${s.members.length} ${s.members.length === 1 ? "miembro" : "miembros"}`,
+        detail: membersLabel(s.members.length),
         value: s.gdp,
       }),
     );
     const rest = Math.max(0, economy.summary.totalGdp - spheresGdp);
     if (rest > 0) {
-      items.push({ label: "Resto del mundo", value: rest });
+      items.push({ label: t("economy.restOfWorld"), value: rest });
     }
     return items;
   });
@@ -312,7 +325,7 @@
   });
   const categoriesList = $derived(
     [...new Set(economy.products.map((p) => p.category))].sort((a, b) =>
-      categoryLabel(a).localeCompare(categoryLabel(b), "es"),
+      categoryLabel(a).localeCompare(categoryLabel(b), localeTag()),
     ),
   );
 
@@ -368,7 +381,7 @@
     return [...list].sort((a, b) => {
       let primary: number;
       if (countrySort === "name") {
-        primary = (a.name || a.tag).localeCompare(b.name || b.tag, "es");
+        primary = (a.name || a.tag).localeCompare(b.name || b.tag, localeTag());
       } else if (countrySort === "rank") {
         primary = a.rank - b.rank;
       } else {
@@ -455,14 +468,14 @@
     return [...list].sort((a, b) => {
       let primary: number;
       if (productSort === "name") {
-        primary = (a.displayName || a.name).localeCompare(b.displayName || b.name, "es");
+        primary = (a.displayName || a.name).localeCompare(b.displayName || b.name, localeTag());
       } else if (productSort === "category") {
-        primary = categoryLabel(a.category).localeCompare(categoryLabel(b.category), "es");
+        primary = categoryLabel(a.category).localeCompare(categoryLabel(b.category), localeTag());
       } else {
         primary = a[productSort] - b[productSort];
       }
       if (primary !== 0) return primary * dir;
-      return (a.displayName || a.name).localeCompare(b.displayName || b.name, "es");
+      return (a.displayName || a.name).localeCompare(b.displayName || b.name, localeTag());
     });
   });
 
@@ -551,29 +564,32 @@
 
   function signed(n: number, digits = 2): string {
     if (!Number.isFinite(n)) return "-";
-    const text = n.toLocaleString("es-ES", { maximumFractionDigits: digits });
+    const text = n.toLocaleString(localeTag(), { maximumFractionDigits: digits });
     return n > 0 ? `+${text}` : text;
   }
 </script>
 
 <div class="economy">
   <div class="head-row">
-    <div class="segmented" role="group" aria-label="Sección de economía">
+    <div class="segmented" role="group" aria-label={t("economy.sectionAria")}>
       <button class:active={view === "summary"} onclick={() => (view = "summary")}>
-        Resumen
+        {t("economy.viewSummary")}
       </button>
       <button class:active={view === "spheres"} onclick={() => (view = "spheres")}>
-        Esferas ({economy.spheres.length})
+        {t("economy.viewSpheres", { n: economy.spheres.length })}
       </button>
       <button class:active={view === "countries"} onclick={() => (view = "countries")}>
-        Países ({economy.countries.length})
+        {t("economy.viewCountries", { n: economy.countries.length })}
       </button>
       <button class:active={view === "products"} onclick={() => (view = "products")}>
-        Productos ({economy.products.length})
+        {t("economy.viewProducts", { n: economy.products.length })}
       </button>
     </div>
     <span class="muted date-note">
-      {economy.metadata.date} · {economy.popCount.toLocaleString("es-ES")} POPs{#if elapsedMs > 0}{` · análisis en ${Math.round(elapsedMs)} ms`}{/if}
+      {t("economy.dateNote", {
+        date: economy.metadata.date,
+        pop: economy.popCount.toLocaleString(localeTag()),
+      })}{#if elapsedMs > 0}{t("economy.analysisTime", { ms: Math.round(elapsedMs) })}{/if}
     </span>
     <ExportMenu
       prefix="vic2-economia"
@@ -585,12 +601,14 @@
   {#if view === "summary"}
     <div class="cards">
       <div class="card">
-        <span class="muted">Fecha</span>
+        <span class="muted">{t("economy.summary.date")}</span>
         <strong>{economy.metadata.date || "-"}</strong>
-        <small class="muted">Inicio: {economy.metadata.start_date || "-"}</small>
+        <small class="muted">
+          {t("economy.summary.start", { date: economy.metadata.start_date || "-" })}
+        </small>
       </div>
       <div class="card">
-        <span class="muted">País jugador</span>
+        <span class="muted">{t("economy.summary.playerCountry")}</span>
         {#if playerCountry}
           <strong class="with-flag">
             <Flag tag={playerCountry.tag} width={25} />
@@ -604,87 +622,94 @@
         {/if}
       </div>
       <div class="card">
-        <span class="muted">PIB total (países)</span>
+        <span class="muted">{t("economy.summary.totalGdp")}</span>
         <strong>{formatMoney(economy.summary.totalGdp)}</strong>
-        <small class="muted">{economy.summary.countriesCount} países</small>
+        <small class="muted">
+          {t("economy.summary.countriesCount", { n: economy.summary.countriesCount })}
+        </small>
       </div>
       <div class="card">
-        <span class="muted">Población total</span>
+        <span class="muted">{t("economy.summary.totalPopulation")}</span>
         <strong>{formatCompact(economy.summary.totalPopulation)}</strong>
-        <small class="muted">{economy.popCount.toLocaleString("es-ES")} POPs</small>
+        <small class="muted">
+          {t("economy.summary.popCount", { n: economy.popCount.toLocaleString(localeTag()) })}
+        </small>
       </div>
       <div class="card">
-        <span class="muted">Consumo (compras)</span>
+        <span class="muted">{t("economy.summary.consumption")}</span>
         <strong>{formatMoney(economy.summary.totalConsumption)}</strong>
       </div>
       <div class="card">
-        <span class="muted">Exportaciones</span>
+        <span class="muted">{t("economy.summary.exports")}</span>
         <strong>{formatMoney(economy.summary.totalExport)}</strong>
       </div>
       <div class="card">
-        <span class="muted">Importaciones</span>
+        <span class="muted">{t("economy.summary.imports")}</span>
         <strong>{formatMoney(economy.summary.totalImport)}</strong>
       </div>
       <div class="card">
-        <span class="muted">Ingresos de oro</span>
+        <span class="muted">{t("economy.summary.goldIncome")}</span>
         <strong>{formatMoney(economy.summary.goldIncome)}</strong>
       </div>
       <div class="card">
-        <span class="muted">Esferas de influencia</span>
+        <span class="muted">{t("economy.summary.influenceSpheres")}</span>
         <strong>{economy.spheres.length}</strong>
-        <small class="muted">{sphereMembersCount} países en esferas</small>
+        <small class="muted">
+          {t("economy.summary.countriesInSpheres", { n: sphereMembersCount })}
+        </small>
       </div>
     </div>
 
     <section class="panel">
       <div class="panel-head">
-        <h2>Mercado mundial</h2>
-        <span class="muted small">{economy.summary.goodsCount} productos</span>
+        <h2>{t("economy.world.title")}</h2>
+        <span class="muted small">
+          {t("economy.world.goodsCount", { n: economy.summary.goodsCount })}
+        </span>
       </div>
       <div class="stat-row">
         <div class="stat">
-          <span class="muted">Precio medio ponderado</span>
+          <span class="muted">{t("economy.world.avgPrice")}</span>
           <strong>{formatPrice(economy.summary.worldAvgPrice)}</strong>
-          <small class="muted">Base: {formatPrice(economy.summary.worldAvgBasePrice)}</small>
+          <small class="muted">
+            {t("economy.world.basePrice", { price: formatPrice(economy.summary.worldAvgBasePrice) })}
+          </small>
         </div>
         <div class="stat">
-          <span class="muted">Oferta valorada</span>
+          <span class="muted">{t("economy.world.supplyValue")}</span>
           <strong>{formatMoney(economy.summary.worldProductSupply)}</strong>
         </div>
         <div class="stat">
-          <span class="muted">Consumo valorado</span>
+          <span class="muted">{t("economy.world.consumptionValue")}</span>
           <strong>{formatMoney(economy.summary.worldProductConsumption)}</strong>
         </div>
         <div class="stat">
-          <span class="muted">Demanda valorada</span>
+          <span class="muted">{t("economy.world.demandValue")}</span>
           <strong>{formatMoney(economy.summary.worldProductDemand)}</strong>
         </div>
         <div class="stat">
-          <span class="muted">Demanda máxima</span>
+          <span class="muted">{t("economy.world.maxDemandValue")}</span>
           <strong>{formatMoney(economy.summary.worldProductMaxDemand)}</strong>
         </div>
         <div class="stat">
-          <span class="muted">Producción real</span>
+          <span class="muted">{t("economy.world.actualSupply")}</span>
           <strong>{formatMoney(economy.summary.worldProductActualSupply)}</strong>
         </div>
       </div>
-      <p class="note muted">
-        Oferta, demanda y producción están valoradas a precio de mercado. El PIB de cada país se
-        calcula en libras sumando el valor de lo vendido por cada sector, descontando insumos.
-      </p>
+      <p class="note muted">{t("economy.world.note")}</p>
     </section>
 
     <div class="two-col">
       <section class="panel">
         <div class="panel-head">
-          <h2>Top 10 países por PIB</h2>
+          <h2>{t("economy.topGdp.title")}</h2>
           <button
             class="secondary"
             onclick={() => void exportGdpPng()}
             disabled={pngBusy}
-            title="Exportar esta gráfica como imagen PNG"
+            title={t("economy.png.exportTitle")}
           >
-            {pngBusy ? "Exportando…" : "PNG"}
+            {pngBusy ? t("export.exporting") : "PNG"}
           </button>
         </div>
         <EcoBarChart
@@ -695,7 +720,7 @@
           values={topGdpChart.values}
           formatter={formatMoney}
           height={230}
-          ariaLabel="PIB de los principales países"
+          ariaLabel={t("economy.topGdp.aria")}
         />
         {#if pngError}
           <p class="png-msg error">{pngError}</p>
@@ -724,8 +749,8 @@
 
       <section class="panel">
         <div class="panel-head">
-          <h2>Productos más inflados</h2>
-          <span class="muted small">precio actual / precio base</span>
+          <h2>{t("economy.topInflation.title")}</h2>
+          <span class="muted small">{t("economy.topInflation.hint")}</span>
         </div>
         <div class="bar-list">
           {#each topInflation as p (p.name)}
@@ -747,12 +772,12 @@
               </div>
             </button>
           {:else}
-            <p class="muted">Sin datos de precios.</p>
+            <p class="muted">{t("economy.topInflation.empty")}</p>
           {/each}
         </div>
 
         <div class="panel-head second">
-          <h2>Mayor consumo por valor</h2>
+          <h2>{t("economy.topConsumption.title")}</h2>
         </div>
         <div class="bar-list">
           {#each topConsumption as { product, value } (product.name)}
@@ -772,36 +797,40 @@
               </div>
             </button>
           {:else}
-            <p class="muted">Sin consumo registrado.</p>
+            <p class="muted">{t("economy.topConsumption.empty")}</p>
           {/each}
         </div>
       </section>
     </div>
   {:else if view === "spheres"}
     <p class="note muted sphere-note">
-      Las 8 esferas corresponden a las grandes potencias con
-      <span class="code">last_greatness_date</span> más reciente de la save. Los miembros se leen de
-      las relaciones <span class="code">level=5</span> de cada líder; los totales incluyen al líder
-      y a sus miembros, y los ejércitos y armadas suman brigadas, hombres, barcos y fuerza naval.
-      Los países con 0 miembros también conservan su esfera.
+      {t("economy.spheres.noteBefore")}
+      <span class="code">last_greatness_date</span>
+      {t("economy.spheres.noteMiddle")}
+      <span class="code">level=5</span>
+      {t("economy.spheres.noteAfter")}
     </p>
 
     {#if economy.spheres.length === 0}
       <section class="panel">
-        <p class="muted">Esta save no registra esferas de influencia.</p>
+        <p class="muted">{t("economy.spheres.empty")}</p>
       </section>
     {:else}
       <section class="panel">
         <div class="panel-head">
-          <h2>Resumen de las esferas</h2>
+          <h2>{t("economy.spheres.summaryTitle")}</h2>
           <span class="muted small">
-            {economy.spheres.length} esferas · {sphereMembersCount} miembros ·
-            {sphereDependencyTotals.puppets} puppets · {sphereDependencyTotals.substates} subestados
+            {t("economy.spheres.summaryMeta", {
+              count: economy.spheres.length,
+              members: membersLabel(sphereMembersCount),
+              puppets: t("economy.puppetsCount", { n: sphereDependencyTotals.puppets }),
+              substates: t("economy.substatesCount", { n: sphereDependencyTotals.substates }),
+            })}
           </span>
         </div>
         <div class="sphere-charts">
           <div>
-            <h3>PIB por esfera</h3>
+            <h3>{t("economy.spheres.gdpBySphere")}</h3>
             <EcoBarChart
               categories={sphereGdpChart.labels}
               fullLabels={sphereGdpChart.fullLabels}
@@ -809,18 +838,18 @@
               values={sphereGdpChart.values}
               formatter={formatMoney}
               height={220}
-              ariaLabel="PIB de cada esfera de influencia"
-              emptyText="Sin PIB registrado para las esferas."
+              ariaLabel={t("economy.spheres.gdpAria")}
+              emptyText={t("economy.spheres.gdpEmpty")}
             />
           </div>
           <div>
-            <h3>Reparto del PIB mundial</h3>
+            <h3>{t("economy.spheres.worldGdpShare")}</h3>
             <PieChart
               items={sphereWorldPieItems}
               height={200}
               valueFormatter={formatMoney}
-              ariaLabel="Peso de cada esfera en el PIB mundial"
-              emptyText="Sin datos de PIB."
+              ariaLabel={t("economy.spheres.worldGdpAria")}
+              emptyText={t("economy.spheres.worldGdpEmpty")}
             />
           </div>
         </div>
@@ -839,64 +868,87 @@
               <Flag tag={sphere.leader} width={24} />
               <span>{leader?.name || sphere.leader}</span>
               <small class="muted code">{sphere.leader}</small>
-              <span class="badge sphere">Líder de esfera</span>
+              <span class="badge sphere">{t("economy.sphereLeader")}</span>
             </h2>
             <span class="muted small">
-              {sphere.members.length} {sphere.members.length === 1 ? "miembro" : "miembros"} ·
-              {deps.puppets} puppets · {deps.substates} subestados ·
-              {formatPercent(sphere.gdpPart)} del PIB mundial
+              {t("economy.spheres.meta", {
+                members: membersLabel(sphere.members.length),
+                puppets: t("economy.puppetsCount", { n: deps.puppets }),
+                substates: t("economy.substatesCount", { n: deps.substates }),
+                share: formatPercent(sphere.gdpPart),
+              })}
             </span>
           </div>
 
           <div class="stat-row">
             <div class="stat accent">
-              <span class="muted">PIB de la esfera</span>
+              <span class="muted">{t("economy.spheres.gdp")}</span>
               <strong>{formatMoney(sphere.gdp)}</strong>
-              <small class="muted">{formatPercent(sphere.gdpPart)} del PIB mundial</small>
+              <small class="muted">
+                {t("economy.ofWorldGdp", { share: formatPercent(sphere.gdpPart) })}
+              </small>
             </div>
             <div class="stat">
-              <span class="muted">PIB per cápita</span>
+              <span class="muted">{t("economy.gdpPerCapita")}</span>
               <strong>{formatPerCapita(sphere.gdpPerCapita)}</strong>
             </div>
             <div class="stat">
-              <span class="muted">Población</span>
+              <span class="muted">{t("economy.population")}</span>
               <strong>{formatCompact(sphere.population)}</strong>
-              <small class="muted">{formatPercent(sphere.populationPart)} de la población mundial</small>
+              <small class="muted">
+                {t("economy.ofWorldPopulation", { share: formatPercent(sphere.populationPart) })}
+              </small>
             </div>
             <div class="stat">
-              <span class="muted">Ejército</span>
-              <strong>{sphere.armyBrigades.toLocaleString("es-ES")} brigadas</strong>
-              <small class="muted">{formatCompact(sphere.armyStrength)} hombres</small>
+              <span class="muted">{t("economy.army")}</span>
+              <strong>
+                {t("economy.brigadesCount", {
+                  n: sphere.armyBrigades.toLocaleString(localeTag()),
+                })}
+              </strong>
+              <small class="muted">
+                {t("economy.menCount", { n: formatCompact(sphere.armyStrength) })}
+              </small>
             </div>
             <div class="stat">
-              <span class="muted">Armada</span>
-              <strong>{sphere.navyShips.toLocaleString("es-ES")} barcos</strong>
-              <small class="muted">Fuerza naval {formatCompact(sphere.navyStrength)}</small>
+              <span class="muted">{t("economy.navy")}</span>
+              <strong>
+                {t("economy.shipsCount", {
+                  n: sphere.navyShips.toLocaleString(localeTag()),
+                })}
+              </strong>
+              <small class="muted">
+                {t("economy.navalStrength", { n: formatCompact(sphere.navyStrength) })}
+              </small>
             </div>
             <div class="stat">
-              <span class="muted">Ingresos de oro</span>
+              <span class="muted">{t("economy.summary.goldIncome")}</span>
               <strong>{formatMoney(sphere.goldIncome)}</strong>
             </div>
             <div class="stat">
-              <span class="muted">Comercio</span>
+              <span class="muted">{t("economy.trade")}</span>
               <strong>{formatMoney(sphere.exports)}</strong>
-              <small class="muted">Importa {formatMoney(sphere.imports)}</small>
+              <small class="muted">
+                {t("economy.importsValue", { value: formatMoney(sphere.imports) })}
+              </small>
             </div>
           </div>
 
           <div class="sphere-charts">
             <div>
-              <h3>Reparto del PIB de la esfera</h3>
+              <h3>{t("economy.spheres.sphereGdpShare")}</h3>
               <PieChart
                 items={spherePieByLeader.get(sphere.leader) ?? []}
                 height={190}
                 valueFormatter={formatMoney}
-                ariaLabel={`Reparto del PIB de la esfera de ${leader?.name || sphere.leader}`}
-                emptyText="Sin PIB registrado para los países de esta esfera."
+                ariaLabel={t("economy.spheres.sphereGdpAria", {
+                  country: leader?.name || sphere.leader,
+                })}
+                emptyText={t("economy.spheres.sphereGdpEmpty")}
               />
             </div>
             <div>
-              <h3>Producción por producto (aporte al PIB)</h3>
+              <h3>{t("economy.spheres.productionTitle")}</h3>
               <EcoBarChart
                 categories={productChart.labels}
                 fullLabels={productChart.fullLabels}
@@ -904,14 +956,16 @@
                 formatter={formatMoney}
                 height={200}
                 color="#e07a5f"
-                ariaLabel={`Producción de la esfera de ${leader?.name || sphere.leader}`}
-                emptyText="Sin producción registrada en esta esfera."
+                ariaLabel={t("economy.spheres.productionAria", {
+                  country: leader?.name || sphere.leader,
+                })}
+                emptyText={t("economy.spheres.productionEmpty")}
               />
             </div>
           </div>
 
           {#if productRows.length > 0}
-            <h3>Principales productos de la esfera</h3>
+            <h3>{t("economy.spheres.topProducts")}</h3>
             <div class="bar-list sphere-products">
               {#each productRows.slice(0, 6) as p (p.name)}
                 <div class="bar-row static">
@@ -921,7 +975,11 @@
                       <span>{p.displayName}</span>
                     </span>
                     <span class="muted">
-                      {formatCompact(p.output)} uds · {formatMoney(p.gdp)} · {formatPercent(p.gdpPart)}
+                      {t("economy.sphereProductMeta", {
+                        output: formatCompact(p.output),
+                        gdp: formatMoney(p.gdp),
+                        share: formatPercent(p.gdpPart),
+                      })}
                     </span>
                   </div>
                   <div class="bar alt">
@@ -932,21 +990,21 @@
             </div>
           {/if}
 
-          <h3>Composición de la esfera</h3>
+          <h3>{t("economy.spheres.composition")}</h3>
           <div class="table-wrap inner">
             <table>
               <thead>
                 <tr>
-                  <th>País</th>
-                  <th>Papel y relaciones</th>
-                  <th class="num">PIB £</th>
-                  <th class="num">% esfera</th>
-                  <th class="num">% mundo</th>
-                  <th class="num">Población</th>
-                  <th class="num">Brigadas</th>
-                  <th class="num">Hombres</th>
-                  <th class="num">Barcos</th>
-                  <th class="num">Fuerza naval</th>
+                  <th>{t("economy.colCountry")}</th>
+                  <th>{t("economy.colRoleRelations")}</th>
+                  <th class="num">{t("economy.colGdpPounds")}</th>
+                  <th class="num">{t("economy.colPercentSphere")}</th>
+                  <th class="num">{t("economy.colPercentWorld")}</th>
+                  <th class="num">{t("economy.colPopulation")}</th>
+                  <th class="num">{t("economy.colBrigades")}</th>
+                  <th class="num">{t("economy.colMen")}</th>
+                  <th class="num">{t("economy.colShips")}</th>
+                  <th class="num">{t("economy.colNavalStrength")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -970,24 +1028,30 @@
                     <td>
                       <div class="badges">
                         {#if c.tag === sphere.leader}
-                          <span class="badge sphere">Líder</span>
+                          <span class="badge sphere">{t("economy.badgeLeader")}</span>
                         {:else}
-                          <span class="badge">Miembro</span>
+                          <span class="badge">{t("economy.badgeMember")}</span>
                         {/if}
                         {#if c.puppetOf}
                           <span
                             class="badge puppet"
-                            title={`Puppet de ${countryLabel(c.puppetOf)} (${c.puppetOf})`}
+                            title={t("economy.badgePuppetTitle", {
+                              country: countryLabel(c.puppetOf),
+                              tag: c.puppetOf,
+                            })}
                           >
-                            Puppet de {countryLabel(c.puppetOf)}
+                            {t("economy.badgePuppet", { country: countryLabel(c.puppetOf) })}
                           </span>
                         {/if}
                         {#if c.substateOf}
                           <span
                             class="badge substate"
-                            title={`Subestado de ${countryLabel(c.substateOf)} (${c.substateOf})`}
+                            title={t("economy.badgeSubstateTitle", {
+                              country: countryLabel(c.substateOf),
+                              tag: c.substateOf,
+                            })}
                           >
-                            Subestado de {countryLabel(c.substateOf)}
+                            {t("economy.badgeSubstate", { country: countryLabel(c.substateOf) })}
                           </span>
                         {/if}
                       </div>
@@ -996,9 +1060,9 @@
                     <td class="num">{formatPercent(shareOfSphere(c, sphere))}</td>
                     <td class="num">{formatPercent(c.gdpPart)}</td>
                     <td class="num">{formatCompact(c.population)}</td>
-                    <td class="num">{c.military.armyBrigades.toLocaleString("es-ES")}</td>
+                    <td class="num">{c.military.armyBrigades.toLocaleString(localeTag())}</td>
                     <td class="num">{formatCompact(c.military.armyStrength)}</td>
-                    <td class="num">{c.military.navyShips.toLocaleString("es-ES")}</td>
+                    <td class="num">{c.military.navyShips.toLocaleString(localeTag())}</td>
                     <td class="num">{formatCompact(c.military.navyStrength)}</td>
                   </tr>
                 {/each}
@@ -1012,11 +1076,13 @@
     <div class="toolbar">
       <input
         type="search"
-        placeholder="Buscar país, etiqueta o gobierno…"
+        placeholder={t("economy.countries.searchPlaceholder")}
         bind:value={countryQuery}
-        aria-label="Buscar países"
+        aria-label={t("economy.countries.searchAria")}
       />
-      <span class="muted count">{filteredCountries.length} de {economy.countries.length}</span>
+      <span class="muted count">
+        {t("economy.countOf", { shown: filteredCountries.length, total: economy.countries.length })}
+      </span>
     </div>
 
     <div class="table-wrap">
@@ -1030,48 +1096,54 @@
             </th>
             <th>
               <button class="sort" onclick={() => sortCountries("name")}>
-                País{sortMark(countrySort === "name", countryAsc)}
+                {t("economy.colCountry")}{sortMark(countrySort === "name", countryAsc)}
               </button>
             </th>
-            <th>Esfera</th>
+            <th>{t("economy.colSphere")}</th>
             <th class="num">
               <button class="sort" onclick={() => sortCountries("gdp")}>
-                PIB £{sortMark(countrySort === "gdp", countryAsc)}
+                {t("economy.colGdpPounds")}{sortMark(countrySort === "gdp", countryAsc)}
               </button>
             </th>
             <th class="num">
               <button class="sort" onclick={() => sortCountries("gdpPerCapita")}>
-                PIB/hab{sortMark(countrySort === "gdpPerCapita", countryAsc)}
+                {t("economy.colGdpPerCapita")}{sortMark(countrySort === "gdpPerCapita", countryAsc)}
               </button>
             </th>
             <th class="num">
               <button class="sort" onclick={() => sortCountries("population")}>
-                Población{sortMark(countrySort === "population", countryAsc)}
+                {t("economy.colPopulation")}{sortMark(countrySort === "population", countryAsc)}
               </button>
             </th>
             <th class="num">
               <button class="sort" onclick={() => sortCountries("unemploymentRgo")}>
-                Desemp. RGO{sortMark(countrySort === "unemploymentRgo", countryAsc)}
+                {t("economy.colUnemploymentRgo")}{sortMark(
+                  countrySort === "unemploymentRgo",
+                  countryAsc,
+                )}
               </button>
             </th>
             <th class="num">
               <button class="sort" onclick={() => sortCountries("unemploymentFactory")}>
-                Desemp. fábrica{sortMark(countrySort === "unemploymentFactory", countryAsc)}
+                {t("economy.colUnemploymentFactory")}{sortMark(
+                  countrySort === "unemploymentFactory",
+                  countryAsc,
+                )}
               </button>
             </th>
             <th class="num">
               <button class="sort" onclick={() => sortCountries("goldIncome")}>
-                Oro £{sortMark(countrySort === "goldIncome", countryAsc)}
+                {t("economy.colGoldPounds")}{sortMark(countrySort === "goldIncome", countryAsc)}
               </button>
             </th>
             <th class="num">
               <button class="sort" onclick={() => sortCountries("exported")}>
-                Export.{sortMark(countrySort === "exported", countryAsc)}
+                {t("economy.colExports")}{sortMark(countrySort === "exported", countryAsc)}
               </button>
             </th>
             <th class="num">
               <button class="sort" onclick={() => sortCountries("imported")}>
-                Import.{sortMark(countrySort === "imported", countryAsc)}
+                {t("economy.colImports")}{sortMark(countrySort === "imported", countryAsc)}
               </button>
             </th>
           </tr>
@@ -1094,23 +1166,29 @@
                 {#if c.puppetOf || c.substateOf}
                   <div class="badges">
                     {#if c.puppetOf}
-                      <span class="badge puppet">Puppet de {countryLabel(c.puppetOf)}</span>
+                      <span class="badge puppet">
+                        {t("economy.badgePuppet", { country: countryLabel(c.puppetOf) })}
+                      </span>
                     {/if}
                     {#if c.substateOf}
-                      <span class="badge substate">Subestado de {countryLabel(c.substateOf)}</span>
+                      <span class="badge substate">
+                        {t("economy.badgeSubstate", { country: countryLabel(c.substateOf) })}
+                      </span>
                     {/if}
                   </div>
                 {/if}
               </td>
               <td>
                 {#if c.sphereLeader}
-                  <span class="tag" title={`Esfera de ${countryLabel(c.sphereLeader)}`}>
+                  <span class="tag" title={t("economy.sphereOf", { country: countryLabel(c.sphereLeader) })}>
                     <Flag tag={c.sphereLeader} width={18} />
                     <span>{countryLabel(c.sphereLeader)}</span>
                   </span>
                 {:else if isSphereLeader(c.tag)}
                   <span class="badge sphere">
-                    Líder ({spheresByLeader.get(c.tag)?.members.length ?? 0})
+                    {t("economy.leaderCount", {
+                      n: spheresByLeader.get(c.tag)?.members.length ?? 0,
+                    })}
                   </span>
                 {:else}
                   <span class="muted">—</span>
@@ -1118,7 +1196,7 @@
               </td>
               <td class="num" title={formatMoney(c.gdp)}>{formatMoney(c.gdp)}</td>
               <td class="num">{formatPerCapita(c.gdpPerCapita)}</td>
-              <td class="num" title={c.population.toLocaleString("es-ES")}>
+              <td class="num" title={c.population.toLocaleString(localeTag())}>
                 {formatCompact(c.population)}
               </td>
               <td class="num">{formatPercent(c.unemploymentRgo)}</td>
@@ -1129,7 +1207,7 @@
             </tr>
           {:else}
             <tr>
-              <td colspan="11" class="muted pad">Ningún país coincide con la búsqueda.</td>
+              <td colspan="11" class="muted pad">{t("economy.countries.noMatch")}</td>
             </tr>
           {/each}
         </tbody>
@@ -1146,112 +1224,137 @@
               <span>{c.name}</span>
               <span class="badge">#{c.rank}</span>
               {#if c.tag === economy.metadata.player}
-                <span class="badge active">País jugador</span>
+                <span class="badge active">{t("economy.playerCountryBadge")}</span>
               {/if}
               {#if c.puppetOf}
-                <span class="badge puppet">Puppet de {countryLabel(c.puppetOf)}</span>
+                <span class="badge puppet">
+                  {t("economy.badgePuppet", { country: countryLabel(c.puppetOf) })}
+                </span>
               {/if}
               {#if c.substateOf}
-                <span class="badge substate">Subestado de {countryLabel(c.substateOf)}</span>
+                <span class="badge substate">
+                  {t("economy.badgeSubstate", { country: countryLabel(c.substateOf) })}
+                </span>
               {/if}
               {#if c.sphereLeader}
-                <span class="badge sphere">Esfera de {countryLabel(c.sphereLeader)}</span>
+                <span class="badge sphere">
+                  {t("economy.sphereOf", { country: countryLabel(c.sphereLeader) })}
+                </span>
               {/if}
               {#if isSphereLeader(c.tag)}
-                <span class="badge sphere">Líder de esfera</span>
+                <span class="badge sphere">{t("economy.sphereLeader")}</span>
               {/if}
             </h2>
             <p class="muted">
-              {c.tag} · {prettyId(c.government) || "gobierno desconocido"} · {formatPercent(
-                c.gdpPart,
-                2,
-              )} del PIB total
+              {t("economy.countryMeta", {
+                tag: c.tag,
+                government: prettyId(c.government) || t("economy.unknownGovernment"),
+                share: formatPercent(c.gdpPart, 2),
+              })}
             </p>
           </div>
           <div class="detail-meta">
-            <span class="muted">PIB</span>
+            <span class="muted">{t("economy.gdp")}</span>
             <strong>{formatMoney(c.gdp)}</strong>
           </div>
         </div>
 
         <div class="stat-row">
           <div class="stat accent">
-            <span class="muted">PIB total</span>
+            <span class="muted">{t("economy.stat.totalGdp")}</span>
             <strong>{formatMoney(c.gdp)}</strong>
           </div>
           <div class="stat">
-            <span class="muted">PIB per cápita</span>
+            <span class="muted">{t("economy.gdpPerCapita")}</span>
             <strong>{formatPerCapita(c.gdpPerCapita)}</strong>
           </div>
           <div class="stat">
-            <span class="muted">Población</span>
+            <span class="muted">{t("economy.population")}</span>
             <strong>{formatCompact(c.population)}</strong>
           </div>
           <div class="stat">
-            <span class="muted">Ingresos de oro</span>
+            <span class="muted">{t("economy.summary.goldIncome")}</span>
             <strong>{formatMoney(c.goldIncome)}</strong>
           </div>
           <div class="stat">
-            <span class="muted">Empleo RGO</span>
+            <span class="muted">{t("economy.stat.employmentRgo")}</span>
             <strong>{formatCompact(c.employmentRgo)} / {formatCompact(c.workforceRgo)}</strong>
-            <small class="muted">Desempleo {formatPercent(c.unemploymentRgo)}</small>
+            <small class="muted">
+              {t("economy.stat.unemployment", { share: formatPercent(c.unemploymentRgo) })}
+            </small>
           </div>
           <div class="stat">
-            <span class="muted">Empleo fábricas</span>
-            <strong>{formatCompact(c.employmentFactory)} / {formatCompact(c.workforceFactory)}</strong>
-            <small class="muted">Desempleo {formatPercent(c.unemploymentFactory)}</small>
+            <span class="muted">{t("economy.stat.employmentFactory")}</span>
+            <strong>
+              {formatCompact(c.employmentFactory)} / {formatCompact(c.workforceFactory)}
+            </strong>
+            <small class="muted">
+              {t("economy.stat.unemployment", { share: formatPercent(c.unemploymentFactory) })}
+            </small>
           </div>
           <div class="stat">
-            <span class="muted">Salarios RGO</span>
+            <span class="muted">{t("economy.stat.wagesRgo")}</span>
             <strong>{formatMoney(c.wagesRgo)}</strong>
           </div>
           <div class="stat">
-            <span class="muted">Salarios fábricas</span>
+            <span class="muted">{t("economy.stat.wagesFactory")}</span>
             <strong>{formatMoney(c.wagesFactory)}</strong>
           </div>
           <div class="stat">
-            <span class="muted">Producción vendida</span>
+            <span class="muted">{t("economy.stat.soldProduction")}</span>
             <strong>{formatMoney(c.sold)}</strong>
           </div>
           <div class="stat">
-            <span class="muted">Compras (consumo)</span>
+            <span class="muted">{t("economy.stat.purchases")}</span>
             <strong>{formatMoney(c.bought)}</strong>
           </div>
           <div class="stat">
-            <span class="muted">Exportaciones</span>
+            <span class="muted">{t("economy.summary.exports")}</span>
             <strong>{formatMoney(c.exported)}</strong>
           </div>
           <div class="stat">
-            <span class="muted">Importaciones</span>
+            <span class="muted">{t("economy.summary.imports")}</span>
             <strong>{formatMoney(c.imported)}</strong>
           </div>
           <div class="stat">
-            <span class="muted">Ejército</span>
-            <strong>{c.military.armyBrigades.toLocaleString("es-ES")} brigadas</strong>
-            <small class="muted">{formatCompact(c.military.armyStrength)} hombres</small>
+            <span class="muted">{t("economy.army")}</span>
+            <strong>
+              {t("economy.brigadesCount", {
+                n: c.military.armyBrigades.toLocaleString(localeTag()),
+              })}
+            </strong>
+            <small class="muted">
+              {t("economy.menCount", { n: formatCompact(c.military.armyStrength) })}
+            </small>
           </div>
           <div class="stat">
-            <span class="muted">Armada</span>
-            <strong>{c.military.navyShips.toLocaleString("es-ES")} barcos</strong>
-            <small class="muted">Fuerza naval {formatCompact(c.military.navyStrength)}</small>
+            <span class="muted">{t("economy.navy")}</span>
+            <strong>
+              {t("economy.shipsCount", {
+                n: c.military.navyShips.toLocaleString(localeTag()),
+              })}
+            </strong>
+            <small class="muted">
+              {t("economy.navalStrength", { n: formatCompact(c.military.navyStrength) })}
+            </small>
           </div>
         </div>
 
         <div class="detail-grid">
           <div>
-            <h3>Contribución al PIB por bien</h3>
+            <h3>{t("economy.countryDetail.gdpByGood")}</h3>
             <EcoBarChart
               categories={countryChart.labels}
               fullLabels={countryChart.fullLabels}
               values={countryChart.values}
               formatter={formatMoney}
               height={220}
-              ariaLabel={`PIB por producto de ${c.name}`}
-              emptyText="Este país no tiene producción vendida registrada."
+              ariaLabel={t("economy.countryDetail.gdpAria", { country: c.name })}
+              emptyText={t("economy.countryDetail.gdpEmpty")}
             />
           </div>
           <div>
-            <h3>Mayores sectores por PIB</h3>
+            <h3>{t("economy.countryDetail.topSectors")}</h3>
             <div class="bar-list">
               {#each countryTopRows as r (r.key)}
                 <div class="bar-row static">
@@ -1267,27 +1370,27 @@
                   </div>
                 </div>
               {:else}
-                <p class="muted">Sin sectores productivos con PIB positivo.</p>
+                <p class="muted">{t("economy.countryDetail.topSectorsEmpty")}</p>
               {/each}
             </div>
           </div>
         </div>
 
-        <h3>Desglose por producto</h3>
+        <h3>{t("economy.countryDetail.breakdown")}</h3>
         <div class="table-wrap inner">
           <table>
             <thead>
               <tr>
-                <th>Producto</th>
-                <th class="num">Precio</th>
-                <th class="num">Oferta total</th>
-                <th class="num">Vendido doméstico</th>
-                <th class="num">Vendido</th>
-                <th class="num">Comprado</th>
-                <th class="num">Importado</th>
-                <th class="num">Exportado</th>
-                <th class="num">PIB (uds)</th>
-                <th class="num">PIB £</th>
+                <th>{t("economy.colProduct")}</th>
+                <th class="num">{t("economy.colPrice")}</th>
+                <th class="num">{t("economy.colTotalSupply")}</th>
+                <th class="num">{t("economy.colSoldDomestic")}</th>
+                <th class="num">{t("economy.colSold")}</th>
+                <th class="num">{t("economy.colBought")}</th>
+                <th class="num">{t("economy.colImported")}</th>
+                <th class="num">{t("economy.colExported")}</th>
+                <th class="num">{t("economy.colGdpUnits")}</th>
+                <th class="num">{t("economy.colGdpPounds")}</th>
               </tr>
             </thead>
             <tbody>
@@ -1319,7 +1422,9 @@
                 </tr>
               {:else}
                 <tr>
-                  <td colspan="10" class="muted pad">Sin movimientos de productos.</td>
+                  <td colspan="10" class="muted pad">
+                    {t("economy.countryDetail.noMovements")}
+                  </td>
                 </tr>
               {/each}
             </tbody>
@@ -1331,17 +1436,19 @@
     <div class="toolbar">
       <input
         type="search"
-        placeholder="Buscar producto…"
+        placeholder={t("economy.products.searchPlaceholder")}
         bind:value={productQuery}
-        aria-label="Buscar productos"
+        aria-label={t("economy.products.searchAria")}
       />
-      <select bind:value={productCategory} aria-label="Filtrar por categoría">
-        <option value="all">Todas las categorías</option>
+      <select bind:value={productCategory} aria-label={t("economy.products.filterAria")}>
+        <option value="all">{t("economy.products.allCategories")}</option>
         {#each categoriesList as category}
           <option value={category}>{categoryLabel(category)}</option>
         {/each}
       </select>
-      <span class="muted count">{filteredProducts.length} de {economy.products.length}</span>
+      <span class="muted count">
+        {t("economy.countOf", { shown: filteredProducts.length, total: economy.products.length })}
+      </span>
     </div>
 
     <div class="table-wrap">
@@ -1350,50 +1457,50 @@
           <tr>
             <th>
               <button class="sort" onclick={() => sortProducts("name")}>
-                Producto{sortMark(productSort === "name", productAsc)}
+                {t("economy.colProduct")}{sortMark(productSort === "name", productAsc)}
               </button>
             </th>
             <th>
               <button class="sort" onclick={() => sortProducts("category")}>
-                Categoría{sortMark(productSort === "category", productAsc)}
+                {t("economy.colCategory")}{sortMark(productSort === "category", productAsc)}
               </button>
             </th>
             <th class="num">
               <button class="sort" onclick={() => sortProducts("price")}>
-                Precio £{sortMark(productSort === "price", productAsc)}
+                {t("economy.colPricePounds")}{sortMark(productSort === "price", productAsc)}
               </button>
             </th>
-            <th class="num">Base £</th>
+            <th class="num">{t("economy.colBasePounds")}</th>
             <th class="num">
               <button class="sort" onclick={() => sortProducts("inflation")}>
-                Inflación{sortMark(productSort === "inflation", productAsc)}
+                {t("economy.colInflation")}{sortMark(productSort === "inflation", productAsc)}
               </button>
             </th>
-            <th>Tendencia</th>
+            <th>{t("economy.colTrend")}</th>
             <th class="num">
               <button class="sort" onclick={() => sortProducts("supply")}>
-                Oferta{sortMark(productSort === "supply", productAsc)}
+                {t("economy.colSupply")}{sortMark(productSort === "supply", productAsc)}
               </button>
             </th>
             <th class="num">
               <button class="sort" onclick={() => sortProducts("demand")}>
-                Demanda{sortMark(productSort === "demand", productAsc)}
+                {t("economy.colDemand")}{sortMark(productSort === "demand", productAsc)}
               </button>
             </th>
-            <th class="num">Máx. demanda</th>
+            <th class="num">{t("economy.colMaxDemand")}</th>
             <th class="num">
               <button class="sort" onclick={() => sortProducts("consumption")}>
-                Consumo{sortMark(productSort === "consumption", productAsc)}
+                {t("economy.colConsumption")}{sortMark(productSort === "consumption", productAsc)}
               </button>
             </th>
             <th class="num">
               <button class="sort" onclick={() => sortProducts("actualSupply")}>
-                Producción real{sortMark(productSort === "actualSupply", productAsc)}
+                {t("economy.colActualSupply")}{sortMark(productSort === "actualSupply", productAsc)}
               </button>
             </th>
             <th class="num">
               <button class="sort" onclick={() => sortProducts("overproduced")}>
-                Sobreprod.{sortMark(productSort === "overproduced", productAsc)}
+                {t("economy.colOverproduced")}{sortMark(productSort === "overproduced", productAsc)}
               </button>
             </th>
           </tr>
@@ -1418,7 +1525,11 @@
               <td class="num">{formatPrice(p.basePrice)}</td>
               <td class="num">{formatPercent(p.inflation)}</td>
               <td class:up={p.trend === "UP"} class:down={p.trend === "DOWN"}>
-                {p.trend === "UP" ? "▲ Sube" : p.trend === "DOWN" ? "▼ Baja" : "—"}
+                {p.trend === "UP"
+                  ? t("economy.trend.up")
+                  : p.trend === "DOWN"
+                    ? t("economy.trend.down")
+                    : "—"}
               </td>
               <td class="num">{formatCompact(p.supply)}</td>
               <td class="num">{formatCompact(p.demand)}</td>
@@ -1429,7 +1540,7 @@
             </tr>
           {:else}
             <tr>
-              <td colspan="12" class="muted pad">Ningún producto coincide con el filtro.</td>
+              <td colspan="12" class="muted pad">{t("economy.products.noMatch")}</td>
             </tr>
           {/each}
         </tbody>
@@ -1450,83 +1561,87 @@
               </span>
             </h2>
             <p class="muted">
-              {p.name} · precio {formatPrice(p.price)} ({signed(p.priceChange, 2)} £)
+              {t("economy.productDetail.meta", {
+                name: p.name,
+                price: formatPrice(p.price),
+                change: `${signed(p.priceChange, 2)} £`,
+              })}
             </p>
           </div>
           <div class="detail-meta">
-            <span class="muted">Precio actual / base</span>
+            <span class="muted">{t("economy.productDetail.currentVsBase")}</span>
             <strong>{formatPercent(p.inflation)}</strong>
           </div>
         </div>
 
         <div class="stat-row">
           <div class="stat accent">
-            <span class="muted">Precio actual</span>
+            <span class="muted">{t("economy.productDetail.currentPrice")}</span>
             <strong>{formatPrice(p.price)}</strong>
           </div>
           <div class="stat">
-            <span class="muted">Precio base</span>
+            <span class="muted">{t("economy.productDetail.basePrice")}</span>
             <strong>{formatPrice(p.basePrice)}</strong>
           </div>
           <div class="stat">
-            <span class="muted">Rango de precio (×1/5 … ×5)</span>
+            <span class="muted">{t("economy.productDetail.priceRange")}</span>
             <strong>{formatPrice(p.minPrice)} – {formatPrice(p.maxPrice)}</strong>
           </div>
           <div class="stat">
-            <span class="muted">Inflación</span>
+            <span class="muted">{t("economy.colInflation")}</span>
             <strong>{formatPercent(p.inflation)}</strong>
           </div>
           <div class="stat">
-            <span class="muted">Oferta</span>
+            <span class="muted">{t("economy.colSupply")}</span>
             <strong>{formatCompact(p.supply)}</strong>
           </div>
           <div class="stat">
-            <span class="muted">Demanda real</span>
+            <span class="muted">{t("economy.productDetail.realDemand")}</span>
             <strong>{formatCompact(p.demand)}</strong>
           </div>
           <div class="stat">
-            <span class="muted">Demanda máxima</span>
+            <span class="muted">{t("economy.productDetail.maxDemand")}</span>
             <strong>{formatCompact(p.maxDemand)}</strong>
           </div>
           <div class="stat">
-            <span class="muted">Consumo mundial</span>
+            <span class="muted">{t("economy.productDetail.worldConsumption")}</span>
             <strong>{formatCompact(p.consumption)}</strong>
           </div>
           <div class="stat">
-            <span class="muted">Producción real</span>
+            <span class="muted">{t("economy.colActualSupply")}</span>
             <strong>{formatCompact(p.actualSupply)}</strong>
           </div>
           <div class="stat">
-            <span class="muted">Sobreproducción</span>
+            <span class="muted">{t("economy.productDetail.overproduction")}</span>
             <strong>{formatPercent(p.overproduced)}</strong>
           </div>
           <div class="stat">
-            <span class="muted">Pool de mercado mundial</span>
+            <span class="muted">{t("economy.productDetail.worldMarketPool")}</span>
             <strong>{formatCompact(p.worldmarketPool)}</strong>
           </div>
           <div class="stat">
-            <span class="muted">Vendido en mercado mundial</span>
+            <span class="muted">{t("economy.productDetail.soldWorldMarket")}</span>
             <strong>{formatCompact(p.actualSoldWorld)}</strong>
           </div>
         </div>
 
         <div class="detail-grid">
           <div>
-            <h3>Países por producción vendida (unidades)</h3>
+            <h3>{t("economy.productDetail.countriesBySold")}</h3>
             <EcoBarChart
               categories={productChart.labels}
               fullLabels={productChart.fullLabels}
               flagTags={productChart.flagTags}
               values={productChart.values}
-              formatter={(v) => `${formatCompact(v)} uds`}
+              formatter={(v) => t("economy.unitsValue", { value: formatCompact(v) })}
               height={220}
               color="#7fb3d5"
-              ariaLabel={`Producción vendida de ${p.displayName} por país`}
-              emptyText="Ningún país vendió este producto en el mercado."
+              ariaLabel={t("economy.productDetail.soldAria", { product: p.displayName })}
+              emptyText={t("economy.productDetail.soldEmpty")}
             />
           </div>
           <div>
-            <h3>Mayores productores</h3>
+            <h3>{t("economy.productDetail.topProducers")}</h3>
             <div class="bar-list">
               {#each productTopRows as r (r.country.tag)}
                 <div class="bar-row static">
@@ -1535,33 +1650,35 @@
                       <Flag tag={r.country.tag} />
                       <span>{r.country.name}</span>
                     </span>
-                    <span class="muted">{formatCompact(r.sold)} uds</span>
+                    <span class="muted">
+                      {t("economy.unitsValue", { value: formatCompact(r.sold) })}
+                    </span>
                   </div>
                   <div class="bar alt">
                     <span style={`width:${barWidth(r.sold, productTopMax)}`}></span>
                   </div>
                 </div>
               {:else}
-                <p class="muted">Sin productores registrados.</p>
+                <p class="muted">{t("economy.productDetail.producersEmpty")}</p>
               {/each}
             </div>
           </div>
         </div>
 
-        <h3>Desglose por país</h3>
+        <h3>{t("economy.productDetail.breakdownByCountry")}</h3>
         <div class="table-wrap inner">
           <table>
             <thead>
               <tr>
-                <th>País</th>
-                <th class="num">Oferta total</th>
-                <th class="num">Vendido doméstico</th>
-                <th class="num">Vendido</th>
-                <th class="num">Comprado</th>
-                <th class="num">Importado</th>
-                <th class="num">Exportado</th>
-                <th class="num">PIB (uds)</th>
-                <th class="num">PIB £</th>
+                <th>{t("economy.colCountry")}</th>
+                <th class="num">{t("economy.colTotalSupply")}</th>
+                <th class="num">{t("economy.colSoldDomestic")}</th>
+                <th class="num">{t("economy.colSold")}</th>
+                <th class="num">{t("economy.colBought")}</th>
+                <th class="num">{t("economy.colImported")}</th>
+                <th class="num">{t("economy.colExported")}</th>
+                <th class="num">{t("economy.colGdpUnits")}</th>
+                <th class="num">{t("economy.colGdpPounds")}</th>
               </tr>
             </thead>
             <tbody>
@@ -1584,7 +1701,9 @@
                 </tr>
               {:else}
                 <tr>
-                  <td colspan="9" class="muted pad">Sin movimientos registrados para este producto.</td>
+                  <td colspan="9" class="muted pad">
+                    {t("economy.productDetail.noMovements")}
+                  </td>
                 </tr>
               {/each}
             </tbody>

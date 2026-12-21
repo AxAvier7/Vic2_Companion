@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { formatCompact, formatPercent } from "../lib/economy";
+  import { t } from "../lib/i18n.svelte";
 
   interface PieItem {
     label: string;
@@ -34,8 +35,8 @@
     items,
     height = 220,
     valueFormatter = formatCompact,
-    ariaLabel = "Gráfica de pastel",
-    emptyText = "Sin datos para representar.",
+    ariaLabel = "",
+    emptyText = "",
     onselect,
   }: {
     items: PieItem[];
@@ -46,6 +47,9 @@
     /** Called when a legend row is clicked (if provided). */
     onselect?: (index: number) => void;
   } = $props();
+
+  const chartAriaLabel = $derived(ariaLabel || t("economy.chart.pieAria"));
+  const chartEmptyText = $derived(emptyText || t("economy.chart.empty"));
 
   let canvasEl: HTMLCanvasElement | undefined = $state();
   let wrapEl: HTMLDivElement | undefined = $state();
@@ -315,9 +319,9 @@
   }
 </script>
 
-<div class="pie-box" aria-label={ariaLabel}>
+<div class="pie-box" aria-label={chartAriaLabel}>
   {#if slices.length === 0}
-    <p class="muted empty">{emptyText}</p>
+    <p class="muted empty">{chartEmptyText}</p>
   {:else}
     <div class="hover-row">
       {#if activeSlice}
@@ -333,7 +337,7 @@
         </strong>
       {:else}
         <span class="muted">
-          Pasa el cursor por el pastel o la leyenda para ver el detalle
+          {t("economy.chart.pieHint")}
         </span>
       {/if}
     </div>
@@ -342,7 +346,7 @@
       bind:this={wrapEl}
       style={`height:${height}px`}
       role="img"
-      aria-label={ariaLabel}
+      aria-label={chartAriaLabel}
     >
       <canvas
         bind:this={canvasEl}

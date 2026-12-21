@@ -3,6 +3,7 @@
   import uPlot from "uplot";
   import "uplot/dist/uPlot.min.css";
   import { formatCompact, shortLabel } from "../lib/economy";
+  import { t } from "../lib/i18n.svelte";
   import Flag from "./Flag.svelte";
 
   let {
@@ -13,8 +14,8 @@
     height = 220,
     color = "#c9a227",
     formatter = formatCompact,
-    ariaLabel = "Gráfica de barras",
-    emptyText = "Sin datos para representar.",
+    ariaLabel = "",
+    emptyText = "",
   }: {
     categories: string[];
     values: number[];
@@ -28,6 +29,9 @@
     ariaLabel?: string;
     emptyText?: string;
   } = $props();
+
+  const chartAriaLabel = $derived(ariaLabel || t("economy.chart.barAria"));
+  const chartEmptyText = $derived(emptyText || t("economy.chart.empty"));
 
   let holder: HTMLDivElement | undefined = $state();
   let hover = $state<{ label: string; value: string; tag: string } | null>(null);
@@ -93,7 +97,7 @@
       series: [
         {},
         {
-          label: ariaLabel,
+          label: chartAriaLabel,
           stroke: color,
           fill: color,
           paths: uPlot.paths?.bars
@@ -198,9 +202,9 @@
   }
 </script>
 
-<div class="chart-box" aria-label={ariaLabel}>
+<div class="chart-box" aria-label={chartAriaLabel}>
   {#if categories.length === 0}
-    <p class="muted empty">{emptyText}</p>
+    <p class="muted empty">{chartEmptyText}</p>
   {:else}
     <div class="hover-row">
       {#if hover}
@@ -212,7 +216,7 @@
         </span>
         <strong>{hover.value}</strong>
       {:else}
-        <span class="muted">Pasa el cursor por las barras para ver el valor</span>
+        <span class="muted">{t("economy.chart.barHint")}</span>
       {/if}
     </div>
     <div class="plot" bind:this={holder}></div>
