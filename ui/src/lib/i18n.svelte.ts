@@ -39,6 +39,23 @@ const es = {
   "app.economyBody":
     "Carga un savegame para ver el mercado mundial, países, productos, PIB y gráficas.",
 
+  // Resumen
+  "overview.date": "Fecha actual",
+  "overview.startDate": "Inicio",
+  "overview.playerCountry": "País jugador",
+  "overview.warsActive": "Guerras (activas)",
+  "overview.battles": "Batallas",
+  "overview.battleLosses": "Bajas en batalla",
+  "overview.countries": "Países detectados",
+  "overview.activeMods": "Mods activos:",
+  "overview.noModLocalisation": "Sin localisation de mod",
+  "overview.saveFrom": "save de",
+  "overview.activeWars": "Guerras activas",
+  "overview.viewAll": "Ver todas →",
+  "overview.noActiveWars": "No hay guerras activas en este save.",
+  "overview.topLossWars": "Guerras con más bajas",
+  "overview.noLossBattles": "Sin batallas con bajas registradas.",
+
   // Ajustes: idioma
   "settings.language.title": "Idioma",
   "settings.language.intro":
@@ -172,6 +189,23 @@ const en: Record<MessageKey, string> = {
   "app.analyzeEconomy": "Analyse economy",
   "app.economyBody":
     "Load a savegame to see the world market, countries, goods, GDP and charts.",
+
+  // Overview
+  "overview.date": "Current date",
+  "overview.startDate": "Start",
+  "overview.playerCountry": "Player country",
+  "overview.warsActive": "Wars (active)",
+  "overview.battles": "Battles",
+  "overview.battleLosses": "Battle casualties",
+  "overview.countries": "Countries detected",
+  "overview.activeMods": "Active mods:",
+  "overview.noModLocalisation": "No mod localisation",
+  "overview.saveFrom": "save from",
+  "overview.activeWars": "Active wars",
+  "overview.viewAll": "View all →",
+  "overview.noActiveWars": "No active wars in this save.",
+  "overview.topLossWars": "Wars with most casualties",
+  "overview.noLossBattles": "No battles with recorded casualties.",
 
   // Settings: language
   "settings.language.title": "Language",

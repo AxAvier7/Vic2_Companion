@@ -1,4 +1,5 @@
 import type { War, WarContext } from "./types";
+import { localeTag } from "./i18n.svelte";
 
 /** Localised country name, falling back to the tag itself. */
 export function countryName(ctx: WarContext | null, tag: string): string {
@@ -14,7 +15,7 @@ export function prettyId(id: string): string {
 }
 
 export function formatNumber(n: number): string {
-  return n.toLocaleString("es-ES");
+  return n.toLocaleString(localeTag());
 }
 
 /** Which side of the war a country tag belongs to (based on joined countries). */

@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { WarContext } from "../lib/types";
   import { countryName, formatNumber, prettyId } from "../lib/format";
+  import { t } from "../lib/i18n.svelte";
   import Flag from "./Flag.svelte";
 
   let {
@@ -34,15 +35,15 @@
 <div class="overview">
   <div class="cards">
     <div class="card">
-      <span class="muted">Fecha actual</span>
+      <span class="muted">{t("overview.date")}</span>
       <strong>{context.metadata.date || "—"}</strong>
     </div>
     <div class="card">
-      <span class="muted">Inicio</span>
+      <span class="muted">{t("overview.startDate")}</span>
       <strong>{context.metadata.start_date || "—"}</strong>
     </div>
     <div class="card">
-      <span class="muted">País jugador</span>
+      <span class="muted">{t("overview.playerCountry")}</span>
       <strong class="with-flag">
         <Flag tag={context.metadata.player} width={27} />
         <span>
@@ -55,35 +56,35 @@
       {/if}
     </div>
     <div class="card">
-      <span class="muted">Guerras (activas)</span>
+      <span class="muted">{t("overview.warsActive")}</span>
       <strong>{context.wars.length} ({activeWars.length})</strong>
     </div>
     <div class="card">
-      <span class="muted">Batallas</span>
+      <span class="muted">{t("overview.battles")}</span>
       <strong>{formatNumber(totalBattles)}</strong>
     </div>
     <div class="card">
-      <span class="muted">Bajas en batalla</span>
+      <span class="muted">{t("overview.battleLosses")}</span>
       <strong>{formatNumber(totalLosses)}</strong>
     </div>
     <div class="card">
-      <span class="muted">Países detectados</span>
+      <span class="muted">{t("overview.countries")}</span>
       <strong>{Object.keys(context.countries).length}</strong>
     </div>
   </div>
 
   {#if context.mods.length > 0 || context.save_mod}
     <div class="mods">
-      <span class="muted">Mods activos:</span>
+      <span class="muted">{t("overview.activeMods")}</span>
       {#if context.mods.length > 0}
         {#each context.mods as mod}
           <span class="pill">{mod}</span>
         {/each}
       {:else}
-        <span class="pill">Sin localisation de mod</span>
+        <span class="pill">{t("overview.noModLocalisation")}</span>
       {/if}
       {#if context.save_mod}
-        <span class="muted">· save de <strong>{context.save_mod}</strong></span>
+        <span class="muted">· {t("overview.saveFrom")} <strong>{context.save_mod}</strong></span>
       {/if}
     </div>
   {/if}
@@ -91,9 +92,9 @@
   <div class="columns">
     <section class="panel">
       <div class="panel-head">
-        <h2>Guerras activas</h2>
+        <h2>{t("overview.activeWars")}</h2>
         {#if onOpenWars}
-          <button class="link" onclick={onOpenWars}>Ver todas →</button>
+          <button class="link" onclick={onOpenWars}>{t("overview.viewAll")}</button>
         {/if}
       </div>
       {#each activeWars as war}
@@ -113,15 +114,15 @@
           </div>
         </div>
       {:else}
-        <p class="muted">No hay guerras activas en este save.</p>
+        <p class="muted">{t("overview.noActiveWars")}</p>
       {/each}
     </section>
 
     <section class="panel">
       <div class="panel-head">
-        <h2>Guerras con más bajas</h2>
+        <h2>{t("overview.topLossWars")}</h2>
         {#if onOpenWars}
-          <button class="link" onclick={onOpenWars}>Ver todas →</button>
+          <button class="link" onclick={onOpenWars}>{t("overview.viewAll")}</button>
         {/if}
       </div>
       {#each topWars as { war, losses }}
@@ -143,7 +144,7 @@
           </div>
         </div>
       {:else}
-        <p class="muted">Sin batallas con bajas registradas.</p>
+        <p class="muted">{t("overview.noLossBattles")}</p>
       {/each}
     </section>
   </div>
