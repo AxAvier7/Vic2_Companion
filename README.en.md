@@ -53,7 +53,7 @@ npm run tauri dev
 powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
 ```
 
-Detailed guide in [`COMO_EJECUTAR.en.md`](COMO_EJECUTAR.en.md).
+Detailed guide in [`HOW_TO_RUN.md`](HOW_TO_RUN.md).
 
 ## Credits and licenses
 

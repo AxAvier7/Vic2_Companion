@@ -1,4 +1,4 @@
-**Español** | [English](COMO_EJECUTAR.en.md)
+**Español** | [English](HOW_TO_RUN.md)
 
 # Cómo ejecutar Victoria II Companion (estado actual, Fases 1–6)
 
