@@ -17,6 +17,7 @@
     pickExportPath,
   } from "../lib/export";
   import { formatNumber, prettyId } from "../lib/format";
+  import { localeTag, t } from "../lib/i18n.svelte";
   import type {
     CountryDelta,
     ExportOption,
@@ -49,18 +50,18 @@
   let showAllCountries = $state(false);
   let showAllProducts = $state(false);
 
-  const countryExports: ExportOption[] = [
-    { kind: "comparison-json", label: "JSON completo", ext: "json", filter: "JSON" },
-    { kind: "comparison-summary-csv", label: "CSV resumen", ext: "csv", filter: "CSV" },
-    { kind: "comparison-countries-csv", label: "CSV países", ext: "csv", filter: "CSV" },
-    { kind: "comparison-products-csv", label: "CSV productos", ext: "csv", filter: "CSV" },
-    { kind: "comparison-wars-csv", label: "CSV guerras", ext: "csv", filter: "CSV" },
-  ];
+  const countryExports = $derived.by((): ExportOption[] => [
+    { kind: "comparison-json", label: t("history.export.fullJson"), ext: "json", filter: "JSON" },
+    { kind: "comparison-summary-csv", label: t("history.export.summaryCsv"), ext: "csv", filter: "CSV" },
+    { kind: "comparison-countries-csv", label: t("history.export.countriesCsv"), ext: "csv", filter: "CSV" },
+    { kind: "comparison-products-csv", label: t("history.export.productsCsv"), ext: "csv", filter: "CSV" },
+    { kind: "comparison-wars-csv", label: t("history.export.warsCsv"), ext: "csv", filter: "CSV" },
+  ]);
 
   function formatSaved(ms: number): string {
     if (!Number.isFinite(ms) || ms <= 0) return "-";
     try {
-      return new Date(ms).toLocaleString("es-ES", {
+      return new Date(ms).toLocaleString(localeTag(), {
         day: "2-digit",
         month: "2-digit",
         year: "numeric",
@@ -119,8 +120,10 @@
   }
 
   function rankMove(c: CountryDelta): { text: string; cls: string } {
-    if (c.rankFrom === null && c.rankTo !== null) return { text: "nuevo", cls: "pos" };
-    if (c.rankFrom !== null && c.rankTo === null) return { text: "sale", cls: "neg" };
+    if (c.rankFrom === null && c.rankTo !== null)
+      return { text: t("history.rank.new"), cls: "pos" };
+    if (c.rankFrom !== null && c.rankTo === null)
+      return { text: t("history.rank.left"), cls: "neg" };
     if (c.rankFrom === null || c.rankTo === null) return { text: "", cls: "muted" };
     const diff = c.rankFrom - c.rankTo;
     if (diff > 0) return { text: `▲ ${diff}`, cls: "pos" };
@@ -194,7 +197,7 @@
 
   async function removeSnapshot(s: SnapshotSummary) {
     const label = `${s.gameDate} (${s.playerName || s.player})`;
-    if (!window.confirm(`¿Eliminar el snapshot del ${label}?`)) return;
+    if (!window.confirm(t("history.deleteConfirm", { label }))) return;
     busyId = s.id;
     error = "";
     notice = "";
@@ -220,7 +223,7 @@
       const path = await pickExportPath(name, "json", "JSON");
       if (!path) return;
       const result = await exportSnapshot(s.id, path);
-      notice = `Exportado ${result.path} (${formatBytes(result.bytes)})`;
+      notice = t("export.done", { path: result.path, size: formatBytes(result.bytes) });
     } catch (e) {
       error = String(e);
     } finally {
@@ -243,7 +246,7 @@
       const path = await pickExportPath(name, option.ext, option.filter);
       if (!path) return;
       const result = await exportComparison(cmp.from.id, cmp.to.id, option.kind, path);
-      notice = `Exportado ${result.path} (${formatBytes(result.bytes)})`;
+      notice = t("export.done", { path: result.path, size: formatBytes(result.bytes) });
     } catch (e) {
       error = String(e);
     } finally {
@@ -296,9 +299,21 @@
   const warRows = $derived.by((): WarRow[] => {
     if (!comparison) return [];
     return [
-      ...comparison.warsStarted.map((war) => ({ status: "iniciada", tone: "new", war })),
-      ...comparison.warsEnded.map((war) => ({ status: "finalizada", tone: "ended", war })),
-      ...comparison.warsOngoing.map((war) => ({ status: "en curso", tone: "ongoing", war })),
+      ...comparison.warsStarted.map((war) => ({
+        status: t("history.wars.statusStarted"),
+        tone: "new",
+        war,
+      })),
+      ...comparison.warsEnded.map((war) => ({
+        status: t("history.wars.statusEnded"),
+        tone: "ended",
+        war,
+      })),
+      ...comparison.warsOngoing.map((war) => ({
+        status: t("history.wars.statusOngoing"),
+        tone: "ongoing",
+        war,
+      })),
     ];
   });
 </script>
@@ -306,29 +321,25 @@
 <div class="history">
   <div class="head-row">
     <div>
-      <h2>Historial de análisis</h2>
-      <p class="muted small">
-        Cada save analizado se guarda como snapshot con su fecha de juego, PIB, población, precios
-        y guerras para comparar su evolución.
-      </p>
+      <h2>{t("history.title")}</h2>
+      <p class="muted small">{t("history.intro")}</p>
     </div>
     <div class="head-actions">
       <button class="secondary" onclick={() => void loadList()} disabled={loading || !desktop}>
-        {loading ? "Cargando…" : "Actualizar"}
+        {loading ? t("history.loading") : t("history.refresh")}
       </button>
     </div>
   </div>
 
   {#if !desktop}
     <div class="empty-panel">
-      <p class="muted">
-        El historial persistente, las comparativas y la exportación están disponibles en la app de
-        escritorio (Tauri).
-      </p>
+      <p class="muted">{t("history.desktopOnly")}</p>
     </div>
   {:else}
     {#if dir}
-      <p class="muted dir" title={dir}>Carpeta del historial: <code>{dir}</code></p>
+      <p class="muted dir" title={dir}>
+        {t("history.dirLabel")} <code>{dir}</code>
+      </p>
     {/if}
 
     {#if error}
@@ -340,11 +351,11 @@
 
     {#if items.length > 0}
       <section class="compare-bar">
-        <h3>Comparar snapshots</h3>
+        <h3>{t("history.compare.title")}</h3>
         <div class="compare-controls">
           <label>
-            <span class="muted">Desde (base)</span>
-            <select bind:value={fromId} aria-label="Snapshot base">
+            <span class="muted">{t("history.compare.from")}</span>
+            <select bind:value={fromId} aria-label={t("history.compare.fromAria")}>
               <option value="">—</option>
               {#each orderedItems as s (s.id)}
                 <option value={s.id}>
@@ -356,15 +367,15 @@
           <button
             class="secondary icon"
             onclick={swapSelection}
-            title="Invertir orden"
-            aria-label="Invertir orden"
+            title={t("history.compare.swapTitle")}
+            aria-label={t("history.compare.swapTitle")}
             disabled={!fromId || !toId}
           >
             ⇄
           </button>
           <label>
-            <span class="muted">Hasta (nuevo)</span>
-            <select bind:value={toId} aria-label="Snapshot nuevo">
+            <span class="muted">{t("history.compare.to")}</span>
+            <select bind:value={toId} aria-label={t("history.compare.toAria")}>
               <option value="">—</option>
               {#each orderedItems as s (s.id)}
                 <option value={s.id}>
@@ -378,11 +389,11 @@
             onclick={() => void runCompare()}
             disabled={!fromId || !toId || fromId === toId || compareLoading}
           >
-            {compareLoading ? "Comparando…" : "Comparar"}
+            {compareLoading ? t("history.compare.comparing") : t("history.compare.compare")}
           </button>
         </div>
         {#if items.length === 1}
-          <p class="muted small">Carga y analiza otro save (o deja pasar una fecha) para comparar.</p>
+          <p class="muted small">{t("history.compare.needAnother")}</p>
         {/if}
         {#if compareError}
           <p class="banner error">{compareError}</p>
@@ -393,7 +404,9 @@
     {#if comparison}
       <section class="cmp-head panel">
         <div class="cmp-title">
-          <button class="secondary" onclick={() => (comparison = null)}>← Volver al listado</button>
+          <button class="secondary" onclick={() => (comparison = null)}>
+            {t("history.compare.back")}
+          </button>
           <div>
             <h2>{comparison.from.gameDate} → {comparison.to.gameDate}</h2>
             <p class="muted small">
@@ -402,13 +415,17 @@
                 · {comparison.to.playerName || comparison.to.player} ({comparison.to.player})
               {/if}
               {#if comparison.daysElapsed !== null}
-                · {comparison.daysElapsed.toLocaleString("es-ES")} días de juego
+                · {t("history.compare.days", {
+                  n: comparison.daysElapsed.toLocaleString(localeTag()),
+                })}
               {/if}
-              · {comparison.from.mods.length > 0 ? comparison.from.mods.join(", ") : "sin mods"}
+              · {comparison.from.mods.length > 0
+                ? comparison.from.mods.join(", ")
+                : t("history.compare.noMods")}
             </p>
           </div>
         </div>
-        <div class="cmp-exports" role="group" aria-label="Exportar comparación">
+        <div class="cmp-exports" role="group" aria-label={t("history.compare.exportAria")}>
           {#each countryExports as option (option.kind)}
             <button
               class="secondary"
@@ -416,7 +433,9 @@
               title={option.kind}
               disabled={cmpBusy !== ""}
             >
-              {cmpBusy === option.kind ? "Exportando…" : option.label}
+              {cmpBusy === option.kind
+                ? t("history.compare.exporting")
+                : option.label}
               <small class="muted">.{option.ext}</small>
             </button>
           {/each}
@@ -425,7 +444,7 @@
 
       <section class="cards">
         <div class="card">
-          <span class="muted">PIB total</span>
+          <span class="muted">{t("history.kpi.totalGdp")}</span>
           <strong>{formatMoney(comparison.totals.gdpTo)}</strong>
           <small class={tone(comparison.totals.gdpDelta)}>
             {signedMoney(comparison.totals.gdpDelta)}
@@ -433,7 +452,7 @@
           </small>
         </div>
         <div class="card">
-          <span class="muted">Población total</span>
+          <span class="muted">{t("history.kpi.totalPopulation")}</span>
           <strong>{formatCompact(comparison.totals.populationTo)}</strong>
           <small class={tone(comparison.totals.populationDelta)}>
             {signedNumber(comparison.totals.populationDelta)}
@@ -443,14 +462,14 @@
           </small>
         </div>
         <div class="card">
-          <span class="muted">PIB per cápita</span>
+          <span class="muted">{t("history.kpi.gdpPerCapita")}</span>
           <strong>{formatPerCapita(comparison.totals.gdpPerCapitaTo)}</strong>
           <small class={tone(comparison.totals.gdpPerCapitaDelta)}>
             {signedPerCapita(comparison.totals.gdpPerCapitaDelta)}
           </small>
         </div>
         <div class="card">
-          <span class="muted">Precio medio mundial</span>
+          <span class="muted">{t("history.kpi.worldAvgPrice")}</span>
           <strong>{formatPrice(comparison.totals.worldAvgPriceTo)}</strong>
           <small class={tone(comparison.totals.worldAvgPriceDelta)}>
             {signedPrice(comparison.totals.worldAvgPriceDelta)}
@@ -460,59 +479,58 @@
           </small>
         </div>
         <div class="card">
-          <span class="muted">Guerras activas</span>
+          <span class="muted">{t("history.kpi.activeWars")}</span>
           <strong>{comparison.totals.activeWarsTo}</strong>
           <small class={tone(comparison.totals.activeWarsDelta)}>
             {comparison.totals.activeWarsDelta > 0 ? "+" : ""}{comparison.totals.activeWarsDelta}
-            <span class="muted"> · antes {comparison.totals.activeWarsFrom}</span>
+            <span class="muted">
+              {t("history.kpi.before", { n: comparison.totals.activeWarsFrom })}
+            </span>
           </small>
         </div>
         <div class="card">
-          <span class="muted">Bajas en batalla</span>
+          <span class="muted">{t("history.kpi.battleLosses")}</span>
           <strong>{formatNumber(comparison.totals.battleLossesTo)}</strong>
           <small class={tone(comparison.totals.battleLossesDelta)}>
             {signedInt(comparison.totals.battleLossesDelta)}
-            <span class="muted"> · {comparison.totals.battlesTo} batallas</span>
+            <span class="muted">
+              · {t("history.kpi.battles", { n: comparison.totals.battlesTo })}
+            </span>
           </small>
         </div>
       </section>
 
       {#if !comparison.hasEconomy}
-        <p class="warn">
-          Uno o ambos snapshots no tienen análisis económico (por ejemplo, se guardó solo el
-          análisis de guerras). Las variaciones económicas aparecen como 0.
-        </p>
+        <p class="warn">{t("history.noEconomy")}</p>
       {/if}
 
       {#if comparison.appliedLineages.length > 0}
         <p class="warn">
-          Linajes aplicados en esta comparación: {comparison.appliedLineages.join(", ")}. Cada
-          predecesor elegido sustituye al tag crudo de esa save solo cuando el tag actual falta;
-          si el tag actual existe en la save, se cuenta a sí mismo y se ignora el vínculo guardado.
+          {t("history.lineagesApplied", { list: comparison.appliedLineages.join(", ") })}
         </p>
       {/if}
 
       <section class="panel">
         <div class="panel-head">
-          <h3>Países con mayores cambios de PIB</h3>
+          <h3>{t("history.countries.title")}</h3>
           <input
             type="search"
-            placeholder="Buscar país o etiqueta…"
+            placeholder={t("history.countries.searchPlaceholder")}
             bind:value={countryQuery}
-            aria-label="Buscar país en la comparación"
+            aria-label={t("history.countries.searchAria")}
           />
         </div>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>País</th>
-                <th>Puesto</th>
-                <th class="num">PIB actual</th>
-                <th class="num">Variación PIB</th>
-                <th class="num">Δ %</th>
-                <th class="num">Población</th>
-                <th class="num">PIB per cápita</th>
+                <th>{t("history.col.country")}</th>
+                <th>{t("history.col.rank")}</th>
+                <th class="num">{t("history.col.currentGdp")}</th>
+                <th class="num">{t("history.col.gdpChange")}</th>
+                <th class="num">{t("history.col.percentChange")}</th>
+                <th class="num">{t("history.col.population")}</th>
+                <th class="num">{t("history.col.gdpPerCapita")}</th>
               </tr>
             </thead>
             <tbody>
@@ -526,15 +544,22 @@
                       {#if c.lineage}
                         <span
                           class="badge lineage"
-                          title={`Linaje ${c.lineage}: tag original ${c.fromTag ?? "—"} → ${c.toTag ?? "—"}`}
+                          title={t("history.lineageTitle", {
+                            lineage: c.lineage,
+                            from: c.fromTag ?? "—",
+                            to: c.toTag ?? "—",
+                          })}
                         >
-                          antes {c.fromTag ?? "—"} → {c.toTag ?? "—"}
+                          {t("history.lineageBadge", {
+                            from: c.fromTag ?? "—",
+                            to: c.toTag ?? "—",
+                          })}
                         </span>
                       {/if}
                       {#if !c.presentFrom}
-                        <span class="badge active">nuevo</span>
+                        <span class="badge active">{t("history.badge.new")}</span>
                       {:else if !c.presentTo}
-                        <span class="badge active">desaparece</span>
+                        <span class="badge active">{t("history.badge.disappears")}</span>
                       {/if}
                     </span>
                   </td>
@@ -560,7 +585,7 @@
                 </tr>
               {:else}
                 <tr>
-                  <td colspan="7" class="muted">Sin países que coincidan con el filtro.</td>
+                  <td colspan="7" class="muted">{t("history.countries.noMatch")}</td>
                 </tr>
               {/each}
             </tbody>
@@ -569,34 +594,34 @@
         {#if comparison.countries.length > 12}
           <button class="secondary more" onclick={() => (showAllCountries = !showAllCountries)}>
             {showAllCountries
-              ? "Mostrar solo los 12 mayores cambios"
-              : `Mostrar los ${comparison.countries.length} países`}
+              ? t("history.countries.showFewer")
+              : t("history.countries.showAll", { n: comparison.countries.length })}
           </button>
         {/if}
       </section>
 
       <section class="panel">
         <div class="panel-head">
-          <h3>Productos con mayores cambios de precio</h3>
+          <h3>{t("history.products.title")}</h3>
           <input
             type="search"
-            placeholder="Buscar producto o categoría…"
+            placeholder={t("history.products.searchPlaceholder")}
             bind:value={productQuery}
-            aria-label="Buscar producto en la comparación"
+            aria-label={t("history.products.searchAria")}
           />
         </div>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Producto</th>
-                <th class="num">Precio</th>
-                <th class="num">Variación precio</th>
-                <th class="num">Δ %</th>
-                <th class="num">Inflación actual</th>
-                <th class="num">Δ Oferta</th>
-                <th class="num">Δ Demanda</th>
-                <th class="num">Δ Consumo</th>
+                <th>{t("history.col.product")}</th>
+                <th class="num">{t("history.col.price")}</th>
+                <th class="num">{t("history.col.priceChange")}</th>
+                <th class="num">{t("history.col.percentChange")}</th>
+                <th class="num">{t("history.col.currentInflation")}</th>
+                <th class="num">{t("history.col.supplyDelta")}</th>
+                <th class="num">{t("history.col.demandDelta")}</th>
+                <th class="num">{t("history.col.consumptionDelta")}</th>
               </tr>
             </thead>
             <tbody>
@@ -626,7 +651,7 @@
                 </tr>
               {:else}
                 <tr>
-                  <td colspan="8" class="muted">Sin productos que coincidan con el filtro.</td>
+                  <td colspan="8" class="muted">{t("history.products.noMatch")}</td>
                 </tr>
               {/each}
             </tbody>
@@ -635,35 +660,38 @@
         {#if comparison.products.length > 12}
           <button class="secondary more" onclick={() => (showAllProducts = !showAllProducts)}>
             {showAllProducts
-              ? "Mostrar solo los 12 mayores cambios"
-              : `Mostrar los ${comparison.products.length} productos`}
+              ? t("history.products.showFewer")
+              : t("history.products.showAll", { n: comparison.products.length })}
           </button>
         {/if}
       </section>
 
       <section class="panel">
         <div class="panel-head">
-          <h3>Guerras</h3>
+          <h3>{t("history.wars.title")}</h3>
           <span class="muted small">
-            {comparison.warsStarted.length} iniciadas · {comparison.warsEnded.length} finalizadas ·
-            {comparison.warsOngoing.length} en curso
+            {t("history.wars.meta", {
+              started: comparison.warsStarted.length,
+              ended: comparison.warsEnded.length,
+              ongoing: comparison.warsOngoing.length,
+            })}
           </span>
         </div>
         {#if warRows.length === 0}
-          <p class="muted">No hay guerras iniciadas, finalizadas ni en curso entre ambos snapshots.</p>
+          <p class="muted">{t("history.wars.none")}</p>
         {:else}
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>Estado</th>
-                  <th>Guerra</th>
-                  <th>Atacante</th>
-                  <th>Defensor</th>
-                  <th>Inicio / fin</th>
-                  <th>CB</th>
-                  <th class="num">Batallas</th>
-                  <th class="num">Bajas</th>
+                  <th>{t("history.col.status")}</th>
+                  <th>{t("history.col.war")}</th>
+                  <th>{t("history.col.attacker")}</th>
+                  <th>{t("history.col.defender")}</th>
+                  <th>{t("history.col.startEnd")}</th>
+                  <th>{t("history.col.cb")}</th>
+                  <th class="num">{t("history.col.battles")}</th>
+                  <th class="num">{t("history.col.losses")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -702,15 +730,11 @@
         {/if}
       </section>
     {:else if loading && items.length === 0}
-      <div class="empty-panel"><p class="muted">Cargando historial…</p></div>
+      <div class="empty-panel"><p class="muted">{t("history.loadingList")}</p></div>
     {:else if items.length === 0}
       <div class="empty-panel">
-        <h2>Aún no hay snapshots</h2>
-        <p class="muted">
-          Carga un save para analizar sus guerras y economía. Si la opción está activada en
-          Ajustes, el resultado se guardará aquí automáticamente y podrás compararlo con otros
-          saves o fechas.
-        </p>
+        <h2>{t("history.empty.title")}</h2>
+        <p class="muted">{t("history.empty.body")}</p>
       </div>
     {:else}
       <section class="panel">
@@ -718,15 +742,15 @@
           <table>
             <thead>
               <tr>
-                <th>Fecha de juego</th>
-                <th>Jugador</th>
-                <th>Guardado</th>
-                <th class="num">PIB</th>
-                <th class="num">Población</th>
-                <th>Guerras</th>
-                <th class="num">Países / bienes</th>
-                <th>Mods</th>
-                <th>Acciones</th>
+                <th>{t("history.list.gameDate")}</th>
+                <th>{t("history.list.player")}</th>
+                <th>{t("history.list.saved")}</th>
+                <th class="num">{t("history.list.gdp")}</th>
+                <th class="num">{t("history.list.population")}</th>
+                <th>{t("history.list.wars")}</th>
+                <th class="num">{t("history.list.countriesGoods")}</th>
+                <th>{t("history.list.mods")}</th>
+                <th>{t("history.list.actions")}</th>
               </tr>
             </thead>
             <tbody>
@@ -735,7 +759,9 @@
                   <td>
                     <strong>{s.gameDate || "—"}</strong>
                     <br />
-                    <small class="muted">Inicio: {s.startDate || "—"}</small>
+                    <small class="muted">
+                      {t("history.list.start", { date: s.startDate || "—" })}
+                    </small>
                   </td>
                   <td>
                     <span class="tag" title={s.playerName || s.player}>
@@ -753,7 +779,7 @@
                     {#if s.hasEconomy}
                       {formatMoney(s.totalGdp)}
                     {:else}
-                      <span class="muted">sin economía</span>
+                      <span class="muted">{t("history.list.noEconomy")}</span>
                     {/if}
                   </td>
                   <td class="num">
@@ -764,10 +790,14 @@
                     {/if}
                   </td>
                   <td>
-                    {s.activeWars} activas <small class="muted">/ {s.wars}</small>
+                    {t("history.list.activeWars", { active: s.activeWars })}
+                    <small class="muted">/ {s.wars}</small>
                     <br />
                     <small class="muted">
-                      {formatNumber(s.battles)} batallas · {formatNumber(s.battleLosses)} bajas
+                      {t("history.list.battlesLosses", {
+                        battles: formatNumber(s.battles),
+                        losses: formatNumber(s.battleLosses),
+                      })}
                     </small>
                   </td>
                   <td class="num">
@@ -778,9 +808,9 @@
                     {#if s.mods.length > 0}
                       {s.mods.join(", ")}
                     {:else if s.saveMod}
-                      {s.saveMod} <small class="muted">(sin carpeta)</small>
+                      {s.saveMod} <small class="muted">{t("history.list.noFolder")}</small>
                     {:else}
-                      <span class="muted">Base</span>
+                      <span class="muted">{t("history.list.base")}</span>
                     {/if}
                   </td>
                   <td>
@@ -789,7 +819,7 @@
                         class="secondary"
                         onclick={() => void exportSnapshotJson(s)}
                         disabled={busyId === s.id}
-                        title="Exportar snapshot JSON"
+                        title={t("history.list.exportTitle")}
                       >
                         JSON
                       </button>
@@ -797,9 +827,9 @@
                         class="secondary danger"
                         onclick={() => void removeSnapshot(s)}
                         disabled={busyId === s.id}
-                        title="Eliminar snapshot"
+                        title={t("history.list.deleteTitle")}
                       >
-                        Eliminar
+                        {t("history.list.delete")}
                       </button>
                     </div>
                   </td>
@@ -809,9 +839,10 @@
           </table>
         </div>
         <p class="muted small table-note">
-          Las filas resaltadas son los snapshots seleccionados arriba para comparar ({formatSaved(
-            items.find((s) => s.id === fromId)?.savedAtMs ?? 0,
-          )} → {formatSaved(items.find((s) => s.id === toId)?.savedAtMs ?? 0)}).
+          {t("history.list.note", {
+            from: formatSaved(items.find((s) => s.id === fromId)?.savedAtMs ?? 0),
+            to: formatSaved(items.find((s) => s.id === toId)?.savedAtMs ?? 0),
+          })}
         </p>
       </section>
     {/if}
