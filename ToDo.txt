@@ -1,0 +1,124 @@
+VICTORIA II COMPANION - ROADMAP Y TAREAS PENDIENTES
+=================================================
+
+Prioridades:
+  [P1] Alto impacto / corto plazo
+  [P2] Mejora importante / medio plazo
+  [P3] Idea a explorar / largo plazo
+
+-------------------------------------------------
+P1 - COMPATIBILIDAD Y CALIDAD
+-------------------------------------------------
+- [P1] Matriz de pruebas con mods reales (vanilla, Divergences of Darkness,
+  GFM, GFM Fantasy Formables, NWO, NEM, TOL, Greater Flavor Mod) usando
+  saves de prueba pequenos o fixtures sinteticos. No subir saves personales
+  al repositorio.
+- [P1] Anadir pruebas de regresion para:
+  * Tags que colisionan entre mod y juego base (caso ARA/Aragon).
+  * Nombres con variante de gobierno (TAG_government) frente a nombre simple.
+  * Banderas simples de mod frente a variantes de gobierno del juego base.
+  * Archivos CSV con BOM, CP1252, lineas vacias, comentarios/columnas raras
+    y mayusculas/minusculas mezcladas.
+  * Mods con dependencias encadenadas y submods con el mismo tag.
+- [P1] Anadir un "diagnostico de carga" visible en Ajustes o en un panel
+  desplegable: mods detectados, orden de prioridad, mod del save, archivo
+  de localizacion que gano para un tag y bandera seleccionada. Ayudaria a
+  detectar conflictos de mods sin abrir archivos a mano.
+- [P1] Revisar y endurecer el tratamiento de errores: save truncado, save de
+  version futura, mod sin localizacion, carpeta de juego inexistente, ruta
+  sin permisos y mods con descriptor .mod roto. Mostrar siempre un mensaje
+  claro en ES/EN y nunca dejar la UI en estado "cargando" infinito.
+- [P1] Pipeline de CI en GitHub Actions para ejecutar como minimo:
+  cargo fmt --check, cargo clippy, cargo test --workspace,
+  cargo test --manifest-path src-tauri/Cargo.toml (o compilacion equivalente),
+  npm run check y npm run build. Evita publicar releases con regresiones.
+
+-------------------------------------------------
+P1 - RENDIMIENTO Y ESTABILIDAD
+-------------------------------------------------
+- [P1] Medir tiempos de analisis con saves grandes (50+ MB) y con varios mods
+  activos. Objetivo: carga inicial y cambio de pestana sin bloqueos visibles.
+- [P1] Cachear por mod los indices de localizacion, gobiernos y banderas,
+  invalidando por fecha de modificacion de la carpeta/archivos. Evita releer
+  miles de CSV cada vez que se abre un save.
+- [P1] Optimizar el watcher de saves: debounce de eventos, evitar analisis
+  duplicados y no competir con el juego mientras escribe un save. Verificar
+  comportamiento con archivos temporales y renombrados.
+- [P1] Escritura atomica y recuperacion ante cierres inesperados en el
+  historial (`index.json`, snapshots y linajes). Anadir prueba que simule
+  JSON truncado o archivo temporal huerfano.
+
+-------------------------------------------------
+P2 - NUEVAS FUNCIONALIDADES UTILES
+-------------------------------------------------
+- [P2] Ficha completa de pais: gobierno, capital, poblacion, PIB, ejercito,
+  armada, esfera, guerras actuales, culturas/religiones y acceso directo a
+  su evolucion y comparaciones. Integrar la ficha en Resumen, Guerras y
+  Economia para navegar entre secciones con un clic.
+- [P2] Comparador libre entre dos paises o entre dos fechas de una misma
+  partida dentro de una sola vista, con resaltado de mayores cambios y
+  exportacion del resultado.
+- [P2] Informe HTML autonomo (un solo archivo con CSS/graficas incrustadas)
+  ademas de JSON/CSV/PNG, para compartir una partida sin depender de la app.
+- [P2] Historial mas rico: etiquetas/notas por snapshot, filtros por mod y
+  fecha, favoritos, busqueda y copia de seguridad/importacion del historial.
+- [P2] Alertas de partida: avisos configurables cuando estalla una guerra,
+  cambia el ranking de grandes potencias, cae el PIB o aparece un pais nuevo.
+- [P2] Mejorar el diagnostico de linajes: mostrar por que una sugerencia no
+  es aplicable y permitir deshacer asignaciones masivas con confirmacion.
+- [P2] Persistir preferencias de cada pestaña (columnas, orden, filtros,
+  rangos y seleccion de saves) y anadir un boton "restablecer vista".
+
+-------------------------------------------------
+P2 - EXPERIENCIA DE USUARIO (UI/UX)
+-------------------------------------------------
+- [P2] Interfaz mas clara para mods: arrastrar y soltar para reordenar,
+  duplicar/eliminar, mostrar ruta y estado valido/invalido, y advertir de
+  mods incompatibles o con prioridad sospechosa.
+- [P2] Atajos de teclado y accesibilidad: navegacion con tabulador, foco
+  visible, contraste correcto, textos alternativos en graficas y botones
+  con etiquetas claras en ES/EN.
+- [P2] Revision visual de todas las pestanas en 1366x768, 1920x1080 y
+  ventanas estrechas: tablas con scroll horizontal, tooltips que no se
+  corten y graficas que se adapten al contenedor.
+- [P2] Sustituir mensajes tecnicos crudos en la UI por errores en lenguaje
+  claro, con detalle opcional desplegable para depuracion.
+
+-------------------------------------------------
+P3 - FUNCIONALIDADES A EXPLORAR
+-------------------------------------------------
+- [P3] Mapa del mundo con provincias coloreadas por pais/PIB/poblacion.
+  Requiere parsear provincias y mapa; evaluar peso, rendimiento y licencias
+  de los datos graficos antes de comprometerse.
+- [P3] Seguimiento en vivo de una campana con linea temporal automatica y
+  notificaciones de cambios relevantes.
+- [P3] Comparativas contra partidas historicas del usuario: percentiles,
+  hitos y estadisticas agregadas por pais/mod.
+- [P3] Traduccion de la interfaz a mas idiomas manteniendo intactos los
+  datos del juego/mod (tags, nombres, banderas y localizacion propia del
+  juego nunca se traducen por i18n de la app).
+- [P3] Perfiles de configuracion por mod para cambiar de partida sin volver
+  a configurar rutas, mods y prioridades.
+
+-------------------------------------------------
+MANTENIMIENTO Y RELEASES
+-------------------------------------------------
+- [P1] Anadir un CHANGELOG.md bilingue o seccion de cambios por version y
+  actualizar README/COMO_EJECUTAR cuando cambie el flujo de release.
+- [P1] Checklist de release: pruebas, build-release.ps1, arranque del exe,
+  comprobar que no incrusta rutas locales, hashes SHA-256, tag, publicar
+  assets y eliminar release/tag anterior.
+- [P2] Revisar dependencias Rust/npm periodicamente y mantener el repo sin
+  cachés build grandes (target/debug, targets temporales y artefactos viejos).
+- [P2] Documentar en COMO_EJECUTAR/HOW_TO_RUN como limpiar el proceso
+  huerfano de compilacion que puede bloquear `src-tauri\target\debug` en
+  Windows y como liberar el espacio de compilacion sin borrar la release.
+
+-------------------------------------------------
+ORDEN SUGERIDO PARA EMPEZAR
+-------------------------------------------------
+1. Matriz de pruebas de mods + fixtures de regresion.
+2. Diagnostico de carga de mods/localizacion/banderas en Ajustes.
+3. CI basica (fmt, clippy, tests, check/build UI).
+4. Cache de indices de mods y optimizacion del watcher.
+5. Ficha completa de pais y comparador libre.
