@@ -88,7 +88,7 @@ watcher solo funcionan en la app Tauri.
 1. **Ajustes**
    - Elige el idioma de la interfaz (español o inglés). El cambio es inmediato
      y se guarda en el equipo. Están traducidas todas las pestañas: interfaz
-     general, Ajustes, Resumen, Guerras, Economía, Historial y Evolución.
+     general, Ajustes, Resumen, País, Guerras, Economía, Historial y Evolución.
    - Indica la carpeta de Victoria II (opcional si los mods están en `<juego>\mod`).
    - Añade una o varias carpetas de mods; **el orden es la prioridad** (arriba gana).
    - Configura historial/vigilancia: carpeta de saves, intervalo (1/2/5 s),
@@ -96,7 +96,13 @@ watcher solo funcionan en la app Tauri.
 2. **Leer save**
    - Pega la ruta de un `.v2` o elige el archivo con `…` y pulsa **Leer save**.
    - Se muestran primero las guerras y después la economía en segundo plano.
-3. **Resumen / Guerras / Economía**
+3. **Resumen / País / Guerras / Economía**
+   - En **País** elige cualquier país (o usa el buscador) para ver su ficha
+     completa: gobierno, capital, puesto por PIB, población, PIB per cápita,
+     alfabetización, militancia, conciencia, culturas/etnias, religiones, tipos
+     de POP, ejército y marina, esfera y relaciones, sectores económicos y
+     guerras. Desde la ficha puedes saltar a Evolución, Historial, Economía o
+     Guerras; también hay accesos a la ficha desde Resumen, Economía y Guerras.
    - Explora guerras, países (con su esfera y si son puppet o subestado de otro
      país), productos, las 8 esferas de influencia y gráficas. Cada esfera
      incluye su PIB, porcentaje del PIB mundial, reparto del PIB entre sus

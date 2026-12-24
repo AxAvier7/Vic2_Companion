@@ -29,7 +29,13 @@
   import Flag from "./Flag.svelte";
   import ProductIcon from "./ProductIcon.svelte";
 
-  let { refreshKey = 0 }: { refreshKey?: number } = $props();
+  let {
+    refreshKey = 0,
+    initialCountryTag = "",
+  }: {
+    refreshKey?: number;
+    initialCountryTag?: string;
+  } = $props();
 
   const desktop = isTauri();
 
@@ -49,6 +55,16 @@
   let productQuery = $state("");
   let showAllCountries = $state(false);
   let showAllProducts = $state(false);
+  let appliedInitialCountryTag = "";
+
+  // Pre-filter the country comparison when arriving from a country profile.
+  $effect(() => {
+    const preferred = initialCountryTag.trim();
+    if (!preferred || preferred === appliedInitialCountryTag) return;
+    appliedInitialCountryTag = preferred;
+    countryQuery = preferred;
+    showAllCountries = true;
+  });
 
   const countryExports = $derived.by((): ExportOption[] => [
     { kind: "comparison-json", label: t("history.export.fullJson"), ext: "json", filter: "JSON" },

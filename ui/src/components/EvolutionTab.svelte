@@ -41,9 +41,13 @@
 
   let {
     refreshKey = 0,
+    initialTag = "",
+    initialTagKey = 0,
     onHistoryChanged,
   }: {
     refreshKey?: number;
+    initialTag?: string;
+    initialTagKey?: number;
     onHistoryChanged?: () => void;
   } = $props();
 
@@ -127,6 +131,8 @@
   let evolutionRequest = 0;
 
   let selectedTag = $state("");
+  let appliedInitialTag = "";
+  let appliedInitialTagKey = -1;
   let breakdown = $state<BreakdownSeries | null>(null);
   let breakdownLoading = $state(false);
   let breakdownError = $state("");
@@ -1384,6 +1390,23 @@
       void loadEvolution();
       void loadLineage();
     });
+  });
+
+  // Country opened from the country profile: select it once the evolution
+  // context is ready. `initialTagKey` allows re-requesting the same tag (for
+  // example after changing it inside the Evolution tab).
+  $effect(() => {
+    const requested = initialTag.trim();
+    const key = initialTagKey;
+    const c = ctx;
+    if (!c || !requested) return;
+    if (requested === appliedInitialTag && key === appliedInitialTagKey) return;
+    appliedInitialTag = requested;
+    appliedInitialTagKey = key;
+    if (c.countries.some((country) => country.tag === requested)) {
+      selectedTag = requested;
+      countryQuery = "";
+    }
   });
 
   $effect(() => {

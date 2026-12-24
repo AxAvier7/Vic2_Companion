@@ -1300,6 +1300,7 @@ mod tests {
                     sphere_leader: None,
                     puppet_of: None,
                     substate_of: None,
+                    capital: None,
                 }
             })
             .collect();

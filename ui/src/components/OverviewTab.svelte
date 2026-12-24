@@ -7,7 +7,12 @@
   let {
     context,
     onOpenWars,
-  }: { context: WarContext; onOpenWars?: () => void } = $props();
+    onOpenCountry,
+  }: {
+    context: WarContext;
+    onOpenWars?: () => void;
+    onOpenCountry?: (tag: string) => void;
+  } = $props();
 
   const activeWars = $derived(context.wars.filter((w) => w.active));
   const totalBattles = $derived(context.wars.reduce((n, w) => n + w.battles.length, 0));
@@ -53,6 +58,14 @@
       </strong>
       {#if playerInfo?.government}
         <small class="muted">{prettyId(playerInfo.government)}</small>
+      {/if}
+      {#if onOpenCountry && context.metadata.player}
+        <button
+          class="secondary profile-link"
+          onclick={() => onOpenCountry(context.metadata.player)}
+        >
+          {t("country.openProfile")} →
+        </button>
       {/if}
     </div>
     <div class="card">
@@ -106,11 +119,37 @@
             </div>
           </div>
           <div class="tag">
-            <Flag tag={war.original_attacker} />
-            {countryName(context, war.original_attacker)}
+            {#if onOpenCountry}
+              <button
+                class="tag-link"
+                onclick={() => onOpenCountry(war.original_attacker)}
+                title={t("country.openProfileAria", {
+                  country: countryName(context, war.original_attacker),
+                })}
+              >
+                <Flag tag={war.original_attacker} />
+                {countryName(context, war.original_attacker)}
+              </button>
+            {:else}
+              <Flag tag={war.original_attacker} />
+              {countryName(context, war.original_attacker)}
+            {/if}
             <span class="muted">vs</span>
-            <Flag tag={war.original_defender} />
-            {countryName(context, war.original_defender)}
+            {#if onOpenCountry}
+              <button
+                class="tag-link"
+                onclick={() => onOpenCountry(war.original_defender)}
+                title={t("country.openProfileAria", {
+                  country: countryName(context, war.original_defender),
+                })}
+              >
+                <Flag tag={war.original_defender} />
+                {countryName(context, war.original_defender)}
+              </button>
+            {:else}
+              <Flag tag={war.original_defender} />
+              {countryName(context, war.original_defender)}
+            {/if}
           </div>
         </div>
       {:else}
@@ -182,6 +221,23 @@
     display: block;
     font-size: 0.7rem;
     font-weight: 400;
+  }
+  .profile-link {
+    align-self: flex-start;
+    margin-top: 0.15rem;
+  }
+  .tag-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    border: none;
+    background: transparent;
+    padding: 0;
+    font-size: inherit;
+    color: var(--accent-2);
+  }
+  .tag-link:hover {
+    text-decoration: underline;
   }
   .mods {
     display: flex;

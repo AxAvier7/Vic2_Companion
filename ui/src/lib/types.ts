@@ -128,6 +128,8 @@ export interface EconomyCountry {
   tag: string;
   name: string;
   government: string;
+  /** Display name of the capital province when present in the save. */
+  capital: string | null;
   hasFlag: boolean;
   /** 1-based GDP rank among real countries (unowned provinces excluded). */
   rank: number;

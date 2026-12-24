@@ -51,10 +51,6 @@ P1 - RENDIMIENTO Y ESTABILIDAD
 -------------------------------------------------
 P2 - NUEVAS FUNCIONALIDADES UTILES
 -------------------------------------------------
-- [P2] Ficha completa de pais: gobierno, capital, poblacion, PIB, ejercito,
-  armada, esfera, guerras actuales, culturas/religiones y acceso directo a
-  su evolucion y comparaciones. Integrar la ficha en Resumen, Guerras y
-  Economia para navegar entre secciones con un clic.
 - [P2] Comparador libre entre dos paises o entre dos fechas de una misma
   partida dentro de una sola vista, con resaltado de mayores cambios y
   exportacion del resultado.
@@ -121,4 +117,4 @@ ORDEN SUGERIDO PARA EMPEZAR
 2. Diagnostico de carga de mods/localizacion/banderas en Ajustes.
 3. CI basica (fmt, clippy, tests, check/build UI).
 4. Cache de indices de mods y optimizacion del watcher.
-5. Ficha completa de pais y comparador libre.
+5. Comparador libre.

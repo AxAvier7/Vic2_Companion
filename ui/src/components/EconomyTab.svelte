@@ -26,7 +26,17 @@
   import PieChart from "./PieChart.svelte";
   import ProductIcon from "./ProductIcon.svelte";
 
-  let { economy, elapsedMs = 0 }: { economy: EconomyContext; elapsedMs?: number } = $props();
+  let {
+    economy,
+    elapsedMs = 0,
+    initialTag = "",
+    onOpenCountry,
+  }: {
+    economy: EconomyContext;
+    elapsedMs?: number;
+    initialTag?: string;
+    onOpenCountry?: (tag: string) => void;
+  } = $props();
 
   const exportOptions = $derived.by((): ExportOption[] => [
     { kind: "economy-json", label: t("economy.exportFullJson"), ext: "json", filter: "JSON" },
@@ -128,6 +138,7 @@
   let productSort = $state<ProductSort>("name");
   let productAsc = $state(true);
   let selectedProduct = $state("");
+  let appliedInitialTag = "";
 
   // Reset filters and selections whenever another save is analysed.
   $effect(() => {
@@ -144,6 +155,18 @@
     countryAsc = true;
     productSort = "name";
     productAsc = true;
+  });
+
+  // A country opened from the country profile (or another tab) wins over the
+  // default player selection.
+  $effect(() => {
+    const preferred = initialTag.trim();
+    if (!preferred || preferred === appliedInitialTag) return;
+    const e = economy;
+    if (!e.countries.some((c) => c.tag === preferred)) return;
+    appliedInitialTag = preferred;
+    selectedTag = preferred;
+    view = "countries";
   });
 
   const productsByName = $derived(
@@ -1259,9 +1282,16 @@
               })}
             </p>
           </div>
-          <div class="detail-meta">
-            <span class="muted">{t("economy.gdp")}</span>
-            <strong>{formatMoney(c.gdp)}</strong>
+          <div class="detail-actions">
+            <div class="detail-meta">
+              <span class="muted">{t("economy.gdp")}</span>
+              <strong>{formatMoney(c.gdp)}</strong>
+            </div>
+            {#if onOpenCountry}
+              <button class="secondary" onclick={() => onOpenCountry(c.tag)}>
+                {t("country.openProfile")} →
+              </button>
+            {/if}
           </div>
         </div>
 
@@ -2032,6 +2062,12 @@
   }
   .detail-meta strong {
     font-size: 1.05rem;
+  }
+  .detail-actions {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.35rem;
   }
   h3 {
     margin: 0.35rem 0 0.25rem;

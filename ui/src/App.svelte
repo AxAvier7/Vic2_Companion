@@ -14,6 +14,7 @@
   import { resetProductIconCache } from "./lib/productIcons.svelte";
   import { persistSettings, settings } from "./lib/settings.svelte";
   import { noteWatcherEvent, refreshWatcher, startWatcher } from "./lib/watcher.svelte";
+  import CountryTab from "./components/CountryTab.svelte";
   import EconomyTab from "./components/EconomyTab.svelte";
   import EvolutionTab from "./components/EvolutionTab.svelte";
   import Flag from "./components/Flag.svelte";
@@ -22,7 +23,14 @@
   import SettingsTab from "./components/SettingsTab.svelte";
   import WarsTab from "./components/WarsTab.svelte";
 
-  type Tab = "overview" | "wars" | "economy" | "history" | "evolution" | "settings";
+  type Tab =
+    | "overview"
+    | "country"
+    | "wars"
+    | "economy"
+    | "history"
+    | "evolution"
+    | "settings";
 
   const MAX_TAB_HISTORY = 50;
   const LAST_SAVE_KEY = "vic2-companion.lastSave";
@@ -30,6 +38,8 @@
   let tab: Tab = $state("overview");
   let evolutionVisited = $state(false);
   let tabHistory: Tab[] = [];
+  let countryTag = $state("");
+  let evolutionJump = $state(0);
 
   $effect(() => {
     if (tab === "evolution") evolutionVisited = true;
@@ -40,6 +50,27 @@
     tabHistory.push(tab);
     if (tabHistory.length > MAX_TAB_HISTORY) tabHistory.shift();
     tab = next;
+  }
+
+  function openCountry(nextTag: string) {
+    if (nextTag) countryTag = nextTag;
+    selectTab("country");
+  }
+
+  function openEconomy(nextTag: string) {
+    if (nextTag) countryTag = nextTag;
+    selectTab("economy");
+  }
+
+  function openHistory(nextTag: string) {
+    if (nextTag) countryTag = nextTag;
+    selectTab("history");
+  }
+
+  function openEvolution(nextTag: string) {
+    if (nextTag) countryTag = nextTag;
+    evolutionJump += 1;
+    selectTab("evolution");
   }
 
   function isEditableTarget(target: EventTarget | null): boolean {
@@ -218,6 +249,7 @@
     economyError = "";
     economyElapsedMs = 0;
     economyLoading = false;
+    countryTag = "";
     try {
       if (!isTauri()) {
         error = t("app.noBackend");
@@ -326,6 +358,9 @@
     <button class:active={tab === "overview"} onclick={() => selectTab("overview")}>
       {t("app.tab.overview")}
     </button>
+    <button class:active={tab === "country"} onclick={() => selectTab("country")}>
+      {t("app.tab.country")}
+    </button>
     <button class:active={tab === "wars"} onclick={() => selectTab("wars")}>
       {t("app.tab.wars")}
     </button>
@@ -352,16 +387,41 @@
   <section class="content">
     {#if tab === "overview"}
       {#if context}
-        <OverviewTab {context} onOpenWars={() => selectTab("wars")} />
+        <OverviewTab
+          {context}
+          onOpenWars={() => selectTab("wars")}
+          onOpenCountry={openCountry}
+        />
       {:else}
         <div class="empty">
           <h2>{t("app.noSaveTitle")}</h2>
           <p class="muted">{t("app.noSaveBody")}</p>
         </div>
       {/if}
+    {:else if tab === "country"}
+      {#if context}
+        <CountryTab
+          {context}
+          {economy}
+          {economyLoading}
+          {economyError}
+          tag={countryTag}
+          onSelectTag={(next) => (countryTag = next)}
+          onOpenEvolution={openEvolution}
+          onOpenHistory={openHistory}
+          onOpenEconomy={openEconomy}
+          onOpenWars={() => selectTab("wars")}
+          onAnalyzeEconomy={() => void loadEconomy(savePath.trim(), currentConfig())}
+        />
+      {:else}
+        <div class="empty">
+          <h2>{t("app.countryTitle")}</h2>
+          <p class="muted">{t("app.countryBody")}</p>
+        </div>
+      {/if}
     {:else if tab === "wars"}
       {#if context}
-        <WarsTab {context} />
+        <WarsTab {context} onOpenCountry={openCountry} />
       {:else}
         <div class="empty">
           <h2>{t("app.warsTitle")}</h2>
@@ -370,7 +430,12 @@
       {/if}
     {:else if tab === "economy"}
       {#if economy}
-        <EconomyTab {economy} elapsedMs={economyElapsedMs} />
+        <EconomyTab
+          {economy}
+          elapsedMs={economyElapsedMs}
+          initialTag={countryTag}
+          onOpenCountry={openCountry}
+        />
       {:else if economyLoading}
         <div class="empty">
           <h2>{t("app.economyLoadingTitle")}</h2>
@@ -409,7 +474,7 @@
         </div>
       {/if}
     {:else if tab === "history"}
-      <HistoryTab refreshKey={historyVersion} />
+      <HistoryTab refreshKey={historyVersion} initialCountryTag={countryTag} />
     {:else if tab === "settings"}
       <SettingsTab {context} />
     {/if}
@@ -417,6 +482,8 @@
       <div hidden={tab !== "evolution"}>
         <EvolutionTab
           refreshKey={historyVersion}
+          initialTag={countryTag}
+          initialTagKey={evolutionJump}
           onHistoryChanged={() => {
             historyVersion += 1;
           }}

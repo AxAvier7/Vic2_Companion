@@ -151,6 +151,9 @@ pub struct EconomyCountry {
     pub tag: String,
     pub name: String,
     pub government: String,
+    /// Display name of the capital province when present in the save.
+    #[serde(default)]
+    pub capital: Option<String>,
     pub has_flag: bool,
     /// 1-based GDP rank among real countries.
     pub rank: usize,
@@ -520,6 +523,8 @@ struct CountryState {
     navy_ships: i64,
     navy_strength: f64,
     navy_types: BTreeMap<String, i64>,
+    // Capital province id (`capital` field of the country block).
+    capital_province: Option<u32>,
     // Great-power tracking (`last_greatness_date` + `prestige` tie-break).
     last_greatness_date: String,
     prestige: f64,
@@ -546,6 +551,8 @@ struct EconomyRaw {
     puppets: BTreeMap<String, String>,
     /// Substate tag -> overlord tag from `diplomacy.substate`.
     substates: BTreeMap<String, String>,
+    /// Province id -> name stored in the province block (when present).
+    province_names: BTreeMap<u32, String>,
 }
 
 fn parse_f64(s: &str) -> f64 {
@@ -646,7 +653,14 @@ fn parse_economy_save(bytes: &[u8], catalog: &BTreeMap<String, GoodsDef>) -> Eco
                         if cursor.peek() == Token::LBrace {
                             cursor.next();
                             let block = cursor.parse_block();
-                            load_province(&block, &mut raw.countries, &mut raw.pop_count);
+                            let province_id = key.parse::<u32>().unwrap_or(0);
+                            load_province(
+                                province_id,
+                                &block,
+                                &mut raw.countries,
+                                &mut raw.pop_count,
+                                &mut raw.province_names,
+                            );
                         } else {
                             cursor.skip_value();
                         }
@@ -785,6 +799,11 @@ fn load_country(
     }
 
     let country = countries.entry(tag.to_string()).or_default();
+    if let Some(capital) = block.get_scalar("capital") {
+        if let Ok(id) = capital.trim().parse::<u32>() {
+            country.capital_province = Some(id);
+        }
+    }
     if let Some(date) = block.get_scalar("last_greatness_date") {
         let date = date.trim();
         if !date.is_empty() {
@@ -987,10 +1006,18 @@ fn pop_culture_religion(child: &Block) -> Option<(String, String)> {
 }
 
 fn load_province(
+    province_id: u32,
     block: &Block,
     countries: &mut BTreeMap<String, CountryState>,
     pop_count: &mut u64,
+    province_names: &mut BTreeMap<u32, String>,
 ) {
+    if let Some(name) = block.get_scalar("name") {
+        let name = name.trim().trim_matches('"').trim();
+        if !name.is_empty() {
+            province_names.insert(province_id, name.to_string());
+        }
+    }
     let owner_tag = block
         .get_scalar("owner")
         .map(str::trim)
@@ -1320,16 +1347,27 @@ fn build_context(
     );
     let flags = FlagProvider::new(&resolution.mods, resolution.game_dir.as_deref());
 
-    // Localised culture and religion names (mods first, base game fallback).
+    // Localised culture, religion and capital-province names (mods first, base
+    // game fallback). Province blocks often carry their own `name`, but the
+    // `PROV<id>` localisation key covers saves without it.
     let mut culture_keys: BTreeSet<String> = BTreeSet::new();
     let mut religion_keys: BTreeSet<String> = BTreeSet::new();
+    let mut province_keys: BTreeSet<String> = BTreeSet::new();
     for tag in &real_tags {
         let c = &raw.countries[tag];
         culture_keys.extend(c.cultures.keys().cloned());
         religion_keys.extend(c.religions.keys().cloned());
+        if let Some(id) = c.capital_province {
+            province_keys.insert(format!("PROV{id}"));
+        }
     }
-    let mut wanted: Vec<String> = culture_keys.union(&religion_keys).cloned().collect();
+    let mut wanted: Vec<String> = culture_keys
+        .union(&religion_keys)
+        .cloned()
+        .chain(province_keys.iter().cloned())
+        .collect();
     wanted.sort();
+    wanted.dedup();
     let loc_names =
         load_localisation_values(&resolution.mods, resolution.game_dir.as_deref(), &wanted);
     let culture_names: BTreeMap<String, String> = culture_keys
@@ -1451,10 +1489,26 @@ fn build_context(
                     )
                 })
                 .collect();
+            let capital = c.capital_province.map(|id| {
+                raw.province_names
+                    .get(&id)
+                    .map(|name| name.trim())
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_string)
+                    .or_else(|| {
+                        loc_names
+                            .get(&format!("PROV{id}"))
+                            .map(|name| name.trim())
+                            .filter(|name| !name.is_empty())
+                            .map(str::to_string)
+                    })
+                    .unwrap_or_else(|| format!("#{id}"))
+            });
             EconomyCountry {
                 tag: tag.clone(),
                 name: names.get(tag).cloned().unwrap_or_else(|| tag.clone()),
                 government: governments.get(tag).cloned().unwrap_or_default(),
+                capital,
                 has_flag: flags
                     .find_for_government(
                         tag,
@@ -1957,6 +2011,7 @@ worldmarket = {
     }
 }
 AAA = {
+    capital=1
     saved_country_supply = { grain = 100 }
     domestic_demand_pool = { grain = 80 }
     actual_sold_domestic = { grain = 60 }
@@ -2023,6 +2078,7 @@ AAA = {
         let ctx = build_context(save, raw, &resolution, &loc);
         let country = &ctx.countries[0];
         assert_eq!(country.tag, "AAA");
+        assert_eq!(country.capital.as_deref(), Some("One"));
         assert_eq!(country.rank, 1);
         // sold = 60 + (100-40) * 100/50 = 140 pieces; coal stockpiles (7)
         // push intermediate GDP below zero, which is clamped to 0.

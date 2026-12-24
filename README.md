@@ -7,6 +7,7 @@ Aplicación de escritorio ligera y portable para analizar partidas de **Victoria
 ## Funciones principales
 
 - **Guerras:** resumen, búsqueda, filtros y orden; participantes, objetivos de guerra, bajas por bando y batallas con líderes y unidades.
+- **Ficha de país:** pestaña propia con buscador y selector de países; muestra gobierno, capital, puesto por PIB, población, PIB per cápita, alfabetización, militancia, conciencia, culturas/etnias, religiones, tipos de POP, ejército y marina con tipos de unidad, esfera y relaciones (líder, miembros, puppet, subestado), principales sectores económicos y guerras del país. Incluye accesos directos a Evolución, Historial, Economía y Guerras, además de enlaces a la ficha desde Resumen, Economía y Guerras.
 - **Economía:** PIB, PIB per cápita, mercado mundial, precios e inflación, productos, países, empleo, salarios, ingresos de oro, comercio, iconos reales de productos y las 8 esferas de influencia de las grandes potencias. Cada esfera muestra gráficas de su PIB, su peso en el PIB mundial, el reparto del PIB entre sus países y su producción por producto, además de población, ejércitos, armadas, comercio, ingresos de oro y las relaciones de dependencia (puppets y subestados) integradas en la esfera de cada país.
 - **Historial y comparación:** guarda cada save analizado como snapshot, compara dos fechas y muestra los cambios por país, producto y guerra.
 - **Evolución:** línea temporal por fecha de juego con series del mundo, del país del jugador y de cualquier país (con buscador); permite listar los `.v2` de una carpeta y elegir qué saves analizar, conservando la selección al cambiar de pestaña. Incluye desgloses de tipos de POP, culturas/etnias y religiones.
@@ -21,7 +22,7 @@ Aplicación de escritorio ligera y portable para analizar partidas de **Victoria
 1. Descarga el ZIP de la última versión en [Releases](https://github.com/AxAvier7/Vic2_Companion/releases/latest).
 2. Descomprímelo y ejecuta `vic2-companion.exe` manteniendo `WebView2Loader.dll` en la misma carpeta.
 3. En **Ajustes**, indica la carpeta de Victoria II y añade las carpetas de los mods que uses.
-4. En **Guerras** o **Economía**, elige un save `.v2` y analízalo.
+4. Elige un save `.v2` y analízalo; consulta la **Ficha de país**, **Guerras**, **Economía** o **Resumen**.
 5. En **Historial** compara snapshots; en **Evolución**, lista una carpeta de saves, marca los que quieras incluir (con Shift+clic o arrastrando el ratón puedes seleccionar varias saves a la vez) y pulsa **Analizar seleccionados**.
 
 Requisitos: Windows 10/11 con WebView2 (incluido de serie).

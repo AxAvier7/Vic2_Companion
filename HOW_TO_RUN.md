@@ -89,7 +89,7 @@ work in the Tauri app.
 1. **Settings**
    - Choose the interface language (Spanish or English). The change is immediate
      and saved on your computer. All tabs are translated: general interface,
-     Settings, Overview, Wars, Economy, History and Evolution.
+     Settings, Overview, Country, Wars, Economy, History and Evolution.
    - Set the Victoria II folder (optional if mods are in `<game>\mod`).
    - Add one or more mod folders; **order is priority** (top wins).
    - Configure history/watching: saves folder, interval (1/2/5 s),
@@ -97,7 +97,13 @@ work in the Tauri app.
 2. **Load save**
    - Paste a `.v2` path or choose the file with `…` and press **Load save**.
    - Wars are shown first and then the economy in the background.
-3. **Overview / Wars / Economy**
+3. **Overview / Country / Wars / Economy**
+   - In **Country**, pick any country (or use the search box) to see its full
+     profile: government, capital, GDP rank, population, GDP per capita,
+     literacy, militancy, consciousness, cultures/ethnicities, religions, POP
+     types, army and navy, sphere and relations, top economic sectors and wars.
+     From the profile you can jump to Evolution, History, Economy or Wars; the
+     profile is also linked from Overview, Economy and Wars.
    - Explore wars, countries (with their sphere and whether they are a puppet or
      substate of another country), products, the 8 spheres of influence and
      charts. Each sphere includes its GDP, share of world GDP, distribution of

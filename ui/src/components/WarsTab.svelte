@@ -6,7 +6,13 @@
   import ExportMenu from "./ExportMenu.svelte";
   import Flag from "./Flag.svelte";
 
-  let { context }: { context: WarContext } = $props();
+  let {
+    context,
+    onOpenCountry,
+  }: {
+    context: WarContext;
+    onOpenCountry?: (tag: string) => void;
+  } = $props();
 
   const exportOptions = $derived.by((): ExportOption[] => [
     { kind: "wars-json", label: t("wars.exportFullJson"), ext: "json", filter: "JSON" },
@@ -106,7 +112,12 @@
       ? t("wars.attacker")
       : side === "defender"
         ? t("wars.defender")
-        : "—";
+        : "-";
+  }
+
+  function openCountry(event: MouseEvent, tag: string) {
+    event.stopPropagation();
+    if (tag && onOpenCountry) onOpenCountry(tag);
   }
 </script>
 
@@ -168,13 +179,31 @@
             <td>
               <span class="tag" title={war.original_attacker}>
                 <Flag tag={war.original_attacker} />
-                {countryName(context, war.original_attacker)}
+                {#if onOpenCountry}
+                  <button
+                    class="tag-link"
+                    onclick={(event) => openCountry(event, war.original_attacker)}
+                  >
+                    {countryName(context, war.original_attacker)}
+                  </button>
+                {:else}
+                  {countryName(context, war.original_attacker)}
+                {/if}
               </span>
             </td>
             <td>
               <span class="tag" title={war.original_defender}>
                 <Flag tag={war.original_defender} />
-                {countryName(context, war.original_defender)}
+                {#if onOpenCountry}
+                  <button
+                    class="tag-link"
+                    onclick={(event) => openCountry(event, war.original_defender)}
+                  >
+                    {countryName(context, war.original_defender)}
+                  </button>
+                {:else}
+                  {countryName(context, war.original_defender)}
+                {/if}
               </span>
             </td>
             <td title={war.casus_belli}>{prettyId(war.casus_belli)}</td>
@@ -201,12 +230,30 @@
           <p class="muted">
             <span class="tag">
               <Flag tag={war.original_attacker} />
-              {countryName(context, war.original_attacker)}
+              {#if onOpenCountry}
+                <button
+                  class="tag-link"
+                  onclick={(event) => openCountry(event, war.original_attacker)}
+                >
+                  {countryName(context, war.original_attacker)}
+                </button>
+              {:else}
+                {countryName(context, war.original_attacker)}
+              {/if}
             </span>
             <span class="arrow">vs</span>
             <span class="tag">
               <Flag tag={war.original_defender} />
-              {countryName(context, war.original_defender)}
+              {#if onOpenCountry}
+                <button
+                  class="tag-link"
+                  onclick={(event) => openCountry(event, war.original_defender)}
+                >
+                  {countryName(context, war.original_defender)}
+                </button>
+              {:else}
+                {countryName(context, war.original_defender)}
+              {/if}
             </span>
           </p>
         </div>
@@ -256,7 +303,16 @@
                   <li>
                     <span class="tag">
                       <Flag tag={c.tag} />
-                      {countryName(context, c.tag)}
+                      {#if onOpenCountry}
+                        <button
+                          class="tag-link"
+                          onclick={(event) => openCountry(event, c.tag)}
+                        >
+                          {countryName(context, c.tag)}
+                        </button>
+                      {:else}
+                        {countryName(context, c.tag)}
+                      {/if}
                     </span>
                     <span class="muted">{c.start_date} → {c.end_date || "…"}</span>
                   </li>
@@ -272,7 +328,16 @@
                   <li>
                     <span class="tag">
                       <Flag tag={c.tag} />
-                      {countryName(context, c.tag)}
+                      {#if onOpenCountry}
+                        <button
+                          class="tag-link"
+                          onclick={(event) => openCountry(event, c.tag)}
+                        >
+                          {countryName(context, c.tag)}
+                        </button>
+                      {:else}
+                        {countryName(context, c.tag)}
+                      {/if}
                     </span>
                     <span class="muted">{c.start_date} → {c.end_date || "…"}</span>
                   </li>
@@ -394,14 +459,32 @@
                   <td>
                     <span class="tag" title={battle.attacker.country}>
                       <Flag tag={battle.attacker.country} />
-                      {countryName(context, battle.attacker.country)}
+                      {#if onOpenCountry}
+                        <button
+                          class="tag-link"
+                          onclick={(event) => openCountry(event, battle.attacker.country)}
+                        >
+                          {countryName(context, battle.attacker.country)}
+                        </button>
+                      {:else}
+                        {countryName(context, battle.attacker.country)}
+                      {/if}
                       ({formatNumber(battle.attacker.losses)})
                     </span>
                   </td>
                   <td>
                     <span class="tag" title={battle.defender.country}>
                       <Flag tag={battle.defender.country} />
-                      {countryName(context, battle.defender.country)}
+                      {#if onOpenCountry}
+                        <button
+                          class="tag-link"
+                          onclick={(event) => openCountry(event, battle.defender.country)}
+                        >
+                          {countryName(context, battle.defender.country)}
+                        </button>
+                      {:else}
+                        {countryName(context, battle.defender.country)}
+                      {/if}
                       ({formatNumber(battle.defender.losses)})
                     </span>
                   </td>
@@ -426,7 +509,16 @@
                 <div class="battle-side">
                   <h4>
                     <Flag tag={entry.side.country} />
-                    {countryName(context, entry.side.country)}
+                    {#if onOpenCountry && entry.side.country}
+                      <button
+                        class="tag-link"
+                        onclick={(event) => openCountry(event, entry.side.country)}
+                      >
+                        {countryName(context, entry.side.country)}
+                      </button>
+                    {:else}
+                      {countryName(context, entry.side.country)}
+                    {/if}
                     <span class="muted">{t("wars.roleInWar", { role: entry.warRole })}</span>
                   </h4>
                   <p class="muted">
@@ -594,6 +686,19 @@
   }
   .participants .muted {
     font-size: 0.74rem;
+  }
+  .tag-link {
+    display: inline-flex;
+    align-items: center;
+    border: none;
+    background: transparent;
+    padding: 0;
+    font-size: inherit;
+    color: var(--accent-2);
+  }
+  .tag-link:hover {
+    border-color: transparent;
+    text-decoration: underline;
   }
   .goal {
     border: 1px solid var(--border);

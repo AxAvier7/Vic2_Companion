@@ -7,6 +7,7 @@ Lightweight, portable desktop application for analysing **Victoria II** saves. W
 ## Main features
 
 - **Wars:** summary, search, filters and sorting; participants, war goals, casualties by side and battles with leaders and units.
+- **Country profile:** dedicated tab with country search and selector; shows government, capital, GDP rank, population, GDP per capita, literacy, militancy, consciousness, cultures/ethnicities, religions, POP types, army and navy with unit types, sphere and relations (leader, members, puppet, substate), top economic sectors and the country's wars. Includes shortcuts to Evolution, History, Economy and Wars, plus links to the profile from Overview, Economy and Wars.
 - **Economy:** GDP, GDP per capita, world market, prices and inflation, products, countries, employment, wages, gold income, trade, real product icons and the 8 spheres of influence of the great powers. Each sphere shows charts for its GDP, its share of world GDP, the distribution of GDP among its countries and its production by product, plus population, armies, navies, trade, gold income and dependency relations (puppets and substates) integrated into each country's sphere.
 - **History and comparison:** stores each analysed save as a snapshot, compares two dates and shows changes by country, product and war.
 - **Evolution:** timeline by game date with series for the world, the player's country and any country (with search); lets you list the `.v2` files in a folder and choose which saves to analyse, keeping the selection when switching tabs. Includes breakdowns of POP types, cultures/ethnicities and religions.
@@ -21,7 +22,7 @@ Lightweight, portable desktop application for analysing **Victoria II** saves. W
 1. Download the ZIP of the latest version from [Releases](https://github.com/AxAvier7/Vic2_Companion/releases/latest).
 2. Extract it and run `vic2-companion.exe`, keeping `WebView2Loader.dll` in the same folder.
 3. In **Settings**, set the Victoria II folder and add the folders of the mods you use.
-4. In **Wars** or **Economy**, choose a `.v2` save and analyse it.
+4. Choose a `.v2` save and analyse it; check the **Country profile**, **Wars**, **Economy** or **Overview**.
 5. In **History**, compare snapshots; in **Evolution**, list a saves folder, select the ones you want to include (Shift+click or dragging the mouse lets you select several saves at once) and press **Analyse selected**.
 
 Requirements: Windows 10/11 with WebView2 (included by default).
