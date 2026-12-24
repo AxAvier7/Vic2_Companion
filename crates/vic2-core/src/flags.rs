@@ -88,9 +88,11 @@ impl FlagProvider {
         found
     }
 
-    /// Every candidate flag file for a tag under a government, in search order:
-    /// first the government-specific variant (`TAG_<flagType>`) across mods and
-    /// game, then the plain `TAG` fallback across mods and game.
+    /// Every candidate flag file for a tag under a government, in search order.
+    /// Each mod/game source is exhausted before falling back to a lower
+    /// priority one: inside a source the government-specific variant
+    /// (`TAG_<flagType>`) beats the plain `TAG`, but a plain flag from a mod
+    /// always beats a government variant from the base game.
     pub fn find_all_for_government(&self, tag: &str, government: &str) -> Vec<PathBuf> {
         let tag = tag.trim();
         if !is_country_tag(tag) {
@@ -98,11 +100,12 @@ impl FlagProvider {
         }
         let key = tag.to_ascii_uppercase();
         let mut found = Vec::new();
-        if let Some(flag_type) = self.flag_type_for_government(government) {
-            let suffix = flag_type.trim().to_ascii_uppercase();
-            if !suffix.is_empty() {
-                let base = format!("{key}_{suffix}");
-                for index in &self.indexes {
+        let flag_type = self.flag_type_for_government(government);
+        for index in &self.indexes {
+            if let Some(flag_type) = flag_type {
+                let suffix = flag_type.trim().to_ascii_uppercase();
+                if !suffix.is_empty() {
+                    let base = format!("{key}_{suffix}");
                     if let Some(path) = find_exact(index, &base) {
                         if !found.contains(&path) {
                             found.push(path);
@@ -110,8 +113,6 @@ impl FlagProvider {
                     }
                 }
             }
-        }
-        for index in &self.indexes {
             if let Some(path) = find_exact(index, &key) {
                 if !found.contains(&path) {
                     found.push(path);
@@ -132,9 +133,7 @@ impl FlagProvider {
     /// webview can display them. If the first candidate cannot be decoded,
     /// later ones are tried (same behaviour as `ModFlags.getFlag`).
     pub fn load(&self, tag: &str) -> Option<FlagImage> {
-        self.find_all(tag)
-            .iter()
-            .find_map(|path| load_image(path))
+        self.find_all(tag).iter().find_map(|path| load_image(path))
     }
 
     /// Loads the flag of a tag for its current government, picking the
@@ -370,10 +369,7 @@ mod tests {
 
     #[test]
     fn multiple_mods_override_game_flags_and_later_candidates_are_fallbacks() {
-        let tmp = std::env::temp_dir().join(format!(
-            "vic2_flags_multimod_{}",
-            std::process::id()
-        ));
+        let tmp = std::env::temp_dir().join(format!("vic2_flags_multimod_{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         let mod_a = tmp.join("ModA");
         let mod_b = tmp.join("ModB");
@@ -386,8 +382,16 @@ mod tests {
             fs::create_dir_all(dir).unwrap();
         }
         fs::write(mod_a.join("gfx").join("flags").join("TST.tga"), tiny_tga()).unwrap();
-        fs::write(mod_a.join("gfx").join("flags").join("BAD.tga"), b"not a tga").unwrap();
-        fs::write(mod_a.join("gfx").join("flags").join("ZZZ_readme.txt"), b"text").unwrap();
+        fs::write(
+            mod_a.join("gfx").join("flags").join("BAD.tga"),
+            b"not a tga",
+        )
+        .unwrap();
+        fs::write(
+            mod_a.join("gfx").join("flags").join("ZZZ_readme.txt"),
+            b"text",
+        )
+        .unwrap();
         fs::write(mod_b.join("gfx").join("flags").join("TST.png"), b"modb").unwrap();
         fs::write(mod_b.join("gfx").join("flags").join("BAD.png"), b"good-png").unwrap();
         fs::write(mod_b.join("gfx").join("flags").join("ONB.png"), b"only-b").unwrap();
@@ -401,16 +405,14 @@ mod tests {
         assert!(candidates[0].starts_with(&mod_a));
         assert!(candidates[1].starts_with(&mod_b));
         assert!(candidates[2].starts_with(&game));
-        assert!(provider.load("TST").unwrap().bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+        assert!(provider
+            .load("TST")
+            .unwrap()
+            .bytes
+            .starts_with(&[0x89, b'P', b'N', b'G']));
         // A tag only present in a lower priority mod or the base game resolves too.
-        assert!(provider
-            .find("ONB")
-            .unwrap()
-            .starts_with(&mod_b));
-        assert!(provider
-            .find("BASE")
-            .unwrap()
-            .starts_with(&game));
+        assert!(provider.find("ONB").unwrap().starts_with(&mod_b));
+        assert!(provider.find("BASE").unwrap().starts_with(&game));
         // Corrupt high priority file falls through to the next mod's flag.
         assert_eq!(provider.load("BAD").unwrap().bytes, b"good-png".to_vec());
         // Non-image files are ignored completely.
@@ -420,10 +422,8 @@ mod tests {
 
     #[test]
     fn chooses_government_flag_type_and_falls_back_to_plain_flag() {
-        let tmp = std::env::temp_dir().join(format!(
-            "vic2_flags_government_{}",
-            std::process::id()
-        ));
+        let tmp =
+            std::env::temp_dir().join(format!("vic2_flags_government_{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         let mod_a = tmp.join("ModA");
         let game = tmp.join("Game");
@@ -453,14 +453,21 @@ mod tests {
             "#,
         )
         .unwrap();
-        fs::write(mod_a.join("gfx").join("flags").join("ARG.png"), b"arg-plain").unwrap();
+        fs::write(
+            mod_a.join("gfx").join("flags").join("ARG.png"),
+            b"arg-plain",
+        )
+        .unwrap();
         fs::write(
             mod_a.join("gfx").join("flags").join("ARG_republic.png"),
             b"arg-republic",
         )
         .unwrap();
-        fs::write(mod_a.join("gfx").join("flags").join("ARG_monarchy.png"), b"arg-monarchy")
-            .unwrap();
+        fs::write(
+            mod_a.join("gfx").join("flags").join("ARG_monarchy.png"),
+            b"arg-monarchy",
+        )
+        .unwrap();
         fs::write(game.join("gfx").join("flags").join("ENG.png"), b"eng-plain").unwrap();
         fs::write(
             game.join("gfx").join("flags").join("ENG_monarchy.png"),
@@ -469,16 +476,26 @@ mod tests {
         .unwrap();
 
         let provider = FlagProvider::new(&[mod_a], Some(&game));
-        assert_eq!(provider.flag_type_for_government("democracy"), Some("republic"));
-        assert_eq!(provider.flag_type_for_government("hms_government"), Some("monarchy"));
+        assert_eq!(
+            provider.flag_type_for_government("democracy"),
+            Some("republic")
+        );
+        assert_eq!(
+            provider.flag_type_for_government("hms_government"),
+            Some("monarchy")
+        );
         assert_eq!(provider.flag_type_for_government("theocracy"), None);
         // Government variant beats the plain flag; GFM's Argentina is a democracy.
         assert_eq!(
-            provider.load_for_government("ARG", "democracy").unwrap().bytes,
+            provider
+                .load_for_government("ARG", "democracy")
+                .unwrap()
+                .bytes,
             b"arg-republic".to_vec()
         );
         assert_eq!(
-            provider.find_for_government("ARG", "democracy")
+            provider
+                .find_for_government("ARG", "democracy")
                 .unwrap()
                 .file_name()
                 .unwrap(),
@@ -486,22 +503,86 @@ mod tests {
         );
         // Game government and flag still resolve when the mod does not define them.
         assert_eq!(
-            provider.load_for_government("ENG", "hms_government").unwrap().bytes,
+            provider
+                .load_for_government("ENG", "hms_government")
+                .unwrap()
+                .bytes,
             b"eng-monarchy".to_vec()
         );
         // No flagType or no matching variant file: fall back to the plain flag.
         assert_eq!(
-            provider.load_for_government("ARG", "theocracy").unwrap().bytes,
+            provider
+                .load_for_government("ARG", "theocracy")
+                .unwrap()
+                .bytes,
             b"arg-plain".to_vec()
         );
         assert_eq!(
-            provider.load_for_government("ENG", "democracy").unwrap().bytes,
+            provider
+                .load_for_government("ENG", "democracy")
+                .unwrap()
+                .bytes,
             b"eng-plain".to_vec()
         );
         // Unknown government also falls back to the plain flag.
         assert_eq!(
-            provider.load_for_government("ARG", "nonexistent").unwrap().bytes,
+            provider
+                .load_for_government("ARG", "nonexistent")
+                .unwrap()
+                .bytes,
             b"arg-plain".to_vec()
+        );
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn mod_plain_flag_beats_base_game_government_variant() {
+        let tmp =
+            std::env::temp_dir().join(format!("vic2_flags_mod_priority_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let mod_dir = tmp.join("Mod");
+        let game = tmp.join("Game");
+        for dir in [
+            mod_dir.join("common"),
+            mod_dir.join("gfx").join("flags"),
+            game.join("common"),
+            game.join("gfx").join("flags"),
+        ] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(
+            mod_dir.join("common").join("governments.txt"),
+            "monarchy = { flagType = monarchy }\n",
+        )
+        .unwrap();
+        fs::write(
+            game.join("common").join("governments.txt"),
+            "monarchy = { flagType = monarchy }\n",
+        )
+        .unwrap();
+        fs::write(
+            mod_dir.join("gfx").join("flags").join("ARA.png"),
+            b"mod-plain",
+        )
+        .unwrap();
+        fs::write(
+            game.join("gfx").join("flags").join("ARA_monarchy.png"),
+            b"base-monarchy",
+        )
+        .unwrap();
+        fs::write(
+            game.join("gfx").join("flags").join("ARA.png"),
+            b"base-plain",
+        )
+        .unwrap();
+
+        let provider = FlagProvider::new(&[mod_dir], Some(&game));
+        assert_eq!(
+            provider
+                .load_for_government("ARA", "monarchy")
+                .unwrap()
+                .bytes,
+            b"mod-plain".to_vec()
         );
         let _ = fs::remove_dir_all(&tmp);
     }

@@ -1,9 +1,11 @@
 //! Country names from localisation CSV files and governments from the save.
 //!
 //! Port of VickyWarAnalyzer's `Localisation` and `GovernmentReader`.
-//! Mod files are read before the base game and in reverse alphabetical order,
-//! because the game itself lets the last file win. A mod name for the current
-//! government (`TAG_government`) always wins over the plain `TAG` name.
+//! Mod files are read before the base game, and inside each folder CSV files
+//! are read in alphabetical order: Victoria II keeps the first key found, so
+//! `00_HPM_countries.csv` overrides `02_NNM_countries.csv`. A mod name for the
+//! current government (`TAG_government`) always wins over the plain `TAG` name,
+//! and any mod name wins over the base game.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -118,13 +120,10 @@ fn parse_government_flag_types(data: &[u8]) -> Vec<(String, Option<String>)> {
                     depth -= 1;
                     i += 1;
                 }
-                Token::Word(word)
-                    if depth == 1 && word.eq_ignore_ascii_case(b"flagType") =>
-                {
+                Token::Word(word) if depth == 1 && word.eq_ignore_ascii_case(b"flagType") => {
                     if tokens.get(i + 1) == Some(&Token::Eq) {
                         if let Some(Token::Word(value)) = tokens.get(i + 2) {
-                            flag_type =
-                                Some(decode_scalar(value).trim().to_ascii_lowercase());
+                            flag_type = Some(decode_scalar(value).trim().to_ascii_lowercase());
                             i += 3;
                             continue;
                         }
@@ -174,10 +173,10 @@ pub fn load_country_names(
         names.add_government(tag, government);
     }
     for m in mods {
-        names.read_folder(&m.join("localisation"), true);
+        names.read_folder(&m.join("localisation"));
     }
     if let Some(game) = game_dir {
-        names.read_folder(&game.join("localisation"), false);
+        names.read_folder(&game.join("localisation"));
     }
     names.official
 }
@@ -193,17 +192,16 @@ pub fn load_localisation_values(
     let mut wanted: HashSet<String> = keys.iter().cloned().collect();
     let mut found = HashMap::new();
     for m in mods {
-        read_folder_values(&m.join("localisation"), true, &mut wanted, &mut found);
+        read_folder_values(&m.join("localisation"), &mut wanted, &mut found);
     }
     if let Some(game) = game_dir {
-        read_folder_values(&game.join("localisation"), false, &mut wanted, &mut found);
+        read_folder_values(&game.join("localisation"), &mut wanted, &mut found);
     }
     found
 }
 
 fn read_folder_values(
     folder: &Path,
-    newest_file_first: bool,
     wanted: &mut HashSet<String>,
     found: &mut HashMap<String, String>,
 ) {
@@ -226,11 +224,7 @@ fn read_folder_values(
     files.sort_by(|a, b| {
         let an = a.file_name().unwrap_or_default().to_string_lossy();
         let bn = b.file_name().unwrap_or_default().to_string_lossy();
-        if newest_file_first {
-            bn.cmp(&an)
-        } else {
-            an.cmp(&bn)
-        }
+        an.cmp(&bn)
     });
     for file in files {
         if wanted.is_empty() {
@@ -295,7 +289,7 @@ impl Names {
         }
     }
 
-    fn read_folder(&mut self, folder: &Path, newest_file_first: bool) {
+    fn read_folder(&mut self, folder: &Path) {
         let Ok(entries) = fs::read_dir(folder) else {
             return;
         };
@@ -309,16 +303,9 @@ impl Names {
                         .unwrap_or(false)
             })
             .collect();
-        if newest_file_first {
-            files.sort_by(|a, b| {
-                b.file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .cmp(&a.file_name().unwrap_or_default().to_string_lossy())
-            });
-        } else {
-            files.sort();
-        }
+        // Victoria II resolves duplicate keys by alphabetical file order: the
+        // first file wins (`00_...` overrides `02_...`).
+        files.sort();
 
         // Names are resolved per folder before merging, so a lower priority
         // mod can never replace a name already supplied by a higher priority
@@ -364,7 +351,9 @@ impl Names {
                 .position(|&b| b == b';')
                 .map(|p| value_start + p)
                 .unwrap_or(line.len());
-            let name = decode_scalar(&line[value_start..value_end]).trim().to_string();
+            let name = decode_scalar(&line[value_start..value_end])
+                .trim()
+                .to_string();
 
             if let Some(tag) = self.by_government.get(&key) {
                 // Government-specific name wins over the plain tag name.
@@ -382,10 +371,7 @@ mod tests {
 
     #[test]
     fn government_specific_name_wins_and_is_case_order_independent() {
-        let dir = std::env::temp_dir().join(format!(
-            "vic2_loc_test_{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("vic2_loc_test_{}", std::process::id()));
         let loc = dir.join("localisation");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&loc).unwrap();
@@ -396,7 +382,10 @@ mod tests {
         .unwrap();
         let countries = vec![("USA".to_string(), "monarchy".to_string())];
         let names = load_country_names(&[dir.clone()], None, &countries);
-        assert_eq!(names.get("USA").map(String::as_str), Some("Monarchy of America"));
+        assert_eq!(
+            names.get("USA").map(String::as_str),
+            Some("Monarchy of America")
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -404,16 +393,16 @@ mod tests {
     fn reads_governments_from_tab_indented_blocks() {
         let save = b"date=\"1841.9.1\"\nHUN=\n{\n\tgovernment=\"absolute_monarchy\"\n}\nRUS=\n{\n\tgovernment=monarchy\n}\n";
         let govs = read_governments(save);
-        assert_eq!(govs.get("HUN").map(String::as_str), Some("absolute_monarchy"));
+        assert_eq!(
+            govs.get("HUN").map(String::as_str),
+            Some("absolute_monarchy")
+        );
         assert_eq!(govs.get("RUS").map(String::as_str), Some("monarchy"));
     }
 
     #[test]
     fn multiple_mods_keep_priority_and_gain_missing_countries() {
-        let tmp = std::env::temp_dir().join(format!(
-            "vic2_loc_multimod_{}",
-            std::process::id()
-        ));
+        let tmp = std::env::temp_dir().join(format!("vic2_loc_multimod_{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         let mod_a = tmp.join("ModA");
         let mod_b = tmp.join("ModB");
@@ -461,16 +450,17 @@ mod tests {
 
     #[test]
     fn government_variant_wins_inside_one_folder_even_from_a_later_file() {
-        let dir = std::env::temp_dir().join(format!(
-            "vic2_loc_gov_order_{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("vic2_loc_gov_order_{}", std::process::id()));
         let loc = dir.join("localisation");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&loc).unwrap();
-        // For mod folders files are read newest first, so b.csv is read before
-        // a.csv; the government-specific key in a.csv must still win.
-        fs::write(loc.join("a_countries.csv"), "TAG_republic;Republic Name;;;;;;;;\n").unwrap();
+        // Within one folder the government-specific key wins regardless of
+        // which file defines the plain tag.
+        fs::write(
+            loc.join("a_countries.csv"),
+            "TAG_republic;Republic Name;;;;;;;;\n",
+        )
+        .unwrap();
         fs::write(loc.join("b_countries.csv"), "TAG;Plain Name;;;;;;;;\n").unwrap();
         let countries = vec![("TAG".to_string(), "republic".to_string())];
         let names = load_country_names(&[dir.clone()], None, &countries);
@@ -480,10 +470,7 @@ mod tests {
 
     #[test]
     fn localisation_values_prefer_first_mod_then_base_game() {
-        let tmp = std::env::temp_dir().join(format!(
-            "vic2_loc_values_{}",
-            std::process::id()
-        ));
+        let tmp = std::env::temp_dir().join(format!("vic2_loc_values_{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         let mod_a = tmp.join("ModA");
         let mod_b = tmp.join("ModB");
@@ -524,5 +511,62 @@ mod tests {
         assert_eq!(names.get("base").map(String::as_str), Some("Base Only"));
         assert!(!names.contains_key("missing"));
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn earlier_alphabetical_mod_file_wins_like_the_game() {
+        let dir = std::env::temp_dir().join(format!("vic2_loc_ara_order_{}", std::process::id()));
+        let loc = dir.join("localisation");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&loc).unwrap();
+        // Divergences of Darkness ships merged HPM and NNM files: ARA is
+        // Aragon in 00_HPM_countries.csv and Arabia in 02_NNM_countries.csv.
+        // The game keeps the first alphabetical file, so Aragon must win.
+        fs::write(loc.join("00_HPM_countries.csv"), "ARA;Aragon;;;;;;;;\n").unwrap();
+        fs::write(loc.join("02_NNM_countries.csv"), "ARA;Arabia;;;;;;;;\n").unwrap();
+        let countries = vec![("ARA".to_string(), "absolute_monarchy".to_string())];
+        let names = load_country_names(&[dir.clone()], None, &countries);
+        assert_eq!(names.get("ARA").map(String::as_str), Some("Aragon"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mod_localisation_overrides_base_game_even_with_official_variant() {
+        let tmp =
+            std::env::temp_dir().join(format!("vic2_loc_mod_priority_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let mod_dir = tmp.join("Mod");
+        let game = tmp.join("Game");
+        fs::create_dir_all(mod_dir.join("localisation")).unwrap();
+        fs::create_dir_all(game.join("localisation")).unwrap();
+        fs::write(
+            mod_dir.join("localisation").join("00_mod_countries.csv"),
+            "ARA;Aragon;;;;;;;;\n",
+        )
+        .unwrap();
+        fs::write(
+            game.join("localisation").join("aaa_base_countries.csv"),
+            "ARA;Arabia;;;;;;;;\nARA_monarchy;Kingdom of Arabia;;;;;;;;\n",
+        )
+        .unwrap();
+        let countries = vec![("ARA".to_string(), "monarchy".to_string())];
+        let names = load_country_names(&[mod_dir], Some(&game), &countries);
+        assert_eq!(names.get("ARA").map(String::as_str), Some("Aragon"));
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn earlier_alphabetical_file_wins_for_other_localisation_values() {
+        let dir =
+            std::env::temp_dir().join(format!("vic2_loc_values_order_{}", std::process::id()));
+        let loc = dir.join("localisation");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&loc).unwrap();
+        fs::write(loc.join("00_goods.csv"), "grain;Grain First;;;;;;;;\n").unwrap();
+        fs::write(loc.join("02_goods.csv"), "grain;Grain Second;;;;;;;;\n").unwrap();
+        let keys = vec!["grain".to_string()];
+        let names = load_localisation_values(&[dir.clone()], None, &keys);
+        assert_eq!(names.get("grain").map(String::as_str), Some("Grain First"));
+        let _ = fs::remove_dir_all(&dir);
     }
 }
