@@ -274,11 +274,7 @@ pub fn analyze_economy_with(
     let catalog = load_goods_catalog(&resolution.mods, resolution.game_dir.as_deref());
     let raw = parse_economy_save(file.bytes(), &catalog);
     let keys: Vec<String> = raw.products.keys().cloned().collect();
-    let loc = load_localisation_values(
-        &resolution.mods,
-        resolution.game_dir.as_deref(),
-        &keys,
-    );
+    let loc = load_localisation_values(&resolution.mods, resolution.game_dir.as_deref(), &keys);
     let context = build_context(file.bytes(), raw, &resolution, &loc);
     Ok((context, resolution))
 }
@@ -300,10 +296,7 @@ fn load_goods_catalog(
 ) -> BTreeMap<String, GoodsDef> {
     let mut catalog = BTreeMap::new();
     if let Some(game) = game_dir {
-        read_goods_file(
-            &game.join("common").join("goods.txt"),
-            &mut catalog,
-        );
+        read_goods_file(&game.join("common").join("goods.txt"), &mut catalog);
     }
     // Mods override the base game; earlier (user supplied) mods win.
     for m in mods.iter().rev() {
@@ -397,14 +390,12 @@ fn parse_goods_category(
                                         loop {
                                             match cur.next() {
                                                 Token::RBrace | Token::Eof => break,
-                                                Token::Word(v) => {
-                                                    if idx < 3 {
-                                                        rgb[idx] = parse_f64(&decode_scalar(v))
-                                                            .clamp(0.0, 255.0)
-                                                            .round()
-                                                            as u8;
-                                                        idx += 1;
-                                                    }
+                                                Token::Word(v) if idx < 3 => {
+                                                    rgb[idx] = parse_f64(&decode_scalar(v))
+                                                        .clamp(0.0, 255.0)
+                                                        .round()
+                                                        as u8;
+                                                    idx += 1;
                                                 }
                                                 _ => {}
                                             }
@@ -570,7 +561,9 @@ fn parse_date_key(s: &str) -> (i32, i32, i32) {
 }
 
 fn parse_i64(s: &str) -> i64 {
-    s.trim().parse::<i64>().unwrap_or_else(|_| parse_f64(s) as i64)
+    s.trim()
+        .parse::<i64>()
+        .unwrap_or_else(|_| parse_f64(s) as i64)
 }
 
 fn is_province_key(key: &str) -> bool {
@@ -581,7 +574,9 @@ fn is_country_block_key(key: &str) -> bool {
     let b = key.as_bytes();
     b.len() == 3
         && b[0].is_ascii_uppercase()
-        && b[1..].iter().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+        && b[1..]
+            .iter()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
 }
 
 fn parse_economy_save(bytes: &[u8], catalog: &BTreeMap<String, GoodsDef>) -> EconomyRaw {
@@ -665,12 +660,7 @@ fn parse_economy_save(bytes: &[u8], catalog: &BTreeMap<String, GoodsDef>) -> Eco
                                 .iter()
                                 .any(|(k, v)| k == "state" && matches!(v, Value::Block(_)));
                             if has_state {
-                                load_country(
-                                    &key,
-                                    &block,
-                                    &mut raw.countries,
-                                    &mut raw.spheres,
-                                );
+                                load_country(&key, &block, &mut raw.countries, &mut raw.spheres);
                             }
                         } else {
                             cursor.skip_value();
@@ -755,9 +745,7 @@ fn load_diplomacy(
         let Some(subject) = entry.get_scalar("second").map(str::trim) else {
             continue;
         };
-        if !is_country_block_key(overlord)
-            || !is_country_block_key(subject)
-            || overlord == subject
+        if !is_country_block_key(overlord) || !is_country_block_key(subject) || overlord == subject
         {
             continue;
         }
@@ -858,10 +846,7 @@ fn load_country(
                 .map(parse_f64)
                 .unwrap_or(0.0)
                 .max(0.0);
-            let raw_type = unit
-                .get_scalar("type")
-                .map(str::trim)
-                .unwrap_or("");
+            let raw_type = unit.get_scalar("type").map(str::trim).unwrap_or("");
             let unit_type = if raw_type.is_empty() {
                 "unknown".to_string()
             } else {
@@ -969,10 +954,9 @@ const POP_META_FIELDS: &[&str] = &[
 /// as a single scalar line such as `russian=orthodox`; explicit `culture=` and
 /// `religion=` fields are accepted as a fallback for modded saves.
 fn pop_culture_religion(child: &Block) -> Option<(String, String)> {
-    if let (Some(culture), Some(religion)) = (
-        child.get_scalar("culture"),
-        child.get_scalar("religion"),
-    ) {
+    if let (Some(culture), Some(religion)) =
+        (child.get_scalar("culture"), child.get_scalar("religion"))
+    {
         let culture = culture.trim().to_ascii_lowercase();
         let religion = religion.trim().to_ascii_lowercase();
         if !culture.is_empty() && !religion.is_empty() {
@@ -991,10 +975,7 @@ fn pop_culture_religion(child: &Block) -> Option<(String, String)> {
             continue;
         };
         let religion = raw.trim();
-        if religion.is_empty()
-            || religion.starts_with('"')
-            || religion.parse::<f64>().is_ok()
-        {
+        if religion.is_empty() || religion.starts_with('"') || religion.parse::<f64>().is_ok() {
             continue;
         }
         return Some((
@@ -1036,10 +1017,7 @@ fn load_province(
                     *owner.cultures.entry(culture).or_default() += people;
                     *owner.religions.entry(religion).or_default() += people;
                 }
-                let literacy = child
-                    .get_scalar("literacy")
-                    .map(parse_f64)
-                    .unwrap_or(0.0);
+                let literacy = child.get_scalar("literacy").map(parse_f64).unwrap_or(0.0);
                 let militancy = child
                     .get_scalar("mil")
                     .or_else(|| child.get_scalar("militancy"))
@@ -1120,7 +1098,10 @@ fn employee_count(block: &Block) -> i64 {
 // Calculations and output
 // ---------------------------------------------------------------------------
 
-fn storage_inner(storage: &mut StorageState, product: &mut ProductState) -> (f64, f64, f64, f64, f64) {
+fn storage_inner(
+    storage: &mut StorageState,
+    product: &mut ProductState,
+) -> (f64, f64, f64, f64, f64) {
     let thrown_to_market = storage.total_supply - storage.sold_domestic;
     let precious = product.name.eq_ignore_ascii_case("precious_metal");
     let sold = if thrown_to_market <= 0.0 || precious {
@@ -1196,7 +1177,9 @@ fn build_context(
         .collect();
     {
         let EconomyRaw {
-            countries, products, ..
+            countries,
+            products,
+            ..
         } = &mut raw;
         for tag in &real_tags {
             if let Some(country) = countries.get_mut(tag) {
@@ -1263,7 +1246,10 @@ fn build_context(
         total_items += volume;
     }
     let (world_avg_price, world_avg_base_price) = if total_items != 0.0 {
-        (weighted_price / total_items, weighted_base_price / total_items)
+        (
+            weighted_price / total_items,
+            weighted_base_price / total_items,
+        )
     } else {
         (0.0, 0.0)
     };
@@ -1344,11 +1330,8 @@ fn build_context(
     }
     let mut wanted: Vec<String> = culture_keys.union(&religion_keys).cloned().collect();
     wanted.sort();
-    let loc_names = load_localisation_values(
-        &resolution.mods,
-        resolution.game_dir.as_deref(),
-        &wanted,
-    );
+    let loc_names =
+        load_localisation_values(&resolution.mods, resolution.game_dir.as_deref(), &wanted);
     let culture_names: BTreeMap<String, String> = culture_keys
         .iter()
         .filter_map(|k| loc_names.get(k).map(|v| (k.clone(), v.clone())))
@@ -1376,10 +1359,7 @@ fn build_context(
         .collect();
     greatness.sort_by(|a, b| {
         b.0.cmp(&a.0)
-            .then_with(|| {
-                b.1.partial_cmp(&a.1)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
+            .then_with(|| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal))
             .then_with(|| a.2.cmp(&b.2))
     });
     let great_power_tags: Vec<String> = if greatness.is_empty() {
@@ -1400,8 +1380,7 @@ fn build_context(
             .map(|(_, _, tag)| tag)
             .collect()
     };
-    let great_power_set: BTreeSet<&str> =
-        great_power_tags.iter().map(String::as_str).collect();
+    let great_power_set: BTreeSet<&str> = great_power_tags.iter().map(String::as_str).collect();
 
     let mut sphere_of: BTreeMap<String, String> = BTreeMap::new();
     for leader in &great_power_tags {
@@ -1448,8 +1427,7 @@ fn build_context(
                 0.0
             };
             let unemployment_factory = if c.workforce_factory > 0 {
-                (c.workforce_factory - c.employment_factory) as f64
-                    / c.workforce_factory as f64
+                (c.workforce_factory - c.employment_factory) as f64 / c.workforce_factory as f64
                     * 100.0
             } else {
                 0.0
@@ -1478,7 +1456,10 @@ fn build_context(
                 name: names.get(tag).cloned().unwrap_or_else(|| tag.clone()),
                 government: governments.get(tag).cloned().unwrap_or_default(),
                 has_flag: flags
-                    .find_for_government(tag, governments.get(tag).map(String::as_str).unwrap_or(""))
+                    .find_for_government(
+                        tag,
+                        governments.get(tag).map(String::as_str).unwrap_or(""),
+                    )
                     .is_some(),
                 rank: c.rank,
                 gdp: c.gdp,
@@ -1537,12 +1518,12 @@ fn build_context(
     countries.sort_by_key(|c| c.rank);
 
     // Aggregate each great power's sphere, including spheres with no members.
-    let country_by_tag: BTreeMap<&str, &EconomyCountry> = countries
+    let country_by_tag: BTreeMap<&str, &EconomyCountry> =
+        countries.iter().map(|c| (c.tag.as_str(), c)).collect();
+    let price_by_product: BTreeMap<&str, f64> = products
         .iter()
-        .map(|c| (c.tag.as_str(), c))
+        .map(|p| (p.name.as_str(), p.price))
         .collect();
-    let price_by_product: BTreeMap<&str, f64> =
-        products.iter().map(|p| (p.name.as_str(), p.price)).collect();
     let mut spheres: Vec<InfluenceSphere> = Vec::new();
     for leader in &great_power_tags {
         let Some(leader_country) = country_by_tag.get(leader.as_str()).copied() else {
@@ -1738,10 +1719,7 @@ mod tests {
 
     #[test]
     fn goods_catalog_merges_multiple_mods_with_first_mod_priority() {
-        let tmp = std::env::temp_dir().join(format!(
-            "vic2_goods_multimod_{}",
-            std::process::id()
-        ));
+        let tmp = std::env::temp_dir().join(format!("vic2_goods_multimod_{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         let game = tmp.join("game");
         let mod_a = tmp.join("ModA");
@@ -1779,10 +1757,7 @@ mod tests {
 
     #[test]
     fn analyzes_mod_added_countries_goods_and_flags_with_multiple_mods() {
-        let tmp = std::env::temp_dir().join(format!(
-            "vic2_eco_multimod_{}",
-            std::process::id()
-        ));
+        let tmp = std::env::temp_dir().join(format!("vic2_eco_multimod_{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         let game = tmp.join("game");
         let mod_a = game.join("mod").join("Vic2EcoModA");
@@ -2300,10 +2275,12 @@ diplomacy = {
         assert_eq!(g01.members, vec!["M01"]);
         assert!(g01.production.iter().any(|p| p.name == "grain"));
         // Empty spheres are retained so there are always eight spheres.
-        assert!(ctx.spheres.iter().any(|s| s.leader == "G02" && s.members.is_empty()));
+        assert!(ctx
+            .spheres
+            .iter()
+            .any(|s| s.leader == "G02" && s.members.is_empty()));
         let country = |tag: &str| ctx.countries.iter().find(|c| c.tag == tag).unwrap();
         assert_eq!(country("M01").sphere_leader.as_deref(), Some("G01"));
         assert_eq!(country("G09").sphere_leader, None);
     }
 }
-

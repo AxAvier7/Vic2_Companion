@@ -64,7 +64,7 @@ fn decode_uncompressed(
     if !(bit_count == 8 || bit_count == 16 || bit_count == 24 || bit_count == 32) {
         return Err(format!("unsupported DDS bit depth {bit_count}"));
     }
-    let bytes_per_pixel = (bit_count + 7) / 8;
+    let bytes_per_pixel = bit_count.div_ceil(8);
     let needed = width
         .checked_mul(height)
         .and_then(|n| n.checked_mul(bytes_per_pixel))
@@ -104,8 +104,8 @@ fn scale_channel(value: u32, mask: u32) -> u8 {
 }
 
 fn decode_bc1(data: &[u8], width: usize, height: usize) -> Result<Vec<u8>, String> {
-    let blocks_x = (width + 3) / 4;
-    let blocks_y = (height + 3) / 4;
+    let blocks_x = width.div_ceil(4);
+    let blocks_y = height.div_ceil(4);
     if data.len() < blocks_x * blocks_y * 8 {
         return Err("DXT1 texture is truncated".into());
     }
@@ -131,8 +131,8 @@ fn decode_bc1(data: &[u8], width: usize, height: usize) -> Result<Vec<u8>, Strin
 }
 
 fn decode_bc2(data: &[u8], width: usize, height: usize) -> Result<Vec<u8>, String> {
-    let blocks_x = (width + 3) / 4;
-    let blocks_y = (height + 3) / 4;
+    let blocks_x = width.div_ceil(4);
+    let blocks_y = height.div_ceil(4);
     if data.len() < blocks_x * blocks_y * 16 {
         return Err("DXT3 texture is truncated".into());
     }
@@ -163,8 +163,8 @@ fn decode_bc2(data: &[u8], width: usize, height: usize) -> Result<Vec<u8>, Strin
 }
 
 fn decode_bc3(data: &[u8], width: usize, height: usize) -> Result<Vec<u8>, String> {
-    let blocks_x = (width + 3) / 4;
-    let blocks_y = (height + 3) / 4;
+    let blocks_x = width.div_ceil(4);
+    let blocks_y = height.div_ceil(4);
     if data.len() < blocks_x * blocks_y * 16 {
         return Err("DXT5 texture is truncated".into());
     }
@@ -179,14 +179,14 @@ fn decode_bc3(data: &[u8], width: usize, height: usize) -> Result<Vec<u8>, Strin
             alpha_palette[0] = a0 as u8;
             alpha_palette[1] = a1 as u8;
             if a0 > a1 {
-                for i in 2..8 {
+                for (i, alpha) in alpha_palette.iter_mut().enumerate().skip(2) {
                     let w = (i - 1) as u16;
-                    alpha_palette[i] = (((8 - w) * a0 + w * a1 + 3) / 7) as u8;
+                    *alpha = (((8 - w) * a0 + w * a1 + 3) / 7) as u8;
                 }
             } else {
-                for i in 2..6 {
+                for (i, alpha) in alpha_palette.iter_mut().enumerate().take(6).skip(2) {
                     let w = (i - 1) as u16;
-                    alpha_palette[i] = (((6 - w) * a0 + w * a1 + 2) / 5) as u8;
+                    *alpha = (((6 - w) * a0 + w * a1 + 2) / 5) as u8;
                 }
                 alpha_palette[6] = 0;
                 alpha_palette[7] = 255;
@@ -273,7 +273,14 @@ fn read_u32(data: &[u8], offset: usize) -> u32 {
 mod tests {
     use super::*;
 
-    fn dds_header(width: u32, height: u32, pixel_flags: u32, fourcc: &[u8; 4], bit_count: u32, masks: [u32; 4]) -> Vec<u8> {
+    fn dds_header(
+        width: u32,
+        height: u32,
+        pixel_flags: u32,
+        fourcc: &[u8; 4],
+        bit_count: u32,
+        masks: [u32; 4],
+    ) -> Vec<u8> {
         let mut data = vec![0u8; HEADER_LEN];
         data[..4].copy_from_slice(b"DDS ");
         data[4..8].copy_from_slice(&124u32.to_le_bytes());
@@ -324,7 +331,12 @@ mod tests {
         let image = decode(&data).unwrap();
         let px = |x: usize, y: usize| {
             let i = (y * 4 + x) * 4;
-            [image.pixels[i], image.pixels[i + 1], image.pixels[i + 2], image.pixels[i + 3]]
+            [
+                image.pixels[i],
+                image.pixels[i + 1],
+                image.pixels[i + 2],
+                image.pixels[i + 3],
+            ]
         };
         assert_eq!(px(0, 0), [255, 0, 0, 255]);
         assert_eq!(px(1, 0), [0, 255, 0, 255]);

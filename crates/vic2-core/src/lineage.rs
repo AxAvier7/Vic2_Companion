@@ -275,7 +275,9 @@ impl LineageStore {
             return Err(invalid(localize(
                 english,
                 format!("El predecesor debe tener un tag distinto al actual ({anchor})."),
-                format!("The predecessor must have a tag different from the current one ({anchor})."),
+                format!(
+                    "The predecessor must have a tag different from the current one ({anchor})."
+                ),
             )));
         }
         let mut changed = 0usize;

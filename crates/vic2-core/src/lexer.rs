@@ -187,9 +187,27 @@ mod tests {
         assert_eq!(
             w,
             vec![
-                "date", "=", "1841.9.1", "previous_war", "=", "{", "name", "=",
-                "War of {braces}", "history", "=", "{", "1836.3.3", "=", "{",
-                "add_attacker", "=", "BRZ", "}", "}", "}"
+                "date",
+                "=",
+                "1841.9.1",
+                "previous_war",
+                "=",
+                "{",
+                "name",
+                "=",
+                "War of {braces}",
+                "history",
+                "=",
+                "{",
+                "1836.3.3",
+                "=",
+                "{",
+                "add_attacker",
+                "=",
+                "BRZ",
+                "}",
+                "}",
+                "}"
             ]
         );
     }

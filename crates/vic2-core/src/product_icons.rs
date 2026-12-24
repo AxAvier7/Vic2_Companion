@@ -155,7 +155,7 @@ fn load_sheet(dir: &Path, expected_frames: Option<u32>) -> Option<SpriteSheet> {
         .find_map(|path| decode_texture_file(path))?;
     let frames = declared_frames
         .or(expected_frames)
-        .or_else(|| {
+        .or({
             if image.width % 28 == 0 && image.width / 28 > 1 {
                 Some(image.width / 28)
             } else {
@@ -319,7 +319,8 @@ fn parse_gfx_sprite(path: &Path, target: &str) -> Option<SpriteDef> {
     let tokens = tokenize_gfx(&text);
     let mut i = 0usize;
     while i < tokens.len() {
-        let is_sprite_type = matches!(&tokens[i], GfxToken::Word(w) if w.eq_ignore_ascii_case("spriteType"));
+        let is_sprite_type =
+            matches!(&tokens[i], GfxToken::Word(w) if w.eq_ignore_ascii_case("spriteType"));
         if is_sprite_type {
             let mut j = i + 1;
             if tokens.get(j) == Some(&GfxToken::Eq) {
@@ -343,10 +344,7 @@ fn parse_gfx_sprite(path: &Path, target: &str) -> Option<SpriteDef> {
     None
 }
 
-fn parse_sprite_block(
-    tokens: &[GfxToken],
-    mut i: usize,
-) -> (Option<String>, SpriteDef, usize) {
+fn parse_sprite_block(tokens: &[GfxToken], mut i: usize) -> (Option<String>, SpriteDef, usize) {
     let mut name = None;
     let mut def = SpriteDef::default();
     while i < tokens.len() {
@@ -594,10 +592,7 @@ mod tests {
 
     #[test]
     fn resolves_products_from_sprite_strip_with_frame_zero_blank() {
-        let tmp = std::env::temp_dir().join(format!(
-            "vic2_icons_base_{}",
-            std::process::id()
-        ));
+        let tmp = std::env::temp_dir().join(format!("vic2_icons_base_{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         let game = tmp.join("game");
         write_goods(&game, &["grain", "tools"]);
@@ -605,13 +600,13 @@ mod tests {
         let tools = [40, 50, 60, 255];
         // 3 frames (blank + 2 goods) with 2 extra transparent columns, like
         // GFM's 1598px strip for 57 frames.
-        let dds = sheet_dds(
-            3,
-            &[[0, 0, 0, 0], grain, tools],
-            2,
-        );
+        let dds = sheet_dds(3, &[[0, 0, 0, 0], grain, tools], 2);
         fs::create_dir_all(game.join("gfx").join("interface")).unwrap();
-        fs::write(game.join("gfx").join("interface").join("resources.dds"), &dds).unwrap();
+        fs::write(
+            game.join("gfx").join("interface").join("resources.dds"),
+            &dds,
+        )
+        .unwrap();
         write_core_gfx(&game, r"gfx\\interface\\resources.dds", 3);
 
         let provider = ProductIconProvider::new(&[], Some(&game));
@@ -632,10 +627,7 @@ mod tests {
 
     #[test]
     fn decodes_tga_sprite_strips() {
-        let tmp = std::env::temp_dir().join(format!(
-            "vic2_icons_tga_{}",
-            std::process::id()
-        ));
+        let tmp = std::env::temp_dir().join(format!("vic2_icons_tga_{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         let game = tmp.join("game");
         write_goods(&game, &["grain", "tools"]);
@@ -658,23 +650,20 @@ mod tests {
 
     #[test]
     fn multiple_mods_resolve_own_goods_and_fall_back_to_game() {
-        let tmp = std::env::temp_dir().join(format!(
-            "vic2_icons_multimod_{}",
-            std::process::id()
-        ));
+        let tmp = std::env::temp_dir().join(format!("vic2_icons_multimod_{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         let game = tmp.join("game");
         let mod_a = tmp.join("ModA");
         let mod_b = tmp.join("ModB");
 
         write_goods(&game, &["base_only", "grain"]);
-        let game_sheet = sheet_dds(
-            3,
-            &[[0, 0, 0, 0], [5, 5, 5, 255], [6, 6, 6, 255]],
-            0,
-        );
+        let game_sheet = sheet_dds(3, &[[0, 0, 0, 0], [5, 5, 5, 255], [6, 6, 6, 255]], 0);
         fs::create_dir_all(game.join("gfx").join("interface")).unwrap();
-        fs::write(game.join("gfx").join("interface").join("resources.dds"), game_sheet).unwrap();
+        fs::write(
+            game.join("gfx").join("interface").join("resources.dds"),
+            game_sheet,
+        )
+        .unwrap();
         write_core_gfx(&game, "gfx/interface/resources.dds", 3);
 
         // ModA (highest priority): custom_a plus grain (vanilla goods present
@@ -684,7 +673,11 @@ mod tests {
         let a_grain = [20, 0, 0, 255];
         let mod_a_sheet = sheet_dds(3, &[[0, 0, 0, 0], a_custom, a_grain], 0);
         fs::create_dir_all(mod_a.join("gfx").join("interface")).unwrap();
-        fs::write(mod_a.join("gfx").join("interface").join("resources.dds"), mod_a_sheet).unwrap();
+        fs::write(
+            mod_a.join("gfx").join("interface").join("resources.dds"),
+            mod_a_sheet,
+        )
+        .unwrap();
         write_core_gfx(&mod_a, "gfx/interface/resources.dds", 3);
 
         // ModB: a product that exists in no other mod or the base game.
@@ -693,7 +686,11 @@ mod tests {
         let b_custom = [0, 40, 0, 255];
         let mod_b_sheet = sheet_dds(3, &[[0, 0, 0, 0], b_grain, b_custom], 0);
         fs::create_dir_all(mod_b.join("gfx").join("interface")).unwrap();
-        fs::write(mod_b.join("gfx").join("interface").join("resources.dds"), mod_b_sheet).unwrap();
+        fs::write(
+            mod_b.join("gfx").join("interface").join("resources.dds"),
+            mod_b_sheet,
+        )
+        .unwrap();
         write_core_gfx(&mod_b, "gfx/interface/resources.dds", 3);
 
         let provider = ProductIconProvider::new(&[mod_a, mod_b], Some(&game));
@@ -720,10 +717,7 @@ mod tests {
 
     #[test]
     fn mod_without_own_sheet_does_not_shift_vanilla_icons() {
-        let tmp = std::env::temp_dir().join(format!(
-            "vic2_icons_nosheet_{}",
-            std::process::id()
-        ));
+        let tmp = std::env::temp_dir().join(format!("vic2_icons_nosheet_{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         let game = tmp.join("game");
         let mod_nosheet = tmp.join("ModNoSheet");
@@ -732,7 +726,11 @@ mod tests {
         let base_grain = [7, 7, 7, 255];
         let game_sheet = sheet_dds(3, &[[0, 0, 0, 0], [1, 1, 1, 255], base_grain], 0);
         fs::create_dir_all(game.join("gfx").join("interface")).unwrap();
-        fs::write(game.join("gfx").join("interface").join("resources.dds"), game_sheet).unwrap();
+        fs::write(
+            game.join("gfx").join("interface").join("resources.dds"),
+            game_sheet,
+        )
+        .unwrap();
         write_core_gfx(&game, "gfx/interface/resources.dds", 3);
 
         // The mod inserts a new good before grain but ships no sprite strip:
@@ -750,10 +748,7 @@ mod tests {
 
     #[test]
     fn icon_only_mod_overrides_effective_goods_sheet() {
-        let tmp = std::env::temp_dir().join(format!(
-            "vic2_icons_override_{}",
-            std::process::id()
-        ));
+        let tmp = std::env::temp_dir().join(format!("vic2_icons_override_{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         let game = tmp.join("game");
         let icon_mod = tmp.join("IconMod");

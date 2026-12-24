@@ -57,6 +57,7 @@ impl<'a> TokenCursor<'a> {
         }
     }
 
+    #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Token<'a> {
         match self.peeked.take() {
             Some(t) => t,

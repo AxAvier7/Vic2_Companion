@@ -303,7 +303,10 @@ fn list_v2_files(folder: &Path, english: bool) -> io::Result<Vec<PathBuf>> {
             io::ErrorKind::NotFound,
             localize(
                 english,
-                format!("La carpeta no existe o no es un directorio: {}", folder.display()),
+                format!(
+                    "La carpeta no existe o no es un directorio: {}",
+                    folder.display()
+                ),
                 format!(
                     "The folder does not exist or is not a directory: {}",
                     folder.display()
@@ -321,7 +324,12 @@ fn list_v2_files(folder: &Path, english: bool) -> io::Result<Vec<PathBuf>> {
             .unwrap_or_default()
             .to_string_lossy()
             .to_lowercase()
-            .cmp(&b.file_name().unwrap_or_default().to_string_lossy().to_lowercase())
+            .cmp(
+                &b.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_lowercase(),
+            )
             .then_with(|| a.cmp(b))
     });
     Ok(files)
@@ -671,7 +679,11 @@ mod tests {
             .collect();
         assert_eq!(names, vec!["earlier.V2", "later.v2", "broken.v2"]);
         assert_eq!(report.snapshots[2].status, "error");
-        assert!(report.snapshots[2].error.as_deref().unwrap().contains("broken"));
+        assert!(report.snapshots[2]
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("broken"));
 
         // A second pass leaves the same snapshots unchanged.
         let again = scan_folder_saves_with(
@@ -723,11 +735,7 @@ mod tests {
         let store = HistoryStore::new(root.join("history"));
         let listing = list_folder_saves_for_store(&saves, &GameConfig::default(), &store).unwrap();
         assert_eq!(listing.files, 3);
-        let names: Vec<&str> = listing
-            .saves
-            .iter()
-            .map(|c| c.file_name.as_str())
-            .collect();
+        let names: Vec<&str> = listing.saves.iter().map(|c| c.file_name.as_str()).collect();
         assert_eq!(names, vec!["mexico1850.v2", "usa1840.V2", "broken.v2"]);
         assert_eq!(listing.saves[0].game_date, "1850.1.1");
         assert_eq!(listing.saves[0].player, "MEX");
@@ -767,7 +775,13 @@ mod tests {
         assert!(mex_entry.recorded);
         assert!(mex_entry.snapshot_id.is_some());
         assert!(!usa_entry.recorded);
-        assert!(after.saves.iter().find(|c| c.file_name == "broken.v2").unwrap().error.is_some());
+        assert!(after
+            .saves
+            .iter()
+            .find(|c| c.file_name == "broken.v2")
+            .unwrap()
+            .error
+            .is_some());
         let _ = fs::remove_dir_all(&root);
     }
 }

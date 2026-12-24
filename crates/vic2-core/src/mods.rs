@@ -175,7 +175,11 @@ fn collect_mods(folder: &Path, depth: usize, out: &mut Vec<PathBuf>) {
             .collect(),
         Err(_) => return,
     };
-    children.sort_by(|a, b| a.file_name().unwrap_or_default().cmp(&b.file_name().unwrap_or_default()));
+    children.sort_by(|a, b| {
+        a.file_name()
+            .unwrap_or_default()
+            .cmp(b.file_name().unwrap_or_default())
+    });
     for child in children {
         collect_mods(&child, depth - 1, out);
     }
@@ -307,7 +311,10 @@ fn parse_mod_descriptor(file: &Path, root: &Path, game_dir: Option<&Path>) -> Op
             list.push(root.join(&raw_path));
             list
         };
-        folder = candidates.into_iter().find(|p| p.is_dir()).map(|p| normalize(&p));
+        folder = candidates
+            .into_iter()
+            .find(|p| p.is_dir())
+            .map(|p| normalize(&p));
     }
     if folder.is_none() {
         let by_stem = root.join(&file_stem);
@@ -486,11 +493,7 @@ fn add_mod_with_dependencies(
     }
 }
 
-fn find_auto_mod_for_save(
-    automatic: &[PathBuf],
-    metas: &[ModMeta],
-    name: &str,
-) -> Option<PathBuf> {
+fn find_auto_mod_for_save(automatic: &[PathBuf], metas: &[ModMeta], name: &str) -> Option<PathBuf> {
     if let Some(found) = find_by_name(automatic, name) {
         return Some(found);
     }
@@ -627,11 +630,10 @@ mod tests {
 
     #[test]
     fn save_mod_name_from_folder_above_save_games() {
-        let p = Path::new(r"C:\Users\x\Documents\Paradox Interactive\Victoria II\GFM\save games\x.v2");
+        let p =
+            Path::new(r"C:\Users\x\Documents\Paradox Interactive\Victoria II\GFM\save games\x.v2");
         assert_eq!(save_game_mod_name(p).as_deref(), Some("GFM"));
-        let p2 = Path::new(
-            r"C:\Users\x\Documents\Paradox Interactive\Victoria II\save games\x.v2",
-        );
+        let p2 = Path::new(r"C:\Users\x\Documents\Paradox Interactive\Victoria II\save games\x.v2");
         assert_eq!(save_game_mod_name(p2), None);
     }
 
@@ -651,17 +653,21 @@ mod tests {
         fs::create_dir_all(game.join("localisation")).unwrap();
         fs::create_dir_all(mod_dir.join("localisation")).unwrap();
         fs::create_dir_all(mod_dir.join("gfx").join("flags")).unwrap();
-        let save = tmp.join("saves").join("MyMod").join("save games").join("x.v2");
+        let save = tmp
+            .join("saves")
+            .join("MyMod")
+            .join("save games")
+            .join("x.v2");
         fs::create_dir_all(save.parent().unwrap()).unwrap();
         fs::write(&save, b"").unwrap();
 
-        let resolution = resolve_mods(None, &[mod_dir.clone()], &save);
-        assert_eq!(resolution.game_dir.as_deref(), Some(normalize(&game).as_path()));
-        assert_eq!(resolution.save_mod_name.as_deref(), Some("MyMod"));
+        let resolution = resolve_mods(None, std::slice::from_ref(&mod_dir), &save);
         assert_eq!(
-            resolution.mods,
-            vec![normalize(&mod_dir)]
+            resolution.game_dir.as_deref(),
+            Some(normalize(&game).as_path())
         );
+        assert_eq!(resolution.save_mod_name.as_deref(), Some("MyMod"));
+        assert_eq!(resolution.mods, vec![normalize(&mod_dir)]);
         let _ = fs::remove_dir_all(&tmp);
     }
 
@@ -674,20 +680,20 @@ mod tests {
         fs::create_dir_all(game.join("common")).unwrap();
         fs::create_dir_all(game.join("localisation")).unwrap();
         fs::create_dir_all(mod_dir.join("localisation")).unwrap();
-        let save = tmp.join("saves").join("DoD").join("save games").join("x.v2");
+        let save = tmp
+            .join("saves")
+            .join("DoD")
+            .join("save games")
+            .join("x.v2");
         fs::create_dir_all(save.parent().unwrap()).unwrap();
         fs::write(&save, b"").unwrap();
 
-        let resolution = resolve_mods(
-            Some(&game),
-            &[],
-            &save,
-        );
+        let resolution = resolve_mods(Some(&game), &[], &save);
         assert_eq!(resolution.save_mod_name.as_deref(), Some("DoD"));
         // Not installed in a mod root discovered automatically (Documents),
         // but the matching logic itself is covered directly:
         assert_eq!(
-            find_by_name(&[mod_dir.clone()], "DoD"),
+            find_by_name(std::slice::from_ref(&mod_dir), "DoD"),
             Some(mod_dir)
         );
         let _ = fs::remove_dir_all(&tmp);
@@ -695,10 +701,7 @@ mod tests {
 
     #[test]
     fn multiple_user_mods_keep_order_and_auto_save_mod_loads_dependencies() {
-        let tmp = std::env::temp_dir().join(format!(
-            "vic2_mods_multi_{}",
-            std::process::id()
-        ));
+        let tmp = std::env::temp_dir().join(format!("vic2_mods_multi_{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         let game = tmp.join("game");
         let mod_root = game.join("mod");
@@ -727,10 +730,7 @@ dependencies = { "Vic2 Test Base" }
 "#,
         )
         .unwrap();
-        let save = tmp
-            .join("Vic2TestSubUser")
-            .join("save games")
-            .join("x.v2");
+        let save = tmp.join("Vic2TestSubUser").join("save games").join("x.v2");
         fs::create_dir_all(save.parent().unwrap()).unwrap();
         fs::write(&save, b"").unwrap();
 
@@ -742,11 +742,7 @@ dependencies = { "Vic2 Test Base" }
 
         // Explicit mods keep the user's order; dependencies already present
         // are not duplicated and stay in their user supplied position.
-        let explicit = resolve_mods(
-            Some(&game),
-            &[extra.clone(), sub.clone()],
-            &save,
-        );
+        let explicit = resolve_mods(Some(&game), &[extra.clone(), sub.clone()], &save);
         assert_eq!(
             explicit.mods,
             vec![normalize(&extra), normalize(&sub), normalize(&base)]

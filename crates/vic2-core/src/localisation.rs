@@ -381,7 +381,7 @@ mod tests {
         )
         .unwrap();
         let countries = vec![("USA".to_string(), "monarchy".to_string())];
-        let names = load_country_names(&[dir.clone()], None, &countries);
+        let names = load_country_names(std::slice::from_ref(&dir), None, &countries);
         assert_eq!(
             names.get("USA").map(String::as_str),
             Some("Monarchy of America")
@@ -463,7 +463,7 @@ mod tests {
         .unwrap();
         fs::write(loc.join("b_countries.csv"), "TAG;Plain Name;;;;;;;;\n").unwrap();
         let countries = vec![("TAG".to_string(), "republic".to_string())];
-        let names = load_country_names(&[dir.clone()], None, &countries);
+        let names = load_country_names(std::slice::from_ref(&dir), None, &countries);
         assert_eq!(names.get("TAG").map(String::as_str), Some("Republic Name"));
         let _ = fs::remove_dir_all(&dir);
     }
@@ -525,7 +525,7 @@ mod tests {
         fs::write(loc.join("00_HPM_countries.csv"), "ARA;Aragon;;;;;;;;\n").unwrap();
         fs::write(loc.join("02_NNM_countries.csv"), "ARA;Arabia;;;;;;;;\n").unwrap();
         let countries = vec![("ARA".to_string(), "absolute_monarchy".to_string())];
-        let names = load_country_names(&[dir.clone()], None, &countries);
+        let names = load_country_names(std::slice::from_ref(&dir), None, &countries);
         assert_eq!(names.get("ARA").map(String::as_str), Some("Aragon"));
         let _ = fs::remove_dir_all(&dir);
     }
@@ -565,7 +565,7 @@ mod tests {
         fs::write(loc.join("00_goods.csv"), "grain;Grain First;;;;;;;;\n").unwrap();
         fs::write(loc.join("02_goods.csv"), "grain;Grain Second;;;;;;;;\n").unwrap();
         let keys = vec!["grain".to_string()];
-        let names = load_localisation_values(&[dir.clone()], None, &keys);
+        let names = load_localisation_values(std::slice::from_ref(&dir), None, &keys);
         assert_eq!(names.get("grain").map(String::as_str), Some("Grain First"));
         let _ = fs::remove_dir_all(&dir);
     }

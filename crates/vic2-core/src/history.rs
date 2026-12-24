@@ -397,9 +397,8 @@ impl HistoryStore {
     /// Selects the language of user-facing store errors (English when `locale`
     /// starts with `en`, Spanish otherwise).
     pub fn localized(mut self, locale: Option<&str>) -> Self {
-        self.english = locale.is_some_and(|value| {
-            value.trim().to_ascii_lowercase().starts_with("en")
-        });
+        self.english =
+            locale.is_some_and(|value| value.trim().to_ascii_lowercase().starts_with("en"));
         self
     }
 
@@ -782,7 +781,7 @@ fn finite(n: f64) -> f64 {
 }
 
 fn pct_change(from: f64, to: f64, present_from: bool) -> Option<f64> {
-    if !present_from || !(from.abs() > 0.0) || !from.is_finite() || !to.is_finite() {
+    if !present_from || !from.is_finite() || !to.is_finite() || from == 0.0 {
         return None;
     }
     Some((to - from) / from.abs() * 100.0)

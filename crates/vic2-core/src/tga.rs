@@ -41,15 +41,13 @@ pub fn decode(data: &[u8]) -> Result<RgbaImage, String> {
         }
     }
 
-    let pixel_count = width
-        .checked_mul(height)
-        .ok_or("TGA dimensions overflow")?;
+    let pixel_count = width.checked_mul(height).ok_or("TGA dimensions overflow")?;
     let mut argb = vec![0u32; pixel_count];
     let color_mapped = image_type == 1 || image_type == 9;
-    let bytes_per_pixel = (pixel_depth as usize + 7) / 8;
+    let bytes_per_pixel = (pixel_depth as usize).div_ceil(8);
 
     match image_type {
-        1 | 2 | 3 => {
+        1..=3 => {
             for slot in argb.iter_mut() {
                 if color_mapped {
                     let idx = *data.get(position).ok_or("TGA truncated palette index")? as usize;
@@ -61,7 +59,7 @@ pub fn decode(data: &[u8]) -> Result<RgbaImage, String> {
                 }
             }
         }
-        9 | 10 | 11 => {
+        9..=11 => {
             let mut index = 0usize;
             while index < pixel_count && position < data.len() {
                 let packet = *data.get(position).ok_or("TGA truncated")?;
@@ -92,7 +90,8 @@ pub fn decode(data: &[u8]) -> Result<RgbaImage, String> {
                         if color_mapped {
                             let idx = *data.get(position).ok_or("TGA truncated")? as usize;
                             position += 1;
-                            argb[index] = *palette.get(idx).ok_or("TGA palette index out of range")?;
+                            argb[index] =
+                                *palette.get(idx).ok_or("TGA palette index out of range")?;
                         } else {
                             argb[index] = read_pixel(data, position, pixel_depth)?;
                             position += bytes_per_pixel;
@@ -131,13 +130,25 @@ fn read_u16(data: &[u8], pos: usize) -> u16 {
 }
 
 fn read_pixel(data: &[u8], pos: usize, depth: u8) -> Result<u32, String> {
-    let needed = if depth <= 8 { 1 } else { (depth as usize + 7) / 8 };
+    let needed = if depth <= 8 {
+        1
+    } else {
+        (depth as usize).div_ceil(8)
+    };
     if pos + needed > data.len() {
         return Err("TGA ends in the middle of a pixel".into());
     }
     let first = data[pos] as u32;
-    let second = if pos + 1 < data.len() { data[pos + 1] as u32 } else { 0 };
-    let third = if pos + 2 < data.len() { data[pos + 2] as u32 } else { 0 };
+    let second = if pos + 1 < data.len() {
+        data[pos + 1] as u32
+    } else {
+        0
+    };
+    let third = if pos + 2 < data.len() {
+        data[pos + 2] as u32
+    } else {
+        0
+    };
     match depth {
         0..=8 => Ok(0xFF00_0000 | (first << 16) | (first << 8) | first),
         15 | 16 => {

@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use crate::config::GameConfig;
 use crate::flags::{is_country_tag, FlagProvider};
 use crate::localisation::{load_country_names, read_governments};
-use crate::mods::{resolve_mods, ModResolution};
 use crate::model::*;
+use crate::mods::{resolve_mods, ModResolution};
 use crate::save::SaveFile;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -180,7 +180,11 @@ mod tests {
         tga[16] = 24;
         tga[17] = 0x20;
         tga.extend_from_slice(&[0, 0, 255]);
-        fs::write(mod_dir.join("gfx").join("flags").join("MEX_monarchy.tga"), tga).unwrap();
+        fs::write(
+            mod_dir.join("gfx").join("flags").join("MEX_monarchy.tga"),
+            tga,
+        )
+        .unwrap();
 
         let save = tempdir_file(&tmp);
         let config = GameConfig {

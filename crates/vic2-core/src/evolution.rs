@@ -505,9 +505,7 @@ pub fn build_evolution_with_lineages(
                 if trimmed_name != entry.tag && !entry.aliases.iter().any(|n| n == trimmed_name) {
                     entry.aliases.push(trimmed_name.to_string());
                 }
-                if trimmed_name != entry.tag {
-                    entry.name = trimmed_name.to_string();
-                } else if entry.name.trim().is_empty() {
+                if trimmed_name != entry.tag || entry.name.trim().is_empty() {
                     entry.name = trimmed_name.to_string();
                 }
             }
@@ -775,10 +773,10 @@ pub fn evolution_world_csv(ctx: &EvolutionContext) -> String {
         "fuerza_naval",
     ]));
     let w = &ctx.world;
-    for i in 0..ctx.points.len() {
+    for (i, point) in ctx.points.iter().enumerate() {
         let lit = w.literacy.get(i).copied().flatten().map(|v| v * 100.0);
         out.push_str(&csv_row(&[
-            ctx.points[i].game_date.clone(),
+            point.game_date.clone(),
             opt_num(w.gdp.get(i).copied().flatten()),
             opt_num(w.gdp_per_capita.get(i).copied().flatten()),
             "100".to_string(),
@@ -1106,6 +1104,7 @@ mod tests {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn country_snapshot(
         tag: &str,
         name: &str,

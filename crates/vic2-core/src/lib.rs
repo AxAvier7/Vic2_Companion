@@ -63,7 +63,7 @@ pub use product_icons::{IconImage, ProductIconProvider};
 pub use save::{SaveData, SaveFile};
 pub use scan::{
     list_folder_saves, list_folder_saves_for_store, list_folder_saves_for_store_localized,
-    scan_folder_saves, scan_folder_saves_with, scan_folder_saves_with_localized,
-    scan_save_files, scan_save_files_with, scan_save_files_with_localized, FolderSaveCandidate,
-    FolderSaveListing, FolderSaveOutcome, FolderScanReport,
+    scan_folder_saves, scan_folder_saves_with, scan_folder_saves_with_localized, scan_save_files,
+    scan_save_files_with, scan_save_files_with_localized, FolderSaveCandidate, FolderSaveListing,
+    FolderSaveOutcome, FolderScanReport,
 };

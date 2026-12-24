@@ -37,22 +37,13 @@ fn localize(english: bool, es: impl Into<String>, en: impl Into<String>) -> Stri
 /// build (mods can ship thousands of flag files), so it is cached after every
 /// successful save load. The sequence number makes sure an older background
 /// economy pass can never replace the flags of a newer save.
+#[derive(Default)]
 struct FlagState {
     seq: u64,
     provider: Option<FlagProvider>,
     /// tag -> government of the currently loaded save. Together with the
     /// provider's `common/governments.txt` mapping this picks `TAG_<flagType>`.
     governments: HashMap<String, String>,
-}
-
-impl Default for FlagState {
-    fn default() -> Self {
-        Self {
-            seq: 0,
-            provider: None,
-            governments: HashMap::new(),
-        }
-    }
 }
 
 /// Product icon provider for the active save/mod resolution. Like flags, it
@@ -176,10 +167,7 @@ impl AppState {
         }
     }
 
-    fn history_guard(
-        &self,
-        english: bool,
-    ) -> Result<std::sync::MutexGuard<'_, ()>, String> {
+    fn history_guard(&self, english: bool) -> Result<std::sync::MutexGuard<'_, ()>, String> {
         self.history.lock().map_err(|_| {
             localize(
                 english,
@@ -910,14 +898,11 @@ async fn scan_saves_folder(
             &config,
             |path, war, economy| {
                 let _guard = history.lock().map_err(|_| {
-                    std::io::Error::new(
-                        std::io::ErrorKind::Other,
-                        localize(
-                            english,
-                            "El estado del historial está bloqueado.",
-                            "The history state is locked.",
-                        ),
-                    )
+                    std::io::Error::other(localize(
+                        english,
+                        "El estado del historial está bloqueado.",
+                        "The history state is locked.",
+                    ))
                 })?;
                 store.record(path, war, economy)
             },
@@ -1059,14 +1044,11 @@ async fn scan_save_files(
             &config,
             |path, war, economy| {
                 let _guard = history.lock().map_err(|_| {
-                    std::io::Error::new(
-                        std::io::ErrorKind::Other,
-                        localize(
-                            english,
-                            "El estado del historial está bloqueado.",
-                            "The history state is locked.",
-                        ),
-                    )
+                    std::io::Error::other(localize(
+                        english,
+                        "El estado del historial está bloqueado.",
+                        "The history state is locked.",
+                    ))
                 })?;
                 store.record(path, war, economy)
             },
@@ -1483,7 +1465,14 @@ fn start_save_watch(
     state.stop_watcher();
     let stop = Arc::new(AtomicBool::new(false));
     let last_event: Arc<Mutex<Option<WatchEvent>>> = Arc::new(Mutex::new(None));
-    let join = spawn_watcher(app, path, interval, stop.clone(), last_event.clone(), english)?;
+    let join = spawn_watcher(
+        app,
+        path,
+        interval,
+        stop.clone(),
+        last_event.clone(),
+        english,
+    )?;
     let status = WatchStatus {
         running: true,
         folder: trimmed.clone(),

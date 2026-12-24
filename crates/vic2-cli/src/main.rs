@@ -279,7 +279,10 @@ fn run_flag(args: &[String]) -> ExitCode {
         None => provider.load(tag),
     };
     let Some(image) = image else {
-        eprintln!("No flag found for {tag} (mods: {:?})", resolution.mod_names());
+        eprintln!(
+            "No flag found for {tag} (mods: {:?})",
+            resolution.mod_names()
+        );
         return ExitCode::from(1);
     };
     if let Some(out) = opts.output.as_deref() {
@@ -477,7 +480,11 @@ fn run_history_record(args: &[String]) -> ExitCode {
         eprintln!(
             "Snapshot {} ({}) en {:.1} ms",
             outcome.snapshot.id,
-            if outcome.created { "nuevo" } else { "ya existía" },
+            if outcome.created {
+                "nuevo"
+            } else {
+                "ya existía"
+            },
             elapsed_ms
         );
         println!("{json}");
@@ -559,7 +566,13 @@ fn run_evolution_json(args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    write_text(&json, opts.output.as_deref(), false, "evolution", elapsed_ms)
+    write_text(
+        &json,
+        opts.output.as_deref(),
+        false,
+        "evolution",
+        elapsed_ms,
+    )
 }
 
 fn run_evolution_export(args: &[String]) -> ExitCode {
@@ -690,7 +703,13 @@ fn run_history_compare(args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    write_text(&text, opts.output.as_deref(), kind.is_csv(), kind.as_str(), 0.0)
+    write_text(
+        &text,
+        opts.output.as_deref(),
+        kind.is_csv(),
+        kind.as_str(),
+        0.0,
+    )
 }
 
 fn run_history_export(args: &[String]) -> ExitCode {
@@ -730,7 +749,13 @@ fn run_history_export(args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    write_text(&text, opts.output.as_deref(), kind.is_csv(), kind.as_str(), 0.0)
+    write_text(
+        &text,
+        opts.output.as_deref(),
+        kind.is_csv(),
+        kind.as_str(),
+        0.0,
+    )
 }
 
 fn run_history_delete(args: &[String]) -> ExitCode {
