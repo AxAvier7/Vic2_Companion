@@ -51,9 +51,6 @@ P1 - RENDIMIENTO Y ESTABILIDAD
 -------------------------------------------------
 P2 - NUEVAS FUNCIONALIDADES UTILES
 -------------------------------------------------
-- [P2] Comparador libre entre dos paises o entre dos fechas de una misma
-  partida dentro de una sola vista, con resaltado de mayores cambios y
-  exportacion del resultado.
 - [P2] Informe HTML autonomo (un solo archivo con CSS/graficas incrustadas)
   ademas de JSON/CSV/PNG, para compartir una partida sin depender de la app.
 - [P2] Historial mas rico: etiquetas/notas por snapshot, filtros por mod y
@@ -117,4 +114,3 @@ ORDEN SUGERIDO PARA EMPEZAR
 2. Diagnostico de carga de mods/localizacion/banderas en Ajustes.
 3. CI basica (fmt, clippy, tests, check/build UI).
 4. Cache de indices de mods y optimizacion del watcher.
-5. Comparador libre.

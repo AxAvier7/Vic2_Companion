@@ -11,14 +11,15 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use vic2_core::{
     analyze_economy_with, analyze_wars_with, build_evolution_with_lineages,
-    compare_snapshots_with_lineages, evolution_country_breakdown_with_lineages,
-    export_analysis_localized, export_comparison, export_evolution_with_lineages,
-    export_snapshot_json, lineage_view_localized, list_folder_saves_for_store_localized,
-    read_governments_from_path, scan_folder_saves_with_localized, scan_save_files_with_localized,
-    unix_ms_now, world_breakdown, BreakdownSeries, EvolutionContext, EvolutionExportKind,
-    ExportKind, FlagProvider, FolderSaveListing, FolderScanReport, GameConfig, HistoryExportKind,
-    HistoryStore, LineageStore, LineageView, ProductIconProvider, RecordOutcome,
-    SnapshotComparison, SnapshotSummary, WarContext,
+    compare_country_options, compare_free_sides, compare_snapshots_with_lineages,
+    evolution_country_breakdown_with_lineages, export_analysis_localized, export_comparison,
+    export_evolution_with_lineages, export_free_comparison, export_snapshot_json,
+    lineage_view_localized, list_folder_saves_for_store_localized, read_governments_from_path,
+    scan_folder_saves_with_localized, scan_save_files_with_localized, unix_ms_now, world_breakdown,
+    BreakdownSeries, CompareCountryOption, EvolutionContext, EvolutionExportKind, ExportKind,
+    FlagProvider, FolderSaveListing, FolderScanReport, FreeCompareExportKind, FreeComparison,
+    GameConfig, HistoryExportKind, HistoryStore, LineageStore, LineageView, ProductIconProvider,
+    RecordOutcome, Snapshot, SnapshotComparison, SnapshotSummary, WarContext,
 };
 
 fn wants_english(locale: Option<&str>) -> bool {
@@ -487,6 +488,121 @@ fn compare_history(
         )
     })?;
     Ok(compare_snapshots_with_lineages(&from, &to, &lineages))
+}
+
+fn load_snapshot(store: &HistoryStore, id: &str, english: bool) -> Result<Snapshot, String> {
+    store.get(id).map_err(|e| {
+        localize(
+            english,
+            format!("No se pudo leer el snapshot {id}: {e}"),
+            format!("Could not read snapshot {id}: {e}"),
+        )
+    })
+}
+
+fn load_lineages(app: &AppHandle, english: bool) -> Result<vic2_core::LineageData, String> {
+    lineage_store(app, english)?.load().map_err(|e| {
+        localize(
+            english,
+            format!("No se pudieron leer los linajes: {e}"),
+            format!("Could not read lineages: {e}"),
+        )
+    })
+}
+
+/// Lists the countries available in one snapshot for the free comparator,
+/// resolving lineage predecessors to their anchor tags.
+#[tauri::command(rename_all = "camelCase")]
+fn compare_options(
+    snapshot_id: String,
+    app: AppHandle,
+    locale: Option<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<CompareCountryOption>, String> {
+    let english = wants_english(locale.as_deref());
+    let _history = state.history_guard(english)?;
+    let store = history_store(&app, english)?;
+    let snapshot = load_snapshot(&store, &snapshot_id, english)?;
+    let lineages = load_lineages(&app, english)?;
+    Ok(compare_country_options(&snapshot, &lineages))
+}
+
+/// Compares two sides (country tags or the whole world) that may come from
+/// the same snapshot or from two different dates.
+#[tauri::command(rename_all = "camelCase")]
+fn compare_free(
+    snapshot_a: String,
+    snapshot_b: String,
+    tag_a: Option<String>,
+    tag_b: Option<String>,
+    app: AppHandle,
+    locale: Option<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<FreeComparison, String> {
+    let english = wants_english(locale.as_deref());
+    let _history = state.history_guard(english)?;
+    let store = history_store(&app, english)?;
+    let first = load_snapshot(&store, &snapshot_a, english)?;
+    let second = if snapshot_b == snapshot_a {
+        first.clone()
+    } else {
+        load_snapshot(&store, &snapshot_b, english)?
+    };
+    let lineages = load_lineages(&app, english)?;
+    Ok(compare_free_sides(
+        &first,
+        tag_a.as_deref(),
+        &second,
+        tag_b.as_deref(),
+        &lineages,
+    ))
+}
+
+/// Exports a free comparison as JSON or CSV.
+#[tauri::command(rename_all = "camelCase")]
+#[allow(clippy::too_many_arguments)]
+fn export_compare_file(
+    snapshot_a: String,
+    snapshot_b: String,
+    tag_a: Option<String>,
+    tag_b: Option<String>,
+    kind: String,
+    output_path: String,
+    app: AppHandle,
+    locale: Option<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<ExportResult, String> {
+    let english = wants_english(locale.as_deref());
+    let parsed = FreeCompareExportKind::parse(&kind).ok_or_else(|| {
+        localize(
+            english,
+            format!("Tipo de exportación desconocido: {kind}"),
+            format!("Unknown export type: {kind}"),
+        )
+    })?;
+    let _history = state.history_guard(english)?;
+    let store = history_store(&app, english)?;
+    let first = load_snapshot(&store, &snapshot_a, english)?;
+    let second = if snapshot_b == snapshot_a {
+        first.clone()
+    } else {
+        load_snapshot(&store, &snapshot_b, english)?
+    };
+    let lineages = load_lineages(&app, english)?;
+    let comparison = compare_free_sides(
+        &first,
+        tag_a.as_deref(),
+        &second,
+        tag_b.as_deref(),
+        &lineages,
+    );
+    let text = export_free_comparison(parsed, &comparison, locale.as_deref())?;
+    let bytes = write_export_file(&output_path, &text, parsed.is_csv(), english)?;
+    Ok(ExportResult {
+        path: output_path,
+        bytes,
+        kind: parsed.as_str().to_string(),
+    })
 }
 
 #[tauri::command(rename_all = "camelCase")]
@@ -1553,6 +1669,9 @@ pub fn run() {
             history_delete,
             history_dir,
             compare_history,
+            compare_options,
+            compare_free,
+            export_compare_file,
             export_analysis_file,
             export_snapshot_file,
             export_comparison_file,

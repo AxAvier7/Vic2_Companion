@@ -2,7 +2,7 @@
 
 # How to run Victoria II Companion (current status, Phases 1–6)
 
-Short guide to build, launch and test the app with everything implemented up to Phase 6 (wars, economy, multi-mod/flags, history, comparison, evolution, watcher and export).
+Short guide to build, launch and test the app with everything implemented up to Phase 6 (wars, economy, multi-mod/flags, history, comparison, free comparator, evolution, watcher and export).
 
 ## 1. Requirements
 
@@ -89,7 +89,8 @@ work in the Tauri app.
 1. **Settings**
    - Choose the interface language (Spanish or English). The change is immediate
      and saved on your computer. All tabs are translated: general interface,
-     Settings, Overview, Country, Wars, Economy, History and Evolution.
+     Settings, Overview, Country, Wars, Economy, History, Compare and
+     Evolution.
    - Set the Victoria II folder (optional if mods are in `<game>\mod`).
    - Add one or more mod folders; **order is priority** (top wins).
    - Configure history/watching: saves folder, interval (1/2/5 s),
@@ -102,8 +103,8 @@ work in the Tauri app.
      profile: government, capital, GDP rank, population, GDP per capita,
      literacy, militancy, consciousness, cultures/ethnicities, religions, POP
      types, army and navy, sphere and relations, top economic sectors and wars.
-     From the profile you can jump to Evolution, History, Economy or Wars; the
-     profile is also linked from Overview, Economy and Wars.
+     From the profile you can jump to Evolution, History, Compare, Economy or
+     Wars; the profile is also linked from Overview, Economy and Wars.
    - Explore wars, countries (with their sphere and whether they are a puppet or
      substate of another country), products, the 8 spheres of influence and
      charts. Each sphere includes its GDP, share of world GDP, distribution of
@@ -120,7 +121,20 @@ work in the Tauri app.
      countries, products and wars.
    - Export the comparison to JSON/CSV or delete snapshots.
    - Data in: `%APPDATA%\com.vic2companion.app\history`.
-5. **Evolution**
+5. **Compare**
+   - Choose **Two countries** (same snapshot, two different countries) or
+     **Two dates** (two snapshots; each side can be a country or **World**).
+   - Select sides A and B with their country search boxes or use the swap
+     button; the result updates immediately. When you open the comparator from
+     a country profile, that country is preselected as A.
+   - Review the A/B cards (GDP rank, GDP, population, GDP per capita, literacy,
+     militancy, brigades and ships), the comparison bars, the historical
+     trajectory (pick the metric) and the metrics table highlighting the better
+     side and the change. It also includes world market products, population and
+     society breakdowns, and wars between dates.
+   - Export to JSON or CSV (metrics, products, society) with labels in the
+     active language. History lineages are applied to both sides.
+6. **Evolution**
    - The timeline uses history snapshots with economy data (one point per game
      date; duplicates are merged).
    - In **Analyse saves folder**, choose the folder with `.v2` files and press
@@ -161,7 +175,7 @@ work in the Tauri app.
      the snapshots and only affect the history's campaign/mod; they are applied
      to series, world totals, breakdowns, comparisons and exports (which include
      original tag and lineage). Deleting a snapshot removes its links.
-6. **Watcher**
+7. **Watcher**
    - In Settings press **Start watching** on the saves folder.
    - When you save the game, wait for the `.v2` to be stable and notify;
      reload only if auto-reload is enabled.

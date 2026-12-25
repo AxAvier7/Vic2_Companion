@@ -3,6 +3,7 @@
 //! Everything here is independent from any UI so it can be reused by the
 //! Tauri backend, the CLI and the test suite.
 
+pub mod compare;
 pub mod config;
 pub mod context;
 pub mod dds;
@@ -23,6 +24,12 @@ pub mod tga;
 pub mod value;
 pub mod wars;
 
+pub use compare::{
+    compare_country_options, compare_free_sides, export_free_comparison,
+    free_comparison_metrics_csv, free_comparison_products_csv, free_comparison_society_csv,
+    CompareBreakdownRow, CompareCountryOption, CompareMetric, CompareProductRow, CompareSide,
+    FreeCompareExportKind, FreeComparison, WORLD_TAG,
+};
 pub use config::GameConfig;
 pub use context::{
     analyze_wars, analyze_wars_with, enrich_report, enrich_with_resolution, CountryInfo, WarContext,

@@ -686,3 +686,115 @@ export interface ExportOption {
   ext: "json" | "csv";
   filter: string;
 }
+
+// ---------------------------------------------------------------------------
+// Free comparator (two countries or two dates)
+// ---------------------------------------------------------------------------
+
+export interface CompareCountryOption {
+  tag: string;
+  name: string;
+  rawTag?: string | null;
+  lineage?: string | null;
+  rank: number;
+  gdp: number;
+  population: number;
+}
+
+export interface CompareSide {
+  snapshotId: string;
+  gameDate: string;
+  savedAtMs: number;
+  player: string;
+  playerName: string;
+  mods: string[];
+  scope: "country" | "world" | string;
+  tag: string;
+  rawTag?: string | null;
+  name: string;
+  lineage?: string | null;
+  present: boolean;
+  hasEvolution: boolean;
+  rank?: number | null;
+  countries: number;
+  gdp: number;
+  gdpPerCapita: number;
+  gdpShare: number;
+  population: number;
+  goldIncome: number;
+  exports: number;
+  imports: number;
+  literacy: number;
+  militancy: number;
+  consciousness: number;
+  armyBrigades: number;
+  armyStrength: number;
+  navyShips: number;
+  navyStrength: number;
+  society: SocietyStats;
+  military: MilitaryStats;
+}
+
+export interface CompareMetric {
+  key: string;
+  group: "economy" | "society" | "military" | string;
+  kind: "money" | "perCapita" | "percent" | "rate" | "number" | string;
+  direction: "higher" | "lower" | "neutral" | string;
+  a: number;
+  b: number;
+  delta: number;
+  pct: number | null;
+  better: "a" | "b" | "equal" | "none" | string;
+}
+
+export interface CompareProductRow {
+  name: string;
+  displayName: string;
+  category: string;
+  presentA: boolean;
+  presentB: boolean;
+  priceA: number;
+  priceB: number;
+  priceDelta: number;
+  pricePct: number | null;
+  inflationA: number;
+  inflationB: number;
+  supplyA: number;
+  supplyB: number;
+  supplyDelta: number;
+  demandA: number;
+  demandB: number;
+  demandDelta: number;
+  consumptionA: number;
+  consumptionB: number;
+  consumptionDelta: number;
+}
+
+export interface CompareBreakdownRow {
+  category: "popTypes" | "cultures" | "religions" | string;
+  key: string;
+  name: string;
+  a: number;
+  b: number;
+  delta: number;
+  aShare: number;
+  bShare: number;
+}
+
+export interface FreeComparison {
+  a: CompareSide;
+  b: CompareSide;
+  mode: "countries" | "dates" | "custom" | string;
+  sameSnapshot: boolean;
+  sameCountry: boolean;
+  daysElapsed: number | null;
+  hasEconomy: boolean;
+  appliedLineages: string[];
+  metrics: CompareMetric[];
+  products: CompareProductRow[];
+  breakdowns: CompareBreakdownRow[];
+  cultureNames: Record<string, string>;
+  religionNames: Record<string, string>;
+  popTypeNames: Record<string, string>;
+  snapshotDiff: SnapshotComparison | null;
+}

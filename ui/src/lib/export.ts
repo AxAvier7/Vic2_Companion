@@ -54,6 +54,24 @@ export async function exportComparison(
   });
 }
 
+export async function exportCompareFile(
+  snapshotA: string,
+  snapshotB: string,
+  tagA: string | null,
+  tagB: string | null,
+  kind: string,
+  outputPath: string,
+): Promise<ExportResult> {
+  return invoke<ExportResult>("export_compare_file", {
+    snapshotA,
+    snapshotB,
+    tagA: tagA || null,
+    tagB: tagB || null,
+    kind,
+    outputPath,
+  });
+}
+
 export async function exportEvolutionFile(
   kind: string,
   tag: string | null,

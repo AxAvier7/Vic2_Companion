@@ -2,7 +2,7 @@
 
 # Cómo ejecutar Victoria II Companion (estado actual, Fases 1–6)
 
-Guía breve para compilar, arrancar y probar la app con lo implementado hasta la Fase 6 (guerras, economía, multi-mod/banderas, historial, comparación, evolución, watcher y exportación).
+Guía breve para compilar, arrancar y probar la app con lo implementado hasta la Fase 6 (guerras, economía, multi-mod/banderas, historial, comparación, comparador libre, evolución, watcher y exportación).
 
 ## 1. Requisitos
 
@@ -88,7 +88,8 @@ watcher solo funcionan en la app Tauri.
 1. **Ajustes**
    - Elige el idioma de la interfaz (español o inglés). El cambio es inmediato
      y se guarda en el equipo. Están traducidas todas las pestañas: interfaz
-     general, Ajustes, Resumen, País, Guerras, Economía, Historial y Evolución.
+     general, Ajustes, Resumen, País, Guerras, Economía, Historial, Comparador
+     y Evolución.
    - Indica la carpeta de Victoria II (opcional si los mods están en `<juego>\mod`).
    - Añade una o varias carpetas de mods; **el orden es la prioridad** (arriba gana).
    - Configura historial/vigilancia: carpeta de saves, intervalo (1/2/5 s),
@@ -101,8 +102,9 @@ watcher solo funcionan en la app Tauri.
      completa: gobierno, capital, puesto por PIB, población, PIB per cápita,
      alfabetización, militancia, conciencia, culturas/etnias, religiones, tipos
      de POP, ejército y marina, esfera y relaciones, sectores económicos y
-     guerras. Desde la ficha puedes saltar a Evolución, Historial, Economía o
-     Guerras; también hay accesos a la ficha desde Resumen, Economía y Guerras.
+     guerras. Desde la ficha puedes saltar a Evolución, Historial, Comparador,
+     Economía o Guerras; también hay accesos a la ficha desde Resumen, Economía
+     y Guerras.
    - Explora guerras, países (con su esfera y si son puppet o subestado de otro
      país), productos, las 8 esferas de influencia y gráficas. Cada esfera
      incluye su PIB, porcentaje del PIB mundial, reparto del PIB entre sus
@@ -119,7 +121,20 @@ watcher solo funcionan en la app Tauri.
      KPIs, países, productos y guerras.
    - Exporta la comparativa a JSON/CSV o elimina snapshots.
    - Datos en: `%APPDATA%\com.vic2companion.app\history`.
-5. **Evolución**
+5. **Comparador**
+   - Elige el modo **Dos países** (mismo snapshot, dos países distintos) o
+     **Dos fechas** (dos snapshots; cada lado puede ser un país o **Mundo**).
+   - Selecciona los lados A y B con su buscador de país o usa el botón para
+     intercambiarlos; el resultado se actualiza al instante. Si abres el
+     comparador desde la ficha de un país, ese país se preselecciona como A.
+   - Revisa las tarjetas A/B (puesto por PIB, PIB, población, PIB per cápita,
+     alfabetización, militancia, brigadas y barcos), las barras comparativas,
+     la trayectoria histórica (elige la métrica) y la tabla de métricas con el
+     lado más favorable y el cambio resaltados. También incluye productos del
+     mercado mundial, desgloses de población y sociedad y guerras entre fechas.
+   - Exporta a JSON o CSV (métricas, productos, sociedad) con etiquetas en el
+     idioma activo. Los linajes del historial se aplican a ambos lados.
+6. **Evolución**
    - La línea temporal usa los snapshots con economía del historial (un punto
      por fecha de juego; los duplicados se combinan).
    - En «Analizar carpeta de saves» elige la carpeta con `.v2` y pulsa
@@ -163,7 +178,7 @@ watcher solo funcionan en la app Tauri.
      aplican a las series, totales mundiales, desgloses, comparaciones y
      exportaciones (que incluyen tag original y linaje). Al borrar un snapshot
      se eliminan sus vínculos.
-6. **Watcher**
+7. **Watcher**
    - En Ajustes pulsa **Iniciar vigilancia** sobre la carpeta de saves.
    - Al guardar la partida, espera a que el `.v2` esté estable y avisa;
      recarga solo si la recarga automática está activada.

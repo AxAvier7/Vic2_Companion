@@ -14,6 +14,7 @@
   import { resetProductIconCache } from "./lib/productIcons.svelte";
   import { persistSettings, settings } from "./lib/settings.svelte";
   import { noteWatcherEvent, refreshWatcher, startWatcher } from "./lib/watcher.svelte";
+  import CompareTab from "./components/CompareTab.svelte";
   import CountryTab from "./components/CountryTab.svelte";
   import EconomyTab from "./components/EconomyTab.svelte";
   import EvolutionTab from "./components/EvolutionTab.svelte";
@@ -29,6 +30,7 @@
     | "wars"
     | "economy"
     | "history"
+    | "compare"
     | "evolution"
     | "settings";
 
@@ -37,12 +39,15 @@
 
   let tab: Tab = $state("overview");
   let evolutionVisited = $state(false);
+  let compareVisited = $state(false);
   let tabHistory: Tab[] = [];
   let countryTag = $state("");
   let evolutionJump = $state(0);
+  let compareJump = $state(0);
 
   $effect(() => {
     if (tab === "evolution") evolutionVisited = true;
+    if (tab === "compare") compareVisited = true;
   });
 
   function selectTab(next: Tab) {
@@ -71,6 +76,12 @@
     if (nextTag) countryTag = nextTag;
     evolutionJump += 1;
     selectTab("evolution");
+  }
+
+  function openCompare(nextTag: string) {
+    if (nextTag) countryTag = nextTag;
+    compareJump += 1;
+    selectTab("compare");
   }
 
   function isEditableTarget(target: EventTarget | null): boolean {
@@ -370,6 +381,9 @@
     <button class:active={tab === "history"} onclick={() => selectTab("history")}>
       {t("app.tab.history")}
     </button>
+    <button class:active={tab === "compare"} onclick={() => selectTab("compare")}>
+      {t("app.tab.compare")}
+    </button>
     <button class:active={tab === "evolution"} onclick={() => selectTab("evolution")}>
       {t("app.tab.evolution")}
     </button>
@@ -409,6 +423,7 @@
           onSelectTag={(next) => (countryTag = next)}
           onOpenEvolution={openEvolution}
           onOpenHistory={openHistory}
+          onOpenCompare={openCompare}
           onOpenEconomy={openEconomy}
           onOpenWars={() => selectTab("wars")}
           onAnalyzeEconomy={() => void loadEconomy(savePath.trim(), currentConfig())}
@@ -477,6 +492,15 @@
       <HistoryTab refreshKey={historyVersion} initialCountryTag={countryTag} />
     {:else if tab === "settings"}
       <SettingsTab {context} />
+    {/if}
+    {#if compareVisited || tab === "compare"}
+      <div hidden={tab !== "compare"}>
+        <CompareTab
+          refreshKey={historyVersion}
+          initialCountryTag={countryTag}
+          initialCountryKey={compareJump}
+        />
+      </div>
     {/if}
     {#if evolutionVisited || tab === "evolution"}
       <div hidden={tab !== "evolution"}>

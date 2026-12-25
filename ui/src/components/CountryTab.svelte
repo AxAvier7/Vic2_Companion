@@ -31,6 +31,7 @@
     onSelectTag,
     onOpenEvolution,
     onOpenHistory,
+    onOpenCompare,
     onOpenEconomy,
     onOpenWars,
     onAnalyzeEconomy,
@@ -43,6 +44,7 @@
     onSelectTag?: (tag: string) => void;
     onOpenEvolution?: (tag: string) => void;
     onOpenHistory?: (tag: string) => void;
+    onOpenCompare?: (tag: string) => void;
     onOpenEconomy?: (tag: string) => void;
     onOpenWars?: () => void;
     onAnalyzeEconomy?: () => void;
@@ -561,7 +563,12 @@
         {/if}
         {#if onOpenHistory}
           <button class="secondary" onclick={() => onOpenHistory(selected)}>
-            {t("country.openHistory")} →
+            {t("country.openHistory")} → 
+          </button>
+        {/if}
+        {#if onOpenCompare}
+          <button class="secondary" onclick={() => onOpenCompare(selected)}>
+            {t("country.openCompare")} →
           </button>
         {/if}
         {#if economy && onOpenEconomy}
