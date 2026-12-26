@@ -4,7 +4,7 @@ members = ["crates/vic2-core", "crates/vic2-cli"]
 exclude = ["src-tauri"]
 
 [workspace.package]
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 license = "MIT OR BSD-3-Clause"
 
