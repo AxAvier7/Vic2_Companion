@@ -145,3 +145,14 @@ tbody tr:hover {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+
+.col-hidden {
+  display: none !important;
+}
+
+.panel-tools {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}

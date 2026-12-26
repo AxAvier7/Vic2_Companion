@@ -175,7 +175,14 @@ work in the Tauri app.
      the snapshots and only affect the history's campaign/mod; they are applied
      to series, world totals, breakdowns, comparisons and exports (which include
      original tag and lineage). Deleting a snapshot removes its links.
-7. **Watcher**
+7. **View preferences**
+   - The app remembers per tab the active tab, visible columns, sorting,
+     filters, ranges, searches and the selection of countries, snapshots and
+     saves. In tables you can hide or show columns with the **Columns** button.
+   - Press **Reset view** in a tab's header to restore only that tab to its
+     defaults (empty filters, initial sorting, all columns visible and default
+     selection).
+8. **Watcher**
    - In Settings press **Start watching** on the saves folder.
    - When you save the game, wait for the `.v2` to be stable and notify;
      reload only if auto-reload is enabled.

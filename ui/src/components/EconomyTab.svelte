@@ -20,11 +20,20 @@
   } from "../lib/economy";
   import { exportFileName, pickExportPath, savePngDataUrl } from "../lib/export";
   import { localeTag, t } from "../lib/i18n.svelte";
+  import {
+    ECONOMY_COUNTRY_COLUMN_KEYS,
+    ECONOMY_PRODUCT_COLUMN_KEYS,
+    persistViewPrefs,
+    prefs,
+    toggleHiddenColumn,
+  } from "../lib/prefs.svelte";
+  import ColumnPicker from "./ColumnPicker.svelte";
   import EcoBarChart from "./EcoBarChart.svelte";
   import ExportMenu from "./ExportMenu.svelte";
   import Flag from "./Flag.svelte";
   import PieChart from "./PieChart.svelte";
   import ProductIcon from "./ProductIcon.svelte";
+  import ResetViewButton from "./ResetViewButton.svelte";
 
   let {
     economy,
@@ -128,34 +137,129 @@
     gdpPounds: number;
   }
 
-  let view = $state<View>("summary");
-  let countryQuery = $state("");
-  let countrySort = $state<CountrySort>("rank");
-  let countryAsc = $state(true);
-  let selectedTag = $state("");
-  let productQuery = $state("");
-  let productCategory = $state("all");
-  let productSort = $state<ProductSort>("name");
-  let productAsc = $state(true);
-  let selectedProduct = $state("");
+  let view = $state<View>(prefs.economy.view);
+  let countryQuery = $state(prefs.economy.countryQuery);
+  let countrySort = $state<CountrySort>(prefs.economy.countrySort);
+  let countryAsc = $state(prefs.economy.countryAsc);
+  let selectedTag = $state(prefs.economy.selectedTag);
+  let productQuery = $state(prefs.economy.productQuery);
+  let productCategory = $state(prefs.economy.productCategory);
+  let productSort = $state<ProductSort>(prefs.economy.productSort);
+  let productAsc = $state(prefs.economy.productAsc);
+  let selectedProduct = $state(prefs.economy.selectedProduct);
+  let countryHiddenColumns = $state<string[]>([
+    ...prefs.economy.countryHiddenColumns,
+  ]);
+  let productHiddenColumns = $state<string[]>([
+    ...prefs.economy.productHiddenColumns,
+  ]);
   let appliedInitialTag = "";
+  let appliedEconomy: EconomyContext | null = null;
 
-  // Reset filters and selections whenever another save is analysed.
+  const countryColumnOptions = $derived([
+    { key: "rank", label: "#" },
+    { key: "country", label: t("economy.colCountry") },
+    { key: "sphere", label: t("economy.colSphere") },
+    { key: "gdp", label: t("economy.colGdpPounds") },
+    { key: "gdpPerCapita", label: t("economy.colGdpPerCapita") },
+    { key: "population", label: t("economy.colPopulation") },
+    { key: "unemploymentRgo", label: t("economy.colUnemploymentRgo") },
+    {
+      key: "unemploymentFactory",
+      label: t("economy.colUnemploymentFactory"),
+    },
+    { key: "goldIncome", label: t("economy.colGoldPounds") },
+    { key: "exported", label: t("economy.colExports") },
+    { key: "imported", label: t("economy.colImports") },
+  ]);
+
+  const productColumnOptions = $derived([
+    { key: "product", label: t("economy.colProduct") },
+    { key: "category", label: t("economy.colCategory") },
+    { key: "price", label: t("economy.colPricePounds") },
+    { key: "basePrice", label: t("economy.colBasePounds") },
+    { key: "inflation", label: t("economy.colInflation") },
+    { key: "trend", label: t("economy.colTrend") },
+    { key: "supply", label: t("economy.colSupply") },
+    { key: "demand", label: t("economy.colDemand") },
+    { key: "maxDemand", label: t("economy.colMaxDemand") },
+    { key: "consumption", label: t("economy.colConsumption") },
+    { key: "actualSupply", label: t("economy.colActualSupply") },
+    { key: "overproduced", label: t("economy.colOverproduced") },
+  ]);
+
+  // Reconcile persisted selections when another save is analysed, keeping any
+  // value that is still valid in the new data set.
   $effect(() => {
     const e = economy;
-    selectedTag =
-      e.metadata.player && e.countries.some((c) => c.tag === e.metadata.player)
-        ? e.metadata.player
-        : (e.countries[0]?.tag ?? "");
-    selectedProduct = e.products[0]?.name ?? "";
+    if (appliedEconomy === e) return;
+    appliedEconomy = e;
+    if (!e.countries.some((c) => c.tag === selectedTag)) {
+      selectedTag =
+        e.metadata.player && e.countries.some((c) => c.tag === e.metadata.player)
+          ? e.metadata.player
+          : (e.countries[0]?.tag ?? "");
+    }
+    if (!e.products.some((p) => p.name === selectedProduct)) {
+      selectedProduct = e.products[0]?.name ?? "";
+    }
+    if (
+      productCategory !== "all" &&
+      !e.products.some((p) => p.category === productCategory)
+    ) {
+      productCategory = "all";
+    }
+  });
+
+  $effect(() => {
+    prefs.economy.view = view;
+    prefs.economy.countryQuery = countryQuery;
+    prefs.economy.countrySort = countrySort;
+    prefs.economy.countryAsc = countryAsc;
+    prefs.economy.selectedTag = selectedTag;
+    prefs.economy.productQuery = productQuery;
+    prefs.economy.productCategory = productCategory;
+    prefs.economy.productSort = productSort;
+    prefs.economy.productAsc = productAsc;
+    prefs.economy.selectedProduct = selectedProduct;
+    prefs.economy.countryHiddenColumns = [...countryHiddenColumns];
+    prefs.economy.productHiddenColumns = [...productHiddenColumns];
+    persistViewPrefs();
+  });
+
+  function toggleCountryColumn(key: string) {
+    countryHiddenColumns = toggleHiddenColumn(
+      countryHiddenColumns,
+      key,
+      ECONOMY_COUNTRY_COLUMN_KEYS,
+    );
+  }
+
+  function toggleProductColumn(key: string) {
+    productHiddenColumns = toggleHiddenColumn(
+      productHiddenColumns,
+      key,
+      ECONOMY_PRODUCT_COLUMN_KEYS,
+    );
+  }
+
+  function resetView() {
+    view = "summary";
     countryQuery = "";
-    productQuery = "";
-    productCategory = "all";
     countrySort = "rank";
     countryAsc = true;
+    selectedTag =
+      economy.metadata.player && economy.countries.some((c) => c.tag === economy.metadata.player)
+        ? economy.metadata.player
+        : (economy.countries[0]?.tag ?? "");
+    productQuery = "";
+    productCategory = "all";
     productSort = "name";
     productAsc = true;
-  });
+    selectedProduct = economy.products[0]?.name ?? "";
+    countryHiddenColumns = [];
+    productHiddenColumns = [];
+  }
 
   // A country opened from the country profile (or another tab) wins over the
   // default player selection.
@@ -620,6 +724,7 @@
         pop: economy.popCount.toLocaleString(localeTag()),
       })}{#if elapsedMs > 0}{t("economy.analysisTime", { ms: Math.round(elapsedMs) })}{/if}
     </span>
+    <ResetViewButton onreset={resetView} />
     <ExportMenu
       prefix="vic2-economia"
       gameDate={economy.metadata.date}
@@ -1112,39 +1217,44 @@
       <span class="muted count">
         {t("economy.countOf", { shown: filteredCountries.length, total: economy.countries.length })}
       </span>
+      <ColumnPicker
+        columns={countryColumnOptions}
+        hidden={countryHiddenColumns}
+        ontoggle={toggleCountryColumn}
+      />
     </div>
 
     <div class="table-wrap">
       <table>
         <thead>
           <tr>
-            <th class="num">
+            <th class="num" class:col-hidden={countryHiddenColumns.includes("rank")}>
               <button class="sort" onclick={() => sortCountries("rank")}>
                 #{sortMark(countrySort === "rank", countryAsc)}
               </button>
             </th>
-            <th>
+            <th class:col-hidden={countryHiddenColumns.includes("country")}>
               <button class="sort" onclick={() => sortCountries("name")}>
                 {t("economy.colCountry")}{sortMark(countrySort === "name", countryAsc)}
               </button>
             </th>
-            <th>{t("economy.colSphere")}</th>
-            <th class="num">
+            <th class:col-hidden={countryHiddenColumns.includes("sphere")}>{t("economy.colSphere")}</th>
+            <th class="num" class:col-hidden={countryHiddenColumns.includes("gdp")}>
               <button class="sort" onclick={() => sortCountries("gdp")}>
                 {t("economy.colGdpPounds")}{sortMark(countrySort === "gdp", countryAsc)}
               </button>
             </th>
-            <th class="num">
+            <th class="num" class:col-hidden={countryHiddenColumns.includes("gdpPerCapita")}>
               <button class="sort" onclick={() => sortCountries("gdpPerCapita")}>
                 {t("economy.colGdpPerCapita")}{sortMark(countrySort === "gdpPerCapita", countryAsc)}
               </button>
             </th>
-            <th class="num">
+            <th class="num" class:col-hidden={countryHiddenColumns.includes("population")}>
               <button class="sort" onclick={() => sortCountries("population")}>
                 {t("economy.colPopulation")}{sortMark(countrySort === "population", countryAsc)}
               </button>
             </th>
-            <th class="num">
+            <th class="num" class:col-hidden={countryHiddenColumns.includes("unemploymentRgo")}>
               <button class="sort" onclick={() => sortCountries("unemploymentRgo")}>
                 {t("economy.colUnemploymentRgo")}{sortMark(
                   countrySort === "unemploymentRgo",
@@ -1152,7 +1262,7 @@
                 )}
               </button>
             </th>
-            <th class="num">
+            <th class="num" class:col-hidden={countryHiddenColumns.includes("unemploymentFactory")}>
               <button class="sort" onclick={() => sortCountries("unemploymentFactory")}>
                 {t("economy.colUnemploymentFactory")}{sortMark(
                   countrySort === "unemploymentFactory",
@@ -1160,17 +1270,17 @@
                 )}
               </button>
             </th>
-            <th class="num">
+            <th class="num" class:col-hidden={countryHiddenColumns.includes("goldIncome")}>
               <button class="sort" onclick={() => sortCountries("goldIncome")}>
                 {t("economy.colGoldPounds")}{sortMark(countrySort === "goldIncome", countryAsc)}
               </button>
             </th>
-            <th class="num">
+            <th class="num" class:col-hidden={countryHiddenColumns.includes("exported")}>
               <button class="sort" onclick={() => sortCountries("exported")}>
                 {t("economy.colExports")}{sortMark(countrySort === "exported", countryAsc)}
               </button>
             </th>
-            <th class="num">
+            <th class="num" class:col-hidden={countryHiddenColumns.includes("imported")}>
               <button class="sort" onclick={() => sortCountries("imported")}>
                 {t("economy.colImports")}{sortMark(countrySort === "imported", countryAsc)}
               </button>
@@ -1183,8 +1293,8 @@
               class:selected={selectedCountry?.tag === c.tag}
               onclick={() => (selectedTag = c.tag)}
             >
-              <td class="num muted">{c.rank}</td>
-              <td>
+              <td class="num muted" class:col-hidden={countryHiddenColumns.includes("rank")}>{c.rank}</td>
+              <td class:col-hidden={countryHiddenColumns.includes("country")}>
                 <span class="tag" title={`${c.name} (${c.tag})`}>
                   <Flag tag={c.tag} />
                   <span>{c.name}</span>
@@ -1207,7 +1317,7 @@
                   </div>
                 {/if}
               </td>
-              <td>
+              <td class:col-hidden={countryHiddenColumns.includes("sphere")}>
                 {#if c.sphereLeader}
                   <span class="tag" title={t("economy.sphereOf", { country: countryLabel(c.sphereLeader) })}>
                     <Flag tag={c.sphereLeader} width={18} />
@@ -1223,16 +1333,16 @@
                   <span class="muted">—</span>
                 {/if}
               </td>
-              <td class="num" title={formatMoney(c.gdp)}>{formatMoney(c.gdp)}</td>
-              <td class="num">{formatPerCapita(c.gdpPerCapita)}</td>
-              <td class="num" title={c.population.toLocaleString(localeTag())}>
+              <td class="num" class:col-hidden={countryHiddenColumns.includes("gdp")} title={formatMoney(c.gdp)}>{formatMoney(c.gdp)}</td>
+              <td class="num" class:col-hidden={countryHiddenColumns.includes("gdpPerCapita")}>{formatPerCapita(c.gdpPerCapita)}</td>
+              <td class="num" class:col-hidden={countryHiddenColumns.includes("population")} title={c.population.toLocaleString(localeTag())}>
                 {formatCompact(c.population)}
               </td>
-              <td class="num">{formatPercent(c.unemploymentRgo)}</td>
-              <td class="num">{formatPercent(c.unemploymentFactory)}</td>
-              <td class="num">{formatCompact(c.goldIncome)}</td>
-              <td class="num">{formatMoney(c.exported)}</td>
-              <td class="num">{formatMoney(c.imported)}</td>
+              <td class="num" class:col-hidden={countryHiddenColumns.includes("unemploymentRgo")}>{formatPercent(c.unemploymentRgo)}</td>
+              <td class="num" class:col-hidden={countryHiddenColumns.includes("unemploymentFactory")}>{formatPercent(c.unemploymentFactory)}</td>
+              <td class="num" class:col-hidden={countryHiddenColumns.includes("goldIncome")}>{formatCompact(c.goldIncome)}</td>
+              <td class="num" class:col-hidden={countryHiddenColumns.includes("exported")}>{formatMoney(c.exported)}</td>
+              <td class="num" class:col-hidden={countryHiddenColumns.includes("imported")}>{formatMoney(c.imported)}</td>
             </tr>
           {:else}
             <tr>
@@ -1485,56 +1595,61 @@
       <span class="muted count">
         {t("economy.countOf", { shown: filteredProducts.length, total: economy.products.length })}
       </span>
+      <ColumnPicker
+        columns={productColumnOptions}
+        hidden={productHiddenColumns}
+        ontoggle={toggleProductColumn}
+      />
     </div>
 
     <div class="table-wrap">
       <table>
         <thead>
           <tr>
-            <th>
+            <th class:col-hidden={productHiddenColumns.includes("product")}>
               <button class="sort" onclick={() => sortProducts("name")}>
                 {t("economy.colProduct")}{sortMark(productSort === "name", productAsc)}
               </button>
             </th>
-            <th>
+            <th class:col-hidden={productHiddenColumns.includes("category")}>
               <button class="sort" onclick={() => sortProducts("category")}>
                 {t("economy.colCategory")}{sortMark(productSort === "category", productAsc)}
               </button>
             </th>
-            <th class="num">
+            <th class="num" class:col-hidden={productHiddenColumns.includes("price")}>
               <button class="sort" onclick={() => sortProducts("price")}>
                 {t("economy.colPricePounds")}{sortMark(productSort === "price", productAsc)}
               </button>
             </th>
-            <th class="num">{t("economy.colBasePounds")}</th>
-            <th class="num">
+            <th class="num" class:col-hidden={productHiddenColumns.includes("basePrice")}>{t("economy.colBasePounds")}</th>
+            <th class="num" class:col-hidden={productHiddenColumns.includes("inflation")}>
               <button class="sort" onclick={() => sortProducts("inflation")}>
                 {t("economy.colInflation")}{sortMark(productSort === "inflation", productAsc)}
               </button>
             </th>
-            <th>{t("economy.colTrend")}</th>
-            <th class="num">
+            <th class:col-hidden={productHiddenColumns.includes("trend")}>{t("economy.colTrend")}</th>
+            <th class="num" class:col-hidden={productHiddenColumns.includes("supply")}>
               <button class="sort" onclick={() => sortProducts("supply")}>
                 {t("economy.colSupply")}{sortMark(productSort === "supply", productAsc)}
               </button>
             </th>
-            <th class="num">
+            <th class="num" class:col-hidden={productHiddenColumns.includes("demand")}>
               <button class="sort" onclick={() => sortProducts("demand")}>
                 {t("economy.colDemand")}{sortMark(productSort === "demand", productAsc)}
               </button>
             </th>
-            <th class="num">{t("economy.colMaxDemand")}</th>
-            <th class="num">
+            <th class="num" class:col-hidden={productHiddenColumns.includes("maxDemand")}>{t("economy.colMaxDemand")}</th>
+            <th class="num" class:col-hidden={productHiddenColumns.includes("consumption")}>
               <button class="sort" onclick={() => sortProducts("consumption")}>
                 {t("economy.colConsumption")}{sortMark(productSort === "consumption", productAsc)}
               </button>
             </th>
-            <th class="num">
+            <th class="num" class:col-hidden={productHiddenColumns.includes("actualSupply")}>
               <button class="sort" onclick={() => sortProducts("actualSupply")}>
                 {t("economy.colActualSupply")}{sortMark(productSort === "actualSupply", productAsc)}
               </button>
             </th>
-            <th class="num">
+            <th class="num" class:col-hidden={productHiddenColumns.includes("overproduced")}>
               <button class="sort" onclick={() => sortProducts("overproduced")}>
                 {t("economy.colOverproduced")}{sortMark(productSort === "overproduced", productAsc)}
               </button>
@@ -1547,7 +1662,7 @@
               class:selected={selectedProductObj?.name === p.name}
               onclick={() => (selectedProduct = p.name)}
             >
-              <td>
+              <td class:col-hidden={productHiddenColumns.includes("product")}>
                 <span class="tag">
                   <ProductIcon name={p.name} color={productColor(p)} />
                   <span>{p.displayName}</span>
@@ -1556,23 +1671,23 @@
                   {/if}
                 </span>
               </td>
-              <td>{categoryLabel(p.category)}</td>
-              <td class="num">{formatPrice(p.price)}</td>
-              <td class="num">{formatPrice(p.basePrice)}</td>
-              <td class="num">{formatPercent(p.inflation)}</td>
-              <td class:up={p.trend === "UP"} class:down={p.trend === "DOWN"}>
+              <td class:col-hidden={productHiddenColumns.includes("category")}>{categoryLabel(p.category)}</td>
+              <td class="num" class:col-hidden={productHiddenColumns.includes("price")}>{formatPrice(p.price)}</td>
+              <td class="num" class:col-hidden={productHiddenColumns.includes("basePrice")}>{formatPrice(p.basePrice)}</td>
+              <td class="num" class:col-hidden={productHiddenColumns.includes("inflation")}>{formatPercent(p.inflation)}</td>
+              <td class:up={p.trend === "UP"} class:down={p.trend === "DOWN"} class:col-hidden={productHiddenColumns.includes("trend")}>
                 {p.trend === "UP"
                   ? t("economy.trend.up")
                   : p.trend === "DOWN"
                     ? t("economy.trend.down")
                     : "—"}
               </td>
-              <td class="num">{formatCompact(p.supply)}</td>
-              <td class="num">{formatCompact(p.demand)}</td>
-              <td class="num">{formatCompact(p.maxDemand)}</td>
-              <td class="num">{formatCompact(p.consumption)}</td>
-              <td class="num">{formatCompact(p.actualSupply)}</td>
-              <td class="num">{formatPercent(p.overproduced)}</td>
+              <td class="num" class:col-hidden={productHiddenColumns.includes("supply")}>{formatCompact(p.supply)}</td>
+              <td class="num" class:col-hidden={productHiddenColumns.includes("demand")}>{formatCompact(p.demand)}</td>
+              <td class="num" class:col-hidden={productHiddenColumns.includes("maxDemand")}>{formatCompact(p.maxDemand)}</td>
+              <td class="num" class:col-hidden={productHiddenColumns.includes("consumption")}>{formatCompact(p.consumption)}</td>
+              <td class="num" class:col-hidden={productHiddenColumns.includes("actualSupply")}>{formatCompact(p.actualSupply)}</td>
+              <td class="num" class:col-hidden={productHiddenColumns.includes("overproduced")}>{formatPercent(p.overproduced)}</td>
             </tr>
           {:else}
             <tr>

@@ -12,6 +12,7 @@ Lightweight, portable desktop application for analysing **Victoria II** saves. W
 - **History and comparison:** stores each analysed save as a snapshot, compares two dates and shows changes by country, product and war.
 - **Free comparator:** dedicated tab to compare two countries on the same date or two dates of the campaign (with the option to use the world on either side). Shows A/B cards, comparison bars, historical trajectory, a metrics table highlighting the better side and the change, world market products, population and society breakdowns, and wars between dates. Exports the comparison to JSON and CSV (metrics, products and society) with labels in the active language and applies history lineages.
 - **Evolution:** timeline by game date with series for the world, the player's country and any country (with search); lets you list the `.v2` files in a folder and choose which saves to analyse, keeping the selection when switching tabs. Includes breakdowns of POP types, cultures/ethnicities and religions.
+- **Per-tab view preferences:** remembers the active tab, visible columns, sorting, filters, ranges, searches and the selection of countries, snapshots and saves. Each tab includes a **Reset view** button to return to the defaults.
 - **Lineages per save:** collapsible panel in Evolution to manually assign at most one country with a different tag per save and represent a country on earlier dates (predecessors of formables or tag changes). The app proposes suggestions with their reason and lets you choose any country present in the save; if the current tag exists in a save, no predecessor can be chosen there. When you assign a predecessor, its tag is automatically applied to all earlier or later saves where it exists and the current tag is missing (without replacing another explicit predecessor or skipping conflicts). Links are stored per snapshot, tags are never merged automatically and each save counts one tag per lineage. They are applied in Evolution, comparisons and exports.
 - **Charts:** line charts by date, bar or pie rankings and filterable tables.
 - **Multi-mod:** loads several mods with configurable priority, detects the save's mod and applies its dependencies.
@@ -37,6 +38,7 @@ Requirements: Windows 10/11 with WebView2 (included by default).
 ## Data and exports
 
 - History is stored in `%APPDATA%\com.vic2companion.app\history` (`index.json` and `snapshots\`). Manual lineages are stored separately in `history\lineages.json` and cleared when their snapshots are deleted.
+- View preferences are stored in the app's local storage (WebView2) with defensive validation; each tab's **Reset view** button restores its defaults.
 - The watcher monitors the saves folder and can notify or automatically reload when a new save appears.
 - CSV exports are spreadsheet-ready (UTF-8 with BOM, CRLF and decimal point).
 - Only the most recent version is kept on the Releases page.

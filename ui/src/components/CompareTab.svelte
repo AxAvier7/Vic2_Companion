@@ -22,6 +22,15 @@
     t,
     type MessageKey,
   } from "../lib/i18n.svelte";
+  import {
+    COMPARE_METRIC_COLUMN_KEYS,
+    COMPARE_PRODUCT_COLUMN_KEYS,
+    COMPARE_SOCIETY_COLUMN_KEYS,
+    persistViewPrefs,
+    prefs,
+    toggleHiddenColumn,
+    type CompareMode,
+  } from "../lib/prefs.svelte";
   import type {
     CompareBreakdownRow,
     CompareCountryOption,
@@ -38,10 +47,12 @@
     SnapshotSummary,
     SnapshotWar,
   } from "../lib/types";
+  import ColumnPicker from "./ColumnPicker.svelte";
   import CompareBars from "./CompareBars.svelte";
   import EvolutionLineChart from "./EvolutionLineChart.svelte";
   import Flag from "./Flag.svelte";
   import ProductIcon from "./ProductIcon.svelte";
+  import ResetViewButton from "./ResetViewButton.svelte";
 
   let {
     refreshKey = 0,
@@ -65,9 +76,9 @@
   let error = $state("");
   let notice = $state("");
 
-  let mode = $state<Mode>("countries");
-  let snapshotAId = $state("");
-  let snapshotBId = $state("");
+  let mode = $state<Mode>(prefs.compare.mode as CompareMode);
+  let snapshotAId = $state(prefs.compare.snapshotAId);
+  let snapshotBId = $state(prefs.compare.snapshotBId);
 
   let optionsA = $state<CompareCountryOption[]>([]);
   let optionsB = $state<CompareCountryOption[]>([]);
@@ -80,10 +91,10 @@
   let requestA = 0;
   let requestB = 0;
 
-  let queryA = $state("");
-  let queryB = $state("");
-  let tagA = $state("");
-  let tagB = $state("");
+  let queryA = $state(prefs.compare.queryA);
+  let queryB = $state(prefs.compare.queryB);
+  let tagA = $state(prefs.compare.tagA);
+  let tagB = $state(prefs.compare.tagB);
 
   let comparison = $state<FreeComparison | null>(null);
   let compareLoading = $state(false);
@@ -96,14 +107,122 @@
   let evoLoading = $state(false);
   let evoError = $state("");
   let evoRequest = 0;
-  let trajectoryKey = $state("gdp");
+  let trajectoryKey = $state(prefs.compare.trajectoryKey);
 
-  let productQuery = $state("");
-  let showAllProducts = $state(false);
-  let societyCategory = $state("popTypes");
-  let showAllSociety = $state(false);
+  let productQuery = $state(prefs.compare.productQuery);
+  let showAllProducts = $state(prefs.compare.showAllProducts);
+  let societyCategory = $state(prefs.compare.societyCategory);
+  let showAllSociety = $state(prefs.compare.showAllSociety);
+  let metricHiddenColumns = $state<string[]>([
+    ...prefs.compare.metricHiddenColumns,
+  ]);
+  let societyHiddenColumns = $state<string[]>([
+    ...prefs.compare.societyHiddenColumns,
+  ]);
+  let productHiddenColumns = $state<string[]>([
+    ...prefs.compare.productHiddenColumns,
+  ]);
 
   let appliedInitialKey = -1;
+
+  const metricColumnOptions = $derived([
+    { key: "metric", label: t("compare.col.metric") },
+    { key: "a", label: t("compare.col.a") },
+    { key: "b", label: t("compare.col.b") },
+    { key: "delta", label: t("compare.col.delta") },
+    { key: "pct", label: t("compare.col.pct") },
+    { key: "better", label: t("compare.col.better") },
+  ]);
+
+  const societyColumnOptions = $derived([
+    { key: "name", label: t("compare.society.col.name") },
+    { key: "a", label: t("compare.col.a") },
+    { key: "b", label: t("compare.col.b") },
+    { key: "delta", label: t("compare.society.col.delta") },
+    { key: "shareA", label: "% A" },
+    { key: "shareB", label: "% B" },
+  ]);
+
+  const productColumnOptions = $derived([
+    { key: "product", label: t("compare.products.col.product") },
+    { key: "category", label: t("compare.products.col.category") },
+    { key: "priceA", label: t("compare.products.col.priceA") },
+    { key: "priceB", label: t("compare.products.col.priceB") },
+    { key: "delta", label: t("compare.products.col.delta") },
+    { key: "pct", label: t("compare.products.col.pct") },
+  ]);
+
+  $effect(() => {
+    prefs.compare.mode = mode;
+    prefs.compare.snapshotAId = snapshotAId;
+    prefs.compare.snapshotBId = snapshotBId;
+    prefs.compare.queryA = queryA;
+    prefs.compare.queryB = queryB;
+    prefs.compare.tagA = tagA;
+    prefs.compare.tagB = tagB;
+    prefs.compare.trajectoryKey = trajectoryKey;
+    prefs.compare.productQuery = productQuery;
+    prefs.compare.showAllProducts = showAllProducts;
+    prefs.compare.societyCategory = societyCategory;
+    prefs.compare.showAllSociety = showAllSociety;
+    prefs.compare.metricHiddenColumns = [...metricHiddenColumns];
+    prefs.compare.societyHiddenColumns = [...societyHiddenColumns];
+    prefs.compare.productHiddenColumns = [...productHiddenColumns];
+    persistViewPrefs();
+  });
+
+  function toggleColumn(
+    target: "metric" | "society" | "product",
+    key: string,
+  ) {
+    if (target === "metric") {
+      metricHiddenColumns = toggleHiddenColumn(
+        metricHiddenColumns,
+        key,
+        COMPARE_METRIC_COLUMN_KEYS,
+      );
+    } else if (target === "society") {
+      societyHiddenColumns = toggleHiddenColumn(
+        societyHiddenColumns,
+        key,
+        COMPARE_SOCIETY_COLUMN_KEYS,
+      );
+    } else {
+      productHiddenColumns = toggleHiddenColumn(
+        productHiddenColumns,
+        key,
+        COMPARE_PRODUCT_COLUMN_KEYS,
+      );
+    }
+  }
+
+  function resetView() {
+    mode = "countries";
+    const newest = items[0]?.id ?? "";
+    snapshotAId = newest;
+    snapshotBId = newest;
+    queryA = "";
+    queryB = "";
+    tagA =
+      optionsLoadedA === newest
+        ? defaultTagFor(newest, optionsA)
+        : "";
+    tagB =
+      optionsLoadedA === newest && tagA
+        ? (optionsA.find((option) => option.tag !== tagA)?.tag ?? "")
+        : "";
+    trajectoryKey = "gdp";
+    productQuery = "";
+    showAllProducts = false;
+    societyCategory = "popTypes";
+    showAllSociety = false;
+    metricHiddenColumns = [];
+    societyHiddenColumns = [];
+    productHiddenColumns = [];
+    compareError = "";
+    notice = "";
+    triggerCompare();
+  }
 
   const exportOptions = $derived.by((): ExportOption[] => [
     {
@@ -430,8 +549,6 @@
     notice = "";
     if (next === "countries") {
       snapshotBId = snapshotAId;
-      queryA = "";
-      queryB = "";
     } else if (items.length > 1 && snapshotAId === snapshotBId) {
       const newest = snapshotBId;
       const other = items.find((s) => s.id !== newest);
@@ -850,7 +967,6 @@
 
   function setSocietyCategory(category: string) {
     societyCategory = category;
-    showAllSociety = false;
   }
 
   interface WarGroup {
@@ -886,6 +1002,7 @@
       <p class="muted small">{t("compare.intro")}</p>
     </div>
     <div class="head-actions">
+      <ResetViewButton onreset={resetView} />
       <button
         class="secondary"
         onclick={() => void loadList()}
@@ -1264,6 +1381,11 @@
       <section class="panel">
         <div class="panel-head">
           <h3>{t("compare.metrics.title")}</h3>
+          <ColumnPicker
+            columns={metricColumnOptions}
+            hidden={metricHiddenColumns}
+            ontoggle={(key) => toggleColumn("metric", key)}
+          />
         </div>
         <p class="muted small">{t("compare.metrics.note")}</p>
         {#each metricGroups as group (group.group)}
@@ -1273,29 +1395,29 @@
               <table>
                 <thead>
                   <tr>
-                    <th>{t("compare.col.metric")}</th>
-                    <th class="num">{t("compare.col.a")}</th>
-                    <th class="num">{t("compare.col.b")}</th>
-                    <th class="num">{t("compare.col.delta")}</th>
-                    <th class="num">{t("compare.col.pct")}</th>
-                    <th>{t("compare.col.better")}</th>
+                    <th class:col-hidden={metricHiddenColumns.includes("metric")}>{t("compare.col.metric")}</th>
+                    <th class="num" class:col-hidden={metricHiddenColumns.includes("a")}>{t("compare.col.a")}</th>
+                    <th class="num" class:col-hidden={metricHiddenColumns.includes("b")}>{t("compare.col.b")}</th>
+                    <th class="num" class:col-hidden={metricHiddenColumns.includes("delta")}>{t("compare.col.delta")}</th>
+                    <th class="num" class:col-hidden={metricHiddenColumns.includes("pct")}>{t("compare.col.pct")}</th>
+                    <th class:col-hidden={metricHiddenColumns.includes("better")}>{t("compare.col.better")}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {#each group.rows as metric (metric.key)}
                     <tr class:better-a={metric.better === "a"} class:better-b={metric.better === "b"}>
-                      <td>{metricLabel(metric.key)}</td>
-                      <td class={`num ${metric.better === "a" ? "best" : ""}`}>
+                      <td class:col-hidden={metricHiddenColumns.includes("metric")}>{metricLabel(metric.key)}</td>
+                      <td class={`num ${metric.better === "a" ? "best" : ""}`} class:col-hidden={metricHiddenColumns.includes("a")}>
                         {formatMetricValue(metric, metric.a)}
                       </td>
-                      <td class={`num ${metric.better === "b" ? "best" : ""}`}>
+                      <td class={`num ${metric.better === "b" ? "best" : ""}`} class:col-hidden={metricHiddenColumns.includes("b")}>
                         {formatMetricValue(metric, metric.b)}
                       </td>
-                      <td class={`num ${metric.better === "b" ? "pos" : metric.better === "a" ? "neg" : "muted"}`}>
+                      <td class={`num ${metric.better === "b" ? "pos" : metric.better === "a" ? "neg" : "muted"}`} class:col-hidden={metricHiddenColumns.includes("delta")}>
                         {formatMetricDelta(metric, metric.delta)}
                       </td>
-                      <td class="num muted">{signedPercent(metric.pct)}</td>
-                      <td>
+                      <td class="num muted" class:col-hidden={metricHiddenColumns.includes("pct")}>{signedPercent(metric.pct)}</td>
+                      <td class:col-hidden={metricHiddenColumns.includes("better")}>
                         <span class={`better-pill ${metric.better}`}>{betterLabel(metric.better)}</span>
                       </td>
                     </tr>
@@ -1310,17 +1432,24 @@
       <section class="panel">
         <div class="panel-head">
           <h3>{t("compare.society.title")}</h3>
-          <div class="mode-switch" role="group" aria-label={t("compare.society.title")}>
-            {#each SOCIETY_TABS as tab (tab.key)}
-              <button
-                type="button"
-                class:active={societyCategory === tab.key}
-                aria-pressed={societyCategory === tab.key}
-                onclick={() => setSocietyCategory(tab.key)}
-              >
-                {t(tab.labelKey)}
-              </button>
-            {/each}
+          <div class="panel-tools">
+            <div class="mode-switch" role="group" aria-label={t("compare.society.title")}>
+              {#each SOCIETY_TABS as tab (tab.key)}
+                <button
+                  type="button"
+                  class:active={societyCategory === tab.key}
+                  aria-pressed={societyCategory === tab.key}
+                  onclick={() => setSocietyCategory(tab.key)}
+                >
+                  {t(tab.labelKey)}
+                </button>
+              {/each}
+            </div>
+            <ColumnPicker
+              columns={societyColumnOptions}
+              hidden={societyHiddenColumns}
+              ontoggle={(key) => toggleColumn("society", key)}
+            />
           </div>
         </div>
         {#if societyRows.length === 0}
@@ -1330,28 +1459,28 @@
             <table>
               <thead>
                 <tr>
-                  <th>{t("compare.society.col.name")}</th>
-                  <th class="num">{t("compare.col.a")}</th>
-                  <th class="num">{t("compare.col.b")}</th>
-                  <th class="num">{t("compare.society.col.delta")}</th>
-                  <th class="num">% A</th>
-                  <th class="num">% B</th>
+                  <th class:col-hidden={societyHiddenColumns.includes("name")}>{t("compare.society.col.name")}</th>
+                  <th class="num" class:col-hidden={societyHiddenColumns.includes("a")}>{t("compare.col.a")}</th>
+                  <th class="num" class:col-hidden={societyHiddenColumns.includes("b")}>{t("compare.col.b")}</th>
+                  <th class="num" class:col-hidden={societyHiddenColumns.includes("delta")}>{t("compare.society.col.delta")}</th>
+                  <th class="num" class:col-hidden={societyHiddenColumns.includes("shareA")}>% A</th>
+                  <th class="num" class:col-hidden={societyHiddenColumns.includes("shareB")}>% B</th>
                 </tr>
               </thead>
               <tbody>
                 {#each shownSocietyRows as row (row.category + "-" + row.key)}
                   <tr>
-                    <td>
+                    <td class:col-hidden={societyHiddenColumns.includes("name")}>
                       <strong>{breakdownName(row)}</strong>
                       <small class="muted"> {row.key}</small>
                     </td>
-                    <td class="num">{formatNumber(row.a)}</td>
-                    <td class="num">{formatNumber(row.b)}</td>
-                    <td class={`num ${row.delta > 0 ? "pos" : row.delta < 0 ? "neg" : "muted"}`}>
+                    <td class="num" class:col-hidden={societyHiddenColumns.includes("a")}>{formatNumber(row.a)}</td>
+                    <td class="num" class:col-hidden={societyHiddenColumns.includes("b")}>{formatNumber(row.b)}</td>
+                    <td class={`num ${row.delta > 0 ? "pos" : row.delta < 0 ? "neg" : "muted"}`} class:col-hidden={societyHiddenColumns.includes("delta")}>
                       {row.delta > 0 ? "+" : row.delta < 0 ? "-" : ""}{formatNumber(Math.abs(row.delta))}
                     </td>
-                    <td class="num">{formatPercent(row.aShare, 1)}</td>
-                    <td class="num">{formatPercent(row.bShare, 1)}</td>
+                    <td class="num" class:col-hidden={societyHiddenColumns.includes("shareA")}>{formatPercent(row.aShare, 1)}</td>
+                    <td class="num" class:col-hidden={societyHiddenColumns.includes("shareB")}>{formatPercent(row.bShare, 1)}</td>
                   </tr>
                 {/each}
               </tbody>
@@ -1370,12 +1499,19 @@
       <section class="panel">
         <div class="panel-head">
           <h3>{t("compare.products.title")}</h3>
-          <input
-            type="search"
-            placeholder={t("compare.products.searchPlaceholder")}
-            bind:value={productQuery}
-            aria-label={t("compare.products.searchAria")}
-          />
+          <div class="panel-tools">
+            <ColumnPicker
+              columns={productColumnOptions}
+              hidden={productHiddenColumns}
+              ontoggle={(key) => toggleColumn("product", key)}
+            />
+            <input
+              type="search"
+              placeholder={t("compare.products.searchPlaceholder")}
+              bind:value={productQuery}
+              aria-label={t("compare.products.searchAria")}
+            />
+          </div>
         </div>
         {#if comparison.sameSnapshot}
           <p class="muted small">{t("compare.products.sameSnapshot")}</p>
@@ -1384,31 +1520,31 @@
           <table>
             <thead>
               <tr>
-                <th>{t("compare.products.col.product")}</th>
-                <th>{t("compare.products.col.category")}</th>
-                <th class="num">{t("compare.products.col.priceA")}</th>
-                <th class="num">{t("compare.products.col.priceB")}</th>
-                <th class="num">{t("compare.products.col.delta")}</th>
-                <th class="num">{t("compare.products.col.pct")}</th>
+                <th class:col-hidden={productHiddenColumns.includes("product")}>{t("compare.products.col.product")}</th>
+                <th class:col-hidden={productHiddenColumns.includes("category")}>{t("compare.products.col.category")}</th>
+                <th class="num" class:col-hidden={productHiddenColumns.includes("priceA")}>{t("compare.products.col.priceA")}</th>
+                <th class="num" class:col-hidden={productHiddenColumns.includes("priceB")}>{t("compare.products.col.priceB")}</th>
+                <th class="num" class:col-hidden={productHiddenColumns.includes("delta")}>{t("compare.products.col.delta")}</th>
+                <th class="num" class:col-hidden={productHiddenColumns.includes("pct")}>{t("compare.products.col.pct")}</th>
               </tr>
             </thead>
             <tbody>
               {#each filteredProducts as product (product.name)}
                 <tr class:changed={Math.abs(product.priceDelta) > 1e-9}>
-                  <td>
+                  <td class:col-hidden={productHiddenColumns.includes("product")}>
                     <span class="tag">
                       <ProductIcon name={product.name} />
                       <span>{product.displayName || product.name}</span>
                       <small class="muted">{product.name}</small>
                     </span>
                   </td>
-                  <td>{categoryLabel(product.category)}</td>
-                  <td class="num">{formatPrice(product.priceA)}</td>
-                  <td class="num">{formatPrice(product.priceB)}</td>
-                  <td class={`num ${product.priceDelta > 0 ? "pos" : product.priceDelta < 0 ? "neg" : "muted"}`}>
+                  <td class:col-hidden={productHiddenColumns.includes("category")}>{categoryLabel(product.category)}</td>
+                  <td class="num" class:col-hidden={productHiddenColumns.includes("priceA")}>{formatPrice(product.priceA)}</td>
+                  <td class="num" class:col-hidden={productHiddenColumns.includes("priceB")}>{formatPrice(product.priceB)}</td>
+                  <td class={`num ${product.priceDelta > 0 ? "pos" : product.priceDelta < 0 ? "neg" : "muted"}`} class:col-hidden={productHiddenColumns.includes("delta")}>
                     {product.priceDelta > 0 ? "+" : product.priceDelta < 0 ? "-" : ""}{formatPrice(Math.abs(product.priceDelta))}
                   </td>
-                  <td class={`num ${product.priceDelta > 0 ? "pos" : product.priceDelta < 0 ? "neg" : "muted"}`}>
+                  <td class={`num ${product.priceDelta > 0 ? "pos" : product.priceDelta < 0 ? "neg" : "muted"}`} class:col-hidden={productHiddenColumns.includes("pct")}>
                     {signedPercent(product.pricePct)}
                   </td>
                 </tr>

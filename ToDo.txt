@@ -59,8 +59,6 @@ P2 - NUEVAS FUNCIONALIDADES UTILES
   cambia el ranking de grandes potencias, cae el PIB o aparece un pais nuevo.
 - [P2] Mejorar el diagnostico de linajes: mostrar por que una sugerencia no
   es aplicable y permitir deshacer asignaciones masivas con confirmacion.
-- [P2] Persistir preferencias de cada pestaña (columnas, orden, filtros,
-  rangos y seleccion de saves) y anadir un boton "restablecer vista".
 
 -------------------------------------------------
 P2 - EXPERIENCIA DE USUARIO (UI/UX)

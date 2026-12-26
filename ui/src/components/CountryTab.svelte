@@ -19,8 +19,10 @@
     warSideOf,
   } from "../lib/format";
   import { localeTag, popTypeLabel, t } from "../lib/i18n.svelte";
+  import { persistViewPrefs, prefs } from "../lib/prefs.svelte";
   import Flag from "./Flag.svelte";
   import ProductIcon from "./ProductIcon.svelte";
+  import ResetViewButton from "./ResetViewButton.svelte";
 
   let {
     context,
@@ -86,8 +88,8 @@
     ownBattles: number;
   }
 
-  let query = $state("");
-  let selected = $state("");
+  let query = $state(prefs.country.query);
+  let selected = $state(prefs.country.selectedTag);
   let appliedPropTag = "";
 
   const economyByTag = $derived(
@@ -151,6 +153,22 @@
       ? player
       : options[0].tag;
   });
+
+  $effect(() => {
+    prefs.country.query = query;
+    prefs.country.selectedTag = selected;
+    persistViewPrefs();
+  });
+
+  function resetView() {
+    query = "";
+    const player = context.metadata.player;
+    const fallback = options.some((option) => option.tag === player)
+      ? player
+      : (options[0]?.tag ?? "");
+    selected = fallback;
+    if (fallback) onSelectTag?.(fallback);
+  }
 
   function matchesQuery(option: CountryOption, q: string): boolean {
     const eco = economyByTag.get(option.tag);
@@ -440,6 +458,9 @@
     <div>
       <h2>{t("country.title")}</h2>
       <p class="muted small">{t("country.intro")}</p>
+    </div>
+    <div class="head-actions">
+      <ResetViewButton onreset={resetView} />
     </div>
   </div>
 

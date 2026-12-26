@@ -178,7 +178,15 @@ watcher solo funcionan en la app Tauri.
      aplican a las series, totales mundiales, desgloses, comparaciones y
      exportaciones (que incluyen tag original y linaje). Al borrar un snapshot
      se eliminan sus vínculos.
-7. **Watcher**
+7. **Preferencias de vista**
+   - La app recuerda por pestaña la pestaña activa, las columnas visibles, el
+     orden, los filtros, los rangos, las búsquedas y la selección de países,
+     snapshots y saves. En las tablas puedes ocultar o mostrar columnas con el
+     botón **Columnas**.
+   - Pulsa **Restablecer vista** en la cabecera de una pestaña para devolver
+     solo esa pestaña a sus valores por defecto (filtros vacíos, orden inicial,
+     todas las columnas visibles y selección por defecto).
+8. **Watcher**
    - En Ajustes pulsa **Iniciar vigilancia** sobre la carpeta de saves.
    - Al guardar la partida, espera a que el `.v2` esté estable y avisa;
      recarga solo si la recarga automática está activada.

@@ -18,6 +18,15 @@
   } from "../lib/export";
   import { formatNumber, prettyId } from "../lib/format";
   import { localeTag, t } from "../lib/i18n.svelte";
+  import {
+    HISTORY_COUNTRY_COLUMN_KEYS,
+    HISTORY_LIST_COLUMN_KEYS,
+    HISTORY_PRODUCT_COLUMN_KEYS,
+    HISTORY_WAR_COLUMN_KEYS,
+    persistViewPrefs,
+    prefs,
+    toggleHiddenColumn,
+  } from "../lib/prefs.svelte";
   import type {
     CountryDelta,
     ExportOption,
@@ -26,8 +35,10 @@
     SnapshotSummary,
     SnapshotWar,
   } from "../lib/types";
+  import ColumnPicker from "./ColumnPicker.svelte";
   import Flag from "./Flag.svelte";
   import ProductIcon from "./ProductIcon.svelte";
+  import ResetViewButton from "./ResetViewButton.svelte";
 
   let {
     refreshKey = 0,
@@ -44,18 +55,131 @@
   let error = $state("");
   let notice = $state("");
   let dir = $state("");
-  let fromId = $state("");
-  let toId = $state("");
+  let fromId = $state(prefs.history.fromId);
+  let toId = $state(prefs.history.toId);
   let comparison = $state<SnapshotComparison | null>(null);
   let compareLoading = $state(false);
   let compareError = $state("");
   let busyId = $state("");
   let cmpBusy = $state("");
-  let countryQuery = $state("");
-  let productQuery = $state("");
-  let showAllCountries = $state(false);
-  let showAllProducts = $state(false);
+  let countryQuery = $state(prefs.history.countryQuery);
+  let productQuery = $state(prefs.history.productQuery);
+  let showAllCountries = $state(prefs.history.showAllCountries);
+  let showAllProducts = $state(prefs.history.showAllProducts);
+  let countryHiddenColumns = $state<string[]>([
+    ...prefs.history.countryHiddenColumns,
+  ]);
+  let productHiddenColumns = $state<string[]>([
+    ...prefs.history.productHiddenColumns,
+  ]);
+  let warHiddenColumns = $state<string[]>([...prefs.history.warHiddenColumns]);
+  let listHiddenColumns = $state<string[]>([...prefs.history.listHiddenColumns]);
   let appliedInitialCountryTag = "";
+
+  const countryColumnOptions = $derived([
+    { key: "country", label: t("history.col.country") },
+    { key: "rank", label: t("history.col.rank") },
+    { key: "currentGdp", label: t("history.col.currentGdp") },
+    { key: "gdpChange", label: t("history.col.gdpChange") },
+    { key: "percentChange", label: t("history.col.percentChange") },
+    { key: "population", label: t("history.col.population") },
+    { key: "gdpPerCapita", label: t("history.col.gdpPerCapita") },
+  ]);
+
+  const productColumnOptions = $derived([
+    { key: "product", label: t("history.col.product") },
+    { key: "price", label: t("history.col.price") },
+    { key: "priceChange", label: t("history.col.priceChange") },
+    { key: "percentChange", label: t("history.col.percentChange") },
+    { key: "currentInflation", label: t("history.col.currentInflation") },
+    { key: "supplyDelta", label: t("history.col.supplyDelta") },
+    { key: "demandDelta", label: t("history.col.demandDelta") },
+    { key: "consumptionDelta", label: t("history.col.consumptionDelta") },
+  ]);
+
+  const warColumnOptions = $derived([
+    { key: "status", label: t("history.col.status") },
+    { key: "war", label: t("history.col.war") },
+    { key: "attacker", label: t("history.col.attacker") },
+    { key: "defender", label: t("history.col.defender") },
+    { key: "startEnd", label: t("history.col.startEnd") },
+    { key: "cb", label: t("history.col.cb") },
+    { key: "battles", label: t("history.col.battles") },
+    { key: "losses", label: t("history.col.losses") },
+  ]);
+
+  const listColumnOptions = $derived([
+    { key: "gameDate", label: t("history.list.gameDate") },
+    { key: "player", label: t("history.list.player") },
+    { key: "saved", label: t("history.list.saved") },
+    { key: "gdp", label: t("history.list.gdp") },
+    { key: "population", label: t("history.list.population") },
+    { key: "wars", label: t("history.list.wars") },
+    { key: "countriesGoods", label: t("history.list.countriesGoods") },
+    { key: "mods", label: t("history.list.mods") },
+    { key: "actions", label: t("history.list.actions") },
+  ]);
+
+  $effect(() => {
+    prefs.history.fromId = fromId;
+    prefs.history.toId = toId;
+    prefs.history.countryQuery = countryQuery;
+    prefs.history.productQuery = productQuery;
+    prefs.history.showAllCountries = showAllCountries;
+    prefs.history.showAllProducts = showAllProducts;
+    prefs.history.countryHiddenColumns = [...countryHiddenColumns];
+    prefs.history.productHiddenColumns = [...productHiddenColumns];
+    prefs.history.warHiddenColumns = [...warHiddenColumns];
+    prefs.history.listHiddenColumns = [...listHiddenColumns];
+    persistViewPrefs();
+  });
+
+  function toggleColumn(
+    target: "country" | "product" | "war" | "list",
+    key: string,
+  ) {
+    if (target === "country") {
+      countryHiddenColumns = toggleHiddenColumn(
+        countryHiddenColumns,
+        key,
+        HISTORY_COUNTRY_COLUMN_KEYS,
+      );
+    } else if (target === "product") {
+      productHiddenColumns = toggleHiddenColumn(
+        productHiddenColumns,
+        key,
+        HISTORY_PRODUCT_COLUMN_KEYS,
+      );
+    } else if (target === "war") {
+      warHiddenColumns = toggleHiddenColumn(
+        warHiddenColumns,
+        key,
+        HISTORY_WAR_COLUMN_KEYS,
+      );
+    } else {
+      listHiddenColumns = toggleHiddenColumn(
+        listHiddenColumns,
+        key,
+        HISTORY_LIST_COLUMN_KEYS,
+      );
+    }
+  }
+
+  function resetView() {
+    const newest = items[0]?.id ?? "";
+    toId = newest;
+    fromId = items.find((s) => s.id !== newest)?.id ?? "";
+    comparison = null;
+    compareError = "";
+    countryQuery = "";
+    productQuery = "";
+    showAllCountries = false;
+    showAllProducts = false;
+    countryHiddenColumns = [];
+    productHiddenColumns = [];
+    warHiddenColumns = [];
+    listHiddenColumns = [];
+  }
 
   // Pre-filter the country comparison when arriving from a country profile.
   $effect(() => {
@@ -341,6 +465,7 @@
       <p class="muted small">{t("history.intro")}</p>
     </div>
     <div class="head-actions">
+      <ResetViewButton onreset={resetView} />
       <button class="secondary" onclick={() => void loadList()} disabled={loading || !desktop}>
         {loading ? t("history.loading") : t("history.refresh")}
       </button>
@@ -529,30 +654,37 @@
       <section class="panel">
         <div class="panel-head">
           <h3>{t("history.countries.title")}</h3>
-          <input
-            type="search"
-            placeholder={t("history.countries.searchPlaceholder")}
-            bind:value={countryQuery}
-            aria-label={t("history.countries.searchAria")}
-          />
+          <div class="panel-tools">
+            <ColumnPicker
+              columns={countryColumnOptions}
+              hidden={countryHiddenColumns}
+              ontoggle={(key) => toggleColumn("country", key)}
+            />
+            <input
+              type="search"
+              placeholder={t("history.countries.searchPlaceholder")}
+              bind:value={countryQuery}
+              aria-label={t("history.countries.searchAria")}
+            />
+          </div>
         </div>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>{t("history.col.country")}</th>
-                <th>{t("history.col.rank")}</th>
-                <th class="num">{t("history.col.currentGdp")}</th>
-                <th class="num">{t("history.col.gdpChange")}</th>
-                <th class="num">{t("history.col.percentChange")}</th>
-                <th class="num">{t("history.col.population")}</th>
-                <th class="num">{t("history.col.gdpPerCapita")}</th>
+                <th class:col-hidden={countryHiddenColumns.includes("country")}>{t("history.col.country")}</th>
+                <th class:col-hidden={countryHiddenColumns.includes("rank")}>{t("history.col.rank")}</th>
+                <th class="num" class:col-hidden={countryHiddenColumns.includes("currentGdp")}>{t("history.col.currentGdp")}</th>
+                <th class="num" class:col-hidden={countryHiddenColumns.includes("gdpChange")}>{t("history.col.gdpChange")}</th>
+                <th class="num" class:col-hidden={countryHiddenColumns.includes("percentChange")}>{t("history.col.percentChange")}</th>
+                <th class="num" class:col-hidden={countryHiddenColumns.includes("population")}>{t("history.col.population")}</th>
+                <th class="num" class:col-hidden={countryHiddenColumns.includes("gdpPerCapita")}>{t("history.col.gdpPerCapita")}</th>
               </tr>
             </thead>
             <tbody>
               {#each filteredCountries as c (c.tag)}
                 <tr>
-                  <td>
+                  <td class:col-hidden={countryHiddenColumns.includes("country")}>
                     <span class="tag" title={c.name}>
                       <Flag tag={c.tag} />
                       <span>{c.name}</span>
@@ -579,22 +711,22 @@
                       {/if}
                     </span>
                   </td>
-                  <td>
+                  <td class:col-hidden={countryHiddenColumns.includes("rank")}>
                     {c.rankFrom ?? "—"} → {c.rankTo ?? "—"}
                     {#if rankMove(c).text}
                       <small class={rankMove(c).cls}>{rankMove(c).text}</small>
                     {/if}
                   </td>
-                  <td class="num" title={`${formatMoney(c.gdpFrom)} → ${formatMoney(c.gdpTo)}`}>
+                  <td class="num" class:col-hidden={countryHiddenColumns.includes("currentGdp")} title={`${formatMoney(c.gdpFrom)} → ${formatMoney(c.gdpTo)}`}>
                     {formatMoney(c.gdpTo)}
                   </td>
-                  <td class={`num ${tone(c.gdpDelta)}`}>{signedMoney(c.gdpDelta)}</td>
-                  <td class={`num ${tone(c.gdpDelta)}`}>{signedPercent(c.gdpPct)}</td>
-                  <td class={`num ${tone(c.populationDelta)}`}>
+                  <td class={`num ${tone(c.gdpDelta)}`} class:col-hidden={countryHiddenColumns.includes("gdpChange")}>{signedMoney(c.gdpDelta)}</td>
+                  <td class={`num ${tone(c.gdpDelta)}`} class:col-hidden={countryHiddenColumns.includes("percentChange")}>{signedPercent(c.gdpPct)}</td>
+                  <td class={`num ${tone(c.populationDelta)}`} class:col-hidden={countryHiddenColumns.includes("population")}>
                     {signedNumber(c.populationDelta)}
                     <small class="muted"> / {formatCompact(c.populationTo)}</small>
                   </td>
-                  <td class={`num ${tone(c.gdpPerCapitaDelta)}`}>
+                  <td class={`num ${tone(c.gdpPerCapitaDelta)}`} class:col-hidden={countryHiddenColumns.includes("gdpPerCapita")}>
                     {formatPerCapita(c.gdpPerCapitaTo)}
                     <small class="muted"> ({signedPerCapita(c.gdpPerCapitaDelta)})</small>
                   </td>
@@ -619,49 +751,56 @@
       <section class="panel">
         <div class="panel-head">
           <h3>{t("history.products.title")}</h3>
-          <input
-            type="search"
-            placeholder={t("history.products.searchPlaceholder")}
-            bind:value={productQuery}
-            aria-label={t("history.products.searchAria")}
-          />
+          <div class="panel-tools">
+            <ColumnPicker
+              columns={productColumnOptions}
+              hidden={productHiddenColumns}
+              ontoggle={(key) => toggleColumn("product", key)}
+            />
+            <input
+              type="search"
+              placeholder={t("history.products.searchPlaceholder")}
+              bind:value={productQuery}
+              aria-label={t("history.products.searchAria")}
+            />
+          </div>
         </div>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>{t("history.col.product")}</th>
-                <th class="num">{t("history.col.price")}</th>
-                <th class="num">{t("history.col.priceChange")}</th>
-                <th class="num">{t("history.col.percentChange")}</th>
-                <th class="num">{t("history.col.currentInflation")}</th>
-                <th class="num">{t("history.col.supplyDelta")}</th>
-                <th class="num">{t("history.col.demandDelta")}</th>
-                <th class="num">{t("history.col.consumptionDelta")}</th>
+                <th class:col-hidden={productHiddenColumns.includes("product")}>{t("history.col.product")}</th>
+                <th class="num" class:col-hidden={productHiddenColumns.includes("price")}>{t("history.col.price")}</th>
+                <th class="num" class:col-hidden={productHiddenColumns.includes("priceChange")}>{t("history.col.priceChange")}</th>
+                <th class="num" class:col-hidden={productHiddenColumns.includes("percentChange")}>{t("history.col.percentChange")}</th>
+                <th class="num" class:col-hidden={productHiddenColumns.includes("currentInflation")}>{t("history.col.currentInflation")}</th>
+                <th class="num" class:col-hidden={productHiddenColumns.includes("supplyDelta")}>{t("history.col.supplyDelta")}</th>
+                <th class="num" class:col-hidden={productHiddenColumns.includes("demandDelta")}>{t("history.col.demandDelta")}</th>
+                <th class="num" class:col-hidden={productHiddenColumns.includes("consumptionDelta")}>{t("history.col.consumptionDelta")}</th>
               </tr>
             </thead>
             <tbody>
               {#each filteredProducts as p (p.name)}
                 <tr>
-                  <td>
+                  <td class:col-hidden={productHiddenColumns.includes("product")}>
                     <span class="tag" title={p.name}>
                       <ProductIcon name={p.name} color="#8a93a3" />
                       <span>{p.displayName}</span>
                       <small class="muted">{categoryLabel(p.category)}</small>
                     </span>
                   </td>
-                  <td class="num" title={`${formatPrice(p.priceFrom)} → ${formatPrice(p.priceTo)}`}>
+                  <td class="num" class:col-hidden={productHiddenColumns.includes("price")} title={`${formatPrice(p.priceFrom)} → ${formatPrice(p.priceTo)}`}>
                     {formatPrice(p.priceFrom)} → {formatPrice(p.priceTo)}
                   </td>
-                  <td class={`num ${tone(p.priceDelta)}`}>{signedPrice(p.priceDelta)}</td>
-                  <td class={`num ${tone(p.priceDelta)}`}>{signedPercent(p.pricePct)}</td>
-                  <td class={`num ${tone(p.inflationDelta)}`}>
+                  <td class={`num ${tone(p.priceDelta)}`} class:col-hidden={productHiddenColumns.includes("priceChange")}>{signedPrice(p.priceDelta)}</td>
+                  <td class={`num ${tone(p.priceDelta)}`} class:col-hidden={productHiddenColumns.includes("percentChange")}>{signedPercent(p.pricePct)}</td>
+                  <td class={`num ${tone(p.inflationDelta)}`} class:col-hidden={productHiddenColumns.includes("currentInflation")}>
                     {formatPercent(p.inflationTo)}
                     <small class="muted"> ({signedPercent(p.inflationDelta)})</small>
                   </td>
-                  <td class={`num ${tone(p.supplyDelta)}`}>{signedNumber(p.supplyDelta)}</td>
-                  <td class={`num ${tone(p.demandDelta)}`}>{signedNumber(p.demandDelta)}</td>
-                  <td class={`num ${tone(p.consumptionDelta)}`}>
+                  <td class={`num ${tone(p.supplyDelta)}`} class:col-hidden={productHiddenColumns.includes("supplyDelta")}>{signedNumber(p.supplyDelta)}</td>
+                  <td class={`num ${tone(p.demandDelta)}`} class:col-hidden={productHiddenColumns.includes("demandDelta")}>{signedNumber(p.demandDelta)}</td>
+                  <td class={`num ${tone(p.consumptionDelta)}`} class:col-hidden={productHiddenColumns.includes("consumptionDelta")}>
                     {signedNumber(p.consumptionDelta)}
                   </td>
                 </tr>
@@ -685,13 +824,20 @@
       <section class="panel">
         <div class="panel-head">
           <h3>{t("history.wars.title")}</h3>
-          <span class="muted small">
-            {t("history.wars.meta", {
-              started: comparison.warsStarted.length,
-              ended: comparison.warsEnded.length,
-              ongoing: comparison.warsOngoing.length,
-            })}
-          </span>
+          <div class="panel-tools">
+            <span class="muted small">
+              {t("history.wars.meta", {
+                started: comparison.warsStarted.length,
+                ended: comparison.warsEnded.length,
+                ongoing: comparison.warsOngoing.length,
+              })}
+            </span>
+            <ColumnPicker
+              columns={warColumnOptions}
+              hidden={warHiddenColumns}
+              ontoggle={(key) => toggleColumn("war", key)}
+            />
+          </div>
         </div>
         {#if warRows.length === 0}
           <p class="muted">{t("history.wars.none")}</p>
@@ -700,44 +846,44 @@
             <table>
               <thead>
                 <tr>
-                  <th>{t("history.col.status")}</th>
-                  <th>{t("history.col.war")}</th>
-                  <th>{t("history.col.attacker")}</th>
-                  <th>{t("history.col.defender")}</th>
-                  <th>{t("history.col.startEnd")}</th>
-                  <th>{t("history.col.cb")}</th>
-                  <th class="num">{t("history.col.battles")}</th>
-                  <th class="num">{t("history.col.losses")}</th>
+                  <th class:col-hidden={warHiddenColumns.includes("status")}>{t("history.col.status")}</th>
+                  <th class:col-hidden={warHiddenColumns.includes("war")}>{t("history.col.war")}</th>
+                  <th class:col-hidden={warHiddenColumns.includes("attacker")}>{t("history.col.attacker")}</th>
+                  <th class:col-hidden={warHiddenColumns.includes("defender")}>{t("history.col.defender")}</th>
+                  <th class:col-hidden={warHiddenColumns.includes("startEnd")}>{t("history.col.startEnd")}</th>
+                  <th class:col-hidden={warHiddenColumns.includes("cb")}>{t("history.col.cb")}</th>
+                  <th class="num" class:col-hidden={warHiddenColumns.includes("battles")}>{t("history.col.battles")}</th>
+                  <th class="num" class:col-hidden={warHiddenColumns.includes("losses")}>{t("history.col.losses")}</th>
                 </tr>
               </thead>
               <tbody>
                 {#each warRows as row (`${row.status}-${row.war.name}-${row.war.startDate}`)}
                   <tr>
-                    <td>
+                    <td class:col-hidden={warHiddenColumns.includes("status")}>
                       <span class={`badge war-${row.tone}`}>{row.status}</span>
                     </td>
-                    <td>{row.war.name}</td>
-                    <td>
+                    <td class:col-hidden={warHiddenColumns.includes("war")}>{row.war.name}</td>
+                    <td class:col-hidden={warHiddenColumns.includes("attacker")}>
                       <span class="tag">
                         <Flag tag={row.war.originalAttacker} />
                         <span>{nameForTag(row.war.originalAttacker)}</span>
                       </span>
                     </td>
-                    <td>
+                    <td class:col-hidden={warHiddenColumns.includes("defender")}>
                       <span class="tag">
                         <Flag tag={row.war.originalDefender} />
                         <span>{nameForTag(row.war.originalDefender)}</span>
                       </span>
                     </td>
-                    <td>
+                    <td class:col-hidden={warHiddenColumns.includes("startEnd")}>
                       {row.war.startDate || "—"}
                       {#if row.war.endDate}
                         <small class="muted"> → {row.war.endDate}</small>
                       {/if}
                     </td>
-                    <td>{prettyId(row.war.casusBelli)}</td>
-                    <td class="num">{formatNumber(row.war.battles)}</td>
-                    <td class="num">{formatNumber(row.war.losses)}</td>
+                    <td class:col-hidden={warHiddenColumns.includes("cb")}>{prettyId(row.war.casusBelli)}</td>
+                    <td class="num" class:col-hidden={warHiddenColumns.includes("battles")}>{formatNumber(row.war.battles)}</td>
+                    <td class="num" class:col-hidden={warHiddenColumns.includes("losses")}>{formatNumber(row.war.losses)}</td>
                   </tr>
                 {/each}
               </tbody>
@@ -754,58 +900,66 @@
       </div>
     {:else}
       <section class="panel">
+        <div class="panel-head">
+          <h3>{t("history.list.title")}</h3>
+          <ColumnPicker
+            columns={listColumnOptions}
+            hidden={listHiddenColumns}
+            ontoggle={(key) => toggleColumn("list", key)}
+          />
+        </div>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>{t("history.list.gameDate")}</th>
-                <th>{t("history.list.player")}</th>
-                <th>{t("history.list.saved")}</th>
-                <th class="num">{t("history.list.gdp")}</th>
-                <th class="num">{t("history.list.population")}</th>
-                <th>{t("history.list.wars")}</th>
-                <th class="num">{t("history.list.countriesGoods")}</th>
-                <th>{t("history.list.mods")}</th>
-                <th>{t("history.list.actions")}</th>
+                <th class:col-hidden={listHiddenColumns.includes("gameDate")}>{t("history.list.gameDate")}</th>
+                <th class:col-hidden={listHiddenColumns.includes("player")}>{t("history.list.player")}</th>
+                <th class:col-hidden={listHiddenColumns.includes("saved")}>{t("history.list.saved")}</th>
+                <th class="num" class:col-hidden={listHiddenColumns.includes("gdp")}>{t("history.list.gdp")}</th>
+                <th class="num" class:col-hidden={listHiddenColumns.includes("population")}>{t("history.list.population")}</th>
+                <th class:col-hidden={listHiddenColumns.includes("wars")}>{t("history.list.wars")}</th>
+                <th class="num" class:col-hidden={listHiddenColumns.includes("countriesGoods")}>{t("history.list.countriesGoods")}</th>
+                <th class:col-hidden={listHiddenColumns.includes("mods")}>{t("history.list.mods")}</th>
+                <th class:col-hidden={listHiddenColumns.includes("actions")}>{t("history.list.actions")}</th>
               </tr>
             </thead>
             <tbody>
               {#each items as s (s.id)}
                 <tr class:selected={s.id === toId || s.id === fromId}>
-                  <td>
+                  <td class:col-hidden={listHiddenColumns.includes("gameDate")}>
                     <strong>{s.gameDate || "—"}</strong>
                     <br />
                     <small class="muted">
                       {t("history.list.start", { date: s.startDate || "—" })}
                     </small>
                   </td>
-                  <td>
+                  <td class:col-hidden={listHiddenColumns.includes("player")}>
                     <span class="tag" title={s.playerName || s.player}>
                       <Flag tag={s.player} />
                       <span>{s.playerName || s.player}</span>
                       <small class="muted">{s.player}</small>
                     </span>
                   </td>
-                  <td>
+                  <td class:col-hidden={listHiddenColumns.includes("saved")}>
                     {formatSaved(s.savedAtMs)}
                     <br />
                     <small class="muted" title={s.sourcePath}>{baseName(s.sourcePath)}</small>
                   </td>
-                  <td class="num">
+                  <td class="num" class:col-hidden={listHiddenColumns.includes("gdp")}>
                     {#if s.hasEconomy}
                       {formatMoney(s.totalGdp)}
                     {:else}
                       <span class="muted">{t("history.list.noEconomy")}</span>
                     {/if}
                   </td>
-                  <td class="num">
+                  <td class="num" class:col-hidden={listHiddenColumns.includes("population")}>
                     {#if s.hasEconomy}
                       {formatCompact(s.totalPopulation)}
                     {:else}
                       <span class="muted">—</span>
                     {/if}
                   </td>
-                  <td>
+                  <td class:col-hidden={listHiddenColumns.includes("wars")}>
                     {t("history.list.activeWars", { active: s.activeWars })}
                     <small class="muted">/ {s.wars}</small>
                     <br />
@@ -816,11 +970,11 @@
                       })}
                     </small>
                   </td>
-                  <td class="num">
+                  <td class="num" class:col-hidden={listHiddenColumns.includes("countriesGoods")}>
                     {s.countries}
                     <small class="muted"> / {s.products}</small>
                   </td>
-                  <td>
+                  <td class:col-hidden={listHiddenColumns.includes("mods")}>
                     {#if s.mods.length > 0}
                       {s.mods.join(", ")}
                     {:else if s.saveMod}
@@ -829,7 +983,7 @@
                       <span class="muted">{t("history.list.base")}</span>
                     {/if}
                   </td>
-                  <td>
+                  <td class:col-hidden={listHiddenColumns.includes("actions")}>
                     <div class="row-actions">
                       <button
                         class="secondary"

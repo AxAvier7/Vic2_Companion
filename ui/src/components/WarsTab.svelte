@@ -1,10 +1,19 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import type { ExportOption } from "../lib/types";
   import type { Battle, BattleSide, War, WarContext, WarGoal } from "../lib/types";
   import { countryName, formatNumber, prettyId, warLosses, warSideOf } from "../lib/format";
   import { localeTag, t } from "../lib/i18n.svelte";
+  import {
+    persistViewPrefs,
+    prefs,
+    toggleHiddenColumn,
+    WAR_COLUMN_KEYS,
+  } from "../lib/prefs.svelte";
+  import ColumnPicker from "./ColumnPicker.svelte";
   import ExportMenu from "./ExportMenu.svelte";
   import Flag from "./Flag.svelte";
+  import ResetViewButton from "./ResetViewButton.svelte";
 
   let {
     context,
@@ -21,18 +30,69 @@
     { kind: "countries-csv", label: t("wars.exportCountriesCsv"), ext: "csv", filter: "CSV" },
   ]);
 
-  let query = $state("");
-  let status = $state<"all" | "active" | "past">("all");
-  let sortBy = $state<"date_desc" | "date_asc" | "losses" | "battles" | "name">("date_desc");
-  let selectedWar: War | null = $state(null);
-  let selectedBattle: Battle | null = $state(null);
+  let query = $state(prefs.wars.query);
+  let status = $state<"all" | "active" | "past">(prefs.wars.status);
+  let sortBy = $state<"date_desc" | "date_asc" | "losses" | "battles" | "name">(
+    prefs.wars.sortBy,
+  );
+  let selectedWarKey = $state(prefs.wars.selectedWarKey);
+  let selectedBattle = $state<Battle | null>(null);
+  let hiddenColumns = $state<string[]>([...prefs.wars.hiddenColumns]);
 
-  // Reset selection when another save game is loaded.
+  const columnOptions = $derived([
+    { key: "war", label: t("wars.colWar") },
+    { key: "attacker", label: t("wars.attacker") },
+    { key: "defender", label: t("wars.defender") },
+    { key: "cb", label: t("wars.colCb") },
+    { key: "start", label: t("wars.colStart") },
+    { key: "end", label: t("wars.colEnd") },
+    { key: "battles", label: t("wars.colBattles") },
+    { key: "losses", label: t("wars.colLosses") },
+  ]);
+
+  function warKey(war: War): string {
+    return [
+      war.name,
+      war.start_date || "",
+      war.original_attacker,
+      war.original_defender,
+    ].join("|");
+  }
+
+  const selectedWar = $derived(
+    selectedWarKey
+      ? (context.wars.find((war) => warKey(war) === selectedWarKey) ?? null)
+      : null,
+  );
+
   $effect(() => {
     void context;
-    selectedWar = null;
-    selectedBattle = null;
+    untrack(() => {
+      selectedBattle = null;
+    });
   });
+
+  $effect(() => {
+    prefs.wars.query = query;
+    prefs.wars.status = status;
+    prefs.wars.sortBy = sortBy;
+    prefs.wars.selectedWarKey = selectedWarKey;
+    prefs.wars.hiddenColumns = [...hiddenColumns];
+    persistViewPrefs();
+  });
+
+  function toggleColumn(key: string) {
+    hiddenColumns = toggleHiddenColumn(hiddenColumns, key, WAR_COLUMN_KEYS);
+  }
+
+  function resetView() {
+    query = "";
+    status = "all";
+    sortBy = "date_desc";
+    selectedWarKey = "";
+    selectedBattle = null;
+    hiddenColumns = [];
+  }
 
   function totalLosses(war: War): number {
     return war.battles.reduce((n, b) => n + b.total_losses, 0);
@@ -71,7 +131,7 @@
   });
 
   function selectWar(war: War) {
-    selectedWar = war;
+    selectedWarKey = warKey(war);
     selectedBattle = null;
   }
 
@@ -150,6 +210,8 @@
     <span class="muted count">
       {t("wars.count", { shown: filtered.length, total: context.wars.length })}
     </span>
+    <ColumnPicker columns={columnOptions} hidden={hiddenColumns} ontoggle={toggleColumn} />
+    <ResetViewButton onreset={resetView} />
     <ExportMenu prefix="vic2-guerras" gameDate={context.metadata.date} options={exportOptions} />
   </div>
 
@@ -157,26 +219,26 @@
     <table>
       <thead>
         <tr>
-          <th>{t("wars.colWar")}</th>
-          <th>{t("wars.attacker")}</th>
-          <th>{t("wars.defender")}</th>
-          <th>{t("wars.colCb")}</th>
-          <th>{t("wars.colStart")}</th>
-          <th>{t("wars.colEnd")}</th>
-          <th class="num">{t("wars.colBattles")}</th>
-          <th class="num">{t("wars.colLosses")}</th>
+          <th class:col-hidden={hiddenColumns.includes("war")}>{t("wars.colWar")}</th>
+          <th class:col-hidden={hiddenColumns.includes("attacker")}>{t("wars.attacker")}</th>
+          <th class:col-hidden={hiddenColumns.includes("defender")}>{t("wars.defender")}</th>
+          <th class:col-hidden={hiddenColumns.includes("cb")}>{t("wars.colCb")}</th>
+          <th class:col-hidden={hiddenColumns.includes("start")}>{t("wars.colStart")}</th>
+          <th class:col-hidden={hiddenColumns.includes("end")}>{t("wars.colEnd")}</th>
+          <th class="num" class:col-hidden={hiddenColumns.includes("battles")}>{t("wars.colBattles")}</th>
+          <th class="num" class:col-hidden={hiddenColumns.includes("losses")}>{t("wars.colLosses")}</th>
         </tr>
       </thead>
       <tbody>
         {#each filtered as war}
           <tr class:selected={selectedWar === war} onclick={() => selectWar(war)}>
-            <td>
+            <td class:col-hidden={hiddenColumns.includes("war")}>
               <span class="badge" class:active={war.active}>
                 {war.active ? t("wars.active") : t("wars.past")}
               </span>
               {war.name}
             </td>
-            <td>
+            <td class:col-hidden={hiddenColumns.includes("attacker")}>
               <span class="tag" title={war.original_attacker}>
                 <Flag tag={war.original_attacker} />
                 {#if onOpenCountry}
@@ -191,7 +253,7 @@
                 {/if}
               </span>
             </td>
-            <td>
+            <td class:col-hidden={hiddenColumns.includes("defender")}>
               <span class="tag" title={war.original_defender}>
                 <Flag tag={war.original_defender} />
                 {#if onOpenCountry}
@@ -206,11 +268,11 @@
                 {/if}
               </span>
             </td>
-            <td title={war.casus_belli}>{prettyId(war.casus_belli)}</td>
-            <td>{war.start_date || "—"}</td>
-            <td>{war.end_date || "—"}</td>
-            <td class="num">{war.battles.length}</td>
-            <td class="num">{formatNumber(totalLosses(war))}</td>
+            <td class:col-hidden={hiddenColumns.includes("cb")} title={war.casus_belli}>{prettyId(war.casus_belli)}</td>
+            <td class:col-hidden={hiddenColumns.includes("start")}>{war.start_date || "-"}</td>
+            <td class:col-hidden={hiddenColumns.includes("end")}>{war.end_date || "-"}</td>
+            <td class="num" class:col-hidden={hiddenColumns.includes("battles")}>{war.battles.length}</td>
+            <td class="num" class:col-hidden={hiddenColumns.includes("losses")}>{formatNumber(totalLosses(war))}</td>
           </tr>
         {:else}
           <tr>

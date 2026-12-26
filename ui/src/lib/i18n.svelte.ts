@@ -511,6 +511,7 @@ const es = {
   "history.empty.title": "Aún no hay snapshots",
   "history.empty.body":
     "Carga un save para analizar sus guerras y economía. Si la opción está activada en Ajustes, el resultado se guardará aquí automáticamente y podrás compararlo con otros saves o fechas.",
+  "history.list.title": "Snapshots guardados",
   "history.list.gameDate": "Fecha de juego",
   "history.list.player": "Jugador",
   "history.list.saved": "Guardado",
@@ -1049,6 +1050,13 @@ const es = {
   "compare.wars.ongoing": "En curso",
   "compare.wars.none": "Sin cambios en guerras entre estas fechas.",
 
+  // Preferencias de vista
+  "prefs.resetView": "Restablecer vista",
+  "prefs.resetViewTitle":
+    "Restablecer filtros, orden, columnas y selecciones de esta pestaña",
+  "prefs.columns": "Columnas",
+  "prefs.columnsHint": "Elige las columnas visibles",
+
   // Formateadores regionales
   "format.money": "{value} £",
   "format.percent": "{value} %",
@@ -1567,6 +1575,7 @@ const en: Record<MessageKey, string> = {
   "history.empty.title": "No snapshots yet",
   "history.empty.body":
     "Load a save to analyse its wars and economy. If the option is enabled in Settings, the result will be stored here automatically and you can compare it with other saves or dates.",
+  "history.list.title": "Saved snapshots",
   "history.list.gameDate": "Game date",
   "history.list.player": "Player",
   "history.list.saved": "Saved",
@@ -2095,6 +2104,13 @@ const en: Record<MessageKey, string> = {
   "compare.wars.ended": "Ended",
   "compare.wars.ongoing": "Ongoing",
   "compare.wars.none": "No war changes between these dates.",
+
+  // View preferences
+  "prefs.resetView": "Reset view",
+  "prefs.resetViewTitle":
+    "Reset filters, sorting, columns and selections for this tab",
+  "prefs.columns": "Columns",
+  "prefs.columnsHint": "Choose visible columns",
 
   // Regional formatters
   "format.money": "£{value}",

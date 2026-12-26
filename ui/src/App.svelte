@@ -11,6 +11,7 @@
   import { invoke, isTauri } from "./lib/brief";
   import { resetFlagCache } from "./lib/flags.svelte";
   import { t } from "./lib/i18n.svelte";
+  import { persistViewPrefs, prefs } from "./lib/prefs.svelte";
   import { resetProductIconCache } from "./lib/productIcons.svelte";
   import { persistSettings, settings } from "./lib/settings.svelte";
   import { noteWatcherEvent, refreshWatcher, startWatcher } from "./lib/watcher.svelte";
@@ -37,7 +38,7 @@
   const MAX_TAB_HISTORY = 50;
   const LAST_SAVE_KEY = "vic2-companion.lastSave";
 
-  let tab: Tab = $state("overview");
+  let tab: Tab = $state(prefs.app.tab);
   let evolutionVisited = $state(false);
   let compareVisited = $state(false);
   let tabHistory: Tab[] = [];
@@ -48,6 +49,11 @@
   $effect(() => {
     if (tab === "evolution") evolutionVisited = true;
     if (tab === "compare") compareVisited = true;
+  });
+
+  $effect(() => {
+    prefs.app.tab = tab;
+    persistViewPrefs();
   });
 
   function selectTab(next: Tab) {

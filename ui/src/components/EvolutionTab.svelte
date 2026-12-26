@@ -17,6 +17,11 @@
   } from "../lib/export";
   import { formatNumber } from "../lib/format";
   import { localeTag, popTypeLabel, t } from "../lib/i18n.svelte";
+  import {
+    persistViewPrefs,
+    prefs,
+    type RankMode,
+  } from "../lib/prefs.svelte";
   import { settings } from "../lib/settings.svelte";
   import type {
     BreakdownSeries,
@@ -38,6 +43,7 @@
   import EcoBarChart from "./EcoBarChart.svelte";
   import Flag from "./Flag.svelte";
   import PieChart from "./PieChart.svelte";
+  import ResetViewButton from "./ResetViewButton.svelte";
 
   let {
     refreshKey = 0,
@@ -130,7 +136,7 @@
   let notice = $state("");
   let evolutionRequest = 0;
 
-  let selectedTag = $state("");
+  let selectedTag = $state(prefs.evolution.selectedTag);
   let appliedInitialTag = "";
   let appliedInitialTagKey = -1;
   let breakdown = $state<BreakdownSeries | null>(null);
@@ -144,18 +150,20 @@
   let lineageRequest = 0;
   let lineageBusy = $state("");
   let lineageNotice = $state("");
-  let lineageOpen = $state(false);
+  let lineageOpen = $state(prefs.evolution.lineageOpen);
   let lineagePickOpen = $state<Record<string, boolean>>({});
   let lineagePickQuery = $state<Record<string, string>>({});
   let lineagePickTag = $state<Record<string, string>>({});
 
-  let scanFolder = $state("");
+  let scanFolder = $state(prefs.evolution.scanFolder);
   let scanning = $state(false);
   let listing = $state(false);
   let scanError = $state("");
   let folderListing = $state<FolderSaveListing | null>(null);
-  let selectedPaths = $state<Record<string, boolean>>({});
-  let saveQuery = $state("");
+  let selectedPaths = $state<Record<string, boolean>>({
+    ...prefs.evolution.selectedPaths,
+  });
+  let saveQuery = $state(prefs.evolution.saveQuery);
   let scanReport = $state<FolderScanReport | null>(null);
   let scanLive = $state<FolderSaveOutcome[]>([]);
 
@@ -172,7 +180,9 @@
   let candidateDrag: CandidateDragState | null = null;
   let suppressCandidateClick = false;
 
-  let rankModes = $state<Record<string, "bars" | "pie">>({});
+  let rankModes = $state<Record<string, RankMode>>({
+    ...prefs.evolution.rankModes,
+  });
   let rankCharts = $state<Record<string, ChartHandle | null>>({});
   let rankPngBusy = $state("");
   let rankPngMsg = $state("");
@@ -216,7 +226,7 @@
   );
   const lineageAnchor = $derived(selectedTag || playerTag || "");
   const activeLineageAnchor = $derived(lineage?.anchorTag ?? lineageAnchor);
-  let countryQuery = $state("");
+  let countryQuery = $state(prefs.evolution.countryQuery);
   const filteredCountries = $derived.by(() => {
     const all = ctx?.countries ?? [];
     const q = countryQuery.trim().toLowerCase();
@@ -726,6 +736,33 @@
     rankModes = { ...rankModes, [key]: mode };
   }
 
+  function resetView() {
+    selectedTag = "";
+    countryQuery = "";
+    scanFolder = settings.watchFolder || "";
+    saveQuery = "";
+    selectedPaths = {};
+    candidateAnchorPath = "";
+    candidateDrag = null;
+    lineageOpen = false;
+    rankModes = {};
+  }
+
+  $effect(() => {
+    prefs.evolution.selectedTag = selectedTag;
+    prefs.evolution.countryQuery = countryQuery;
+    prefs.evolution.scanFolder = scanFolder;
+    prefs.evolution.saveQuery = saveQuery;
+    const selected: Record<string, boolean> = {};
+    for (const [path, enabled] of Object.entries(selectedPaths)) {
+      if (enabled) selected[path] = true;
+    }
+    prefs.evolution.selectedPaths = selected;
+    prefs.evolution.lineageOpen = lineageOpen;
+    prefs.evolution.rankModes = { ...rankModes };
+    persistViewPrefs();
+  });
+
   function rankPieItems(
     metric: RankMetric,
     rows: RankRow[],
@@ -1228,11 +1265,17 @@
       });
       folderListing = result;
       scanFolder = result.folder || folder;
-      selectedPaths = {};
+      const available = new Set(
+        result.saves.filter((c) => !c.error).map((c) => c.path),
+      );
+      const nextSelection: Record<string, boolean> = {};
+      for (const [path, enabled] of Object.entries(selectedPaths)) {
+        if (enabled && available.has(path)) nextSelection[path] = true;
+      }
+      selectedPaths = nextSelection;
       candidateAnchorPath = "";
       candidateDrag = null;
       suppressCandidateClick = false;
-      saveQuery = "";
     } catch (e) {
       folderListing = null;
       selectedPaths = {};
@@ -1438,6 +1481,7 @@
       <p class="muted small">{t("evolution.intro")}</p>
     </div>
     <div class="head-actions">
+      <ResetViewButton onreset={resetView} />
       <button
         class="secondary"
         onclick={() => void loadEvolution()}
