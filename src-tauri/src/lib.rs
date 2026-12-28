@@ -10,7 +10,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 use vic2_core::{
-    analyze_economy_with, analyze_wars_with, build_evolution_with_lineages,
+    analyze_economy_with, analyze_map_cached, analyze_wars_with, build_evolution_with_lineages,
     compare_country_options, compare_free_sides, compare_snapshots_with_lineages,
     evolution_country_breakdown_with_lineages, export_analysis_localized, export_comparison,
     export_evolution_with_lineages, export_free_comparison, export_snapshot_json,
@@ -18,8 +18,9 @@ use vic2_core::{
     scan_folder_saves_with_localized, scan_save_files_with_localized, unix_ms_now, world_breakdown,
     BreakdownSeries, CompareCountryOption, EvolutionContext, EvolutionExportKind, ExportKind,
     FlagProvider, FolderSaveListing, FolderScanReport, FreeCompareExportKind, FreeComparison,
-    GameConfig, HistoryExportKind, HistoryStore, LineageStore, LineageView, ProductIconProvider,
-    RecordOutcome, Snapshot, SnapshotComparison, SnapshotSummary, WarContext,
+    GameConfig, HistoryExportKind, HistoryStore, LineageStore, LineageView, MapCache, MapCountry,
+    MapError, MapProvince, MapStats, ProductIconProvider, RecordOutcome, SaveMetadata, Snapshot,
+    SnapshotComparison, SnapshotSummary, WarContext,
 };
 
 fn wants_english(locale: Option<&str>) -> bool {
@@ -101,12 +102,25 @@ impl WatcherRuntime {
     }
 }
 
+/// Cached decoded map raster for the active mods plus the raster of the last
+/// successful `load_map` call. `token` protects against fetching a raster that
+/// belongs to a different save than the metadata the UI is showing.
+#[derive(Default)]
+struct MapState {
+    cache: MapCache,
+    token: u64,
+    width: u32,
+    height: u32,
+    raster: Vec<u16>,
+}
+
 #[derive(Default)]
 struct AppState {
     flags: Mutex<FlagState>,
     icons: Mutex<IconState>,
     request_seq: AtomicU64,
     analysis: Mutex<AnalysisCache>,
+    map: Arc<Mutex<MapState>>,
     watcher: Mutex<Option<WatcherRuntime>>,
     /// Serialises history mutations (record/upgrade/delete/export reads) so
     /// the index cannot lose an update when two commands overlap. Shared via
@@ -301,6 +315,236 @@ async fn load_economy(
         started.elapsed().as_secs_f64() * 1000.0
     );
     Ok(context)
+}
+
+// ---------------------------------------------------------------------------
+// Political world map
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MapMetadataResponse {
+    metadata: SaveMetadata,
+    width: u32,
+    height: u32,
+    provinces: Vec<MapProvince>,
+    countries: Vec<MapCountry>,
+    mods: Vec<String>,
+    save_mod: Option<String>,
+    warnings: Vec<String>,
+    raster_token: u64,
+    raster_bytes: usize,
+}
+
+fn map_error_message(english: bool, error: &MapError) -> String {
+    match error {
+        MapError::MissingGameDir => localize(
+            english,
+            "No se encontró la carpeta de Victoria II. Configúrala en Ajustes para ver el mapa.",
+            "The Victoria II game folder was not found. Set it in Settings to display the map.",
+        ),
+        MapError::MissingProvincesBmp => localize(
+            english,
+            "No se encontró map/provinces.bmp en el juego ni en los mods activos.",
+            "map/provinces.bmp was not found in the game or the active mods.",
+        ),
+        MapError::MissingDefinitionCsv => localize(
+            english,
+            "No se encontró map/definition.csv en el juego ni en los mods activos.",
+            "map/definition.csv was not found in the game or the active mods.",
+        ),
+        MapError::InvalidBmp(detail) => localize(
+            english,
+            format!("provinces.bmp no es válido: {detail}"),
+            format!("provinces.bmp is not valid: {detail}"),
+        ),
+        MapError::InvalidDefinitionCsv(detail) => localize(
+            english,
+            format!("definition.csv no es válido: {detail}"),
+            format!("definition.csv is not valid: {detail}"),
+        ),
+        MapError::Save(error) => localize(
+            english,
+            format!("No se pudo leer el save: {error}"),
+            format!("Could not read the savegame: {error}"),
+        ),
+        MapError::Io(error) => localize(
+            english,
+            format!("No se pudo leer el mapa: {error}"),
+            format!("Could not read the map: {error}"),
+        ),
+    }
+}
+
+fn map_warnings(english: bool, stats: &MapStats) -> Vec<String> {
+    let mut warnings = Vec::new();
+    if stats.no_owned_provinces {
+        warnings.push(localize(
+            english,
+            "El save no contiene provincias con dueño; puede estar vacío o ser de otro juego.",
+            "The save has no owned provinces; it may be empty or from another game.",
+        ));
+    }
+    if stats.owned_provinces_not_on_map > 0 {
+        warnings.push(localize(
+            english,
+            format!(
+                "{} provincias con dueño del save no aparecen en provinces.bmp (revisa el mod activo).",
+                stats.owned_provinces_not_on_map
+            ),
+            format!(
+                "{} owned provinces from the save do not appear in provinces.bmp (check the active mod).",
+                stats.owned_provinces_not_on_map
+            ),
+        ));
+    }
+    if stats.provinces_not_in_definition > 0 {
+        warnings.push(localize(
+            english,
+            format!(
+                "{} provincias del save no están en definition.csv.",
+                stats.provinces_not_in_definition
+            ),
+            format!(
+                "{} provinces from the save are missing from definition.csv.",
+                stats.provinces_not_in_definition
+            ),
+        ));
+    }
+    if stats.missing_country_colors > 0 {
+        warnings.push(localize(
+            english,
+            format!(
+                "{} países no tienen color definido; se usa un color generado.",
+                stats.missing_country_colors
+            ),
+            format!(
+                "{} countries have no defined colour; a generated colour is used.",
+                stats.missing_country_colors
+            ),
+        ));
+    }
+    warnings
+}
+
+/// Reads the map of the installed game/mods and the province ownership of a
+/// save. The raster itself is not serialised as JSON: the UI fetches it as a
+/// compact `Uint16` binary buffer through `load_map_raster` using the returned
+/// token.
+#[tauri::command]
+async fn load_map(
+    path: String,
+    config: Option<GameConfig>,
+    locale: Option<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<MapMetadataResponse, String> {
+    let english = wants_english(locale.as_deref());
+    let seq = state.next_request_seq();
+    let started = Instant::now();
+    let config = config.unwrap_or_default();
+    let map_state = Arc::clone(&state.map);
+    let task_path = path.clone();
+    let (response, raster_bytes) = tauri::async_runtime::spawn_blocking(move || {
+        let mut cache = {
+            let mut guard = map_state.lock().map_err(|_| {
+                localize(
+                    english,
+                    "El estado del mapa está bloqueado.",
+                    "The map state is locked.",
+                )
+            })?;
+            std::mem::take(&mut guard.cache)
+        };
+        let result = analyze_map_cached(&mut cache, Path::new(&task_path), &config);
+        let mut guard = map_state.lock().map_err(|_| {
+            localize(
+                english,
+                "El estado del mapa está bloqueado.",
+                "The map state is locked.",
+            )
+        })?;
+        guard.cache = cache;
+        let data = result.map_err(|e| map_error_message(english, &e))?;
+        let warnings = map_warnings(english, &data.stats);
+        let width = data.width;
+        let height = data.height;
+        let raster_bytes = data.raster.len() * 2;
+        if seq >= guard.token {
+            guard.token = seq;
+            guard.width = width;
+            guard.height = height;
+            guard.raster = data.raster;
+        }
+        Ok::<_, String>((
+            MapMetadataResponse {
+                metadata: data.metadata,
+                width,
+                height,
+                provinces: data.provinces,
+                countries: data.countries,
+                mods: data.mods,
+                save_mod: data.save_mod,
+                warnings,
+                raster_token: seq,
+                raster_bytes,
+            },
+            raster_bytes,
+        ))
+    })
+    .await
+    .map_err(|e| {
+        localize(
+            english,
+            format!("La carga del mapa falló: {e}"),
+            format!("The map load failed: {e}"),
+        )
+    })??;
+    eprintln!(
+        "Map: {}x{} ({} bytes) in {:.1} ms",
+        response.width,
+        response.height,
+        raster_bytes,
+        started.elapsed().as_secs_f64() * 1000.0
+    );
+    Ok(response)
+}
+
+/// Returns the raster of the map loaded by `load_map` as a raw little-endian
+/// `Uint16` buffer (`width * height` entries; `0` = water/unmapped).
+#[tauri::command]
+fn load_map_raster(
+    token: u64,
+    locale: Option<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<tauri::ipc::Response, String> {
+    let english = wants_english(locale.as_deref());
+    let guard = state.map.lock().map_err(|_| {
+        localize(
+            english,
+            "El estado del mapa está bloqueado.",
+            "The map state is locked.",
+        )
+    })?;
+    if guard.token == 0 || guard.token != token {
+        return Err(localize(
+            english,
+            "El mapa cambió antes de poder cargar la imagen. Vuelve a intentarlo.",
+            "The map changed before the image could be loaded. Please try again.",
+        ));
+    }
+    let expected = guard.width as usize * guard.height as usize;
+    if guard.raster.len() != expected {
+        return Err(localize(
+            english,
+            "El mapa no está disponible.",
+            "The map is not available.",
+        ));
+    }
+    let mut bytes = Vec::with_capacity(expected * 2);
+    for id in &guard.raster {
+        bytes.extend_from_slice(&id.to_le_bytes());
+    }
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 /// Returns the flag for a country tag as a `data:` URL (mod flags win over
@@ -1660,6 +1904,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             load_save,
             load_economy,
+            load_map,
+            load_map_raster,
             get_flag,
             get_product_icon,
             app_version,

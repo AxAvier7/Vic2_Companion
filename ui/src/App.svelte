@@ -21,6 +21,7 @@
   import EvolutionTab from "./components/EvolutionTab.svelte";
   import Flag from "./components/Flag.svelte";
   import HistoryTab from "./components/HistoryTab.svelte";
+  import MapTab from "./components/MapTab.svelte";
   import OverviewTab from "./components/OverviewTab.svelte";
   import SettingsTab from "./components/SettingsTab.svelte";
   import WarsTab from "./components/WarsTab.svelte";
@@ -30,6 +31,7 @@
     | "country"
     | "wars"
     | "economy"
+    | "map"
     | "history"
     | "compare"
     | "evolution"
@@ -41,6 +43,7 @@
   let tab: Tab = $state(prefs.app.tab);
   let evolutionVisited = $state(false);
   let compareVisited = $state(false);
+  let mapVisited = $state(false);
   let tabHistory: Tab[] = [];
   let countryTag = $state("");
   let evolutionJump = $state(0);
@@ -49,6 +52,7 @@
   $effect(() => {
     if (tab === "evolution") evolutionVisited = true;
     if (tab === "compare") compareVisited = true;
+    if (tab === "map") mapVisited = true;
   });
 
   $effect(() => {
@@ -140,6 +144,8 @@
   let economyElapsedMs = $state(0);
   let economyRequest = 0;
   let saveRequest = 0;
+  let loadedPath = $state("");
+  let saveVersion = $state(0);
   let historyVersion = $state(0);
   let pendingWatchPath: string | null = null;
   let unlistenWatch: UnlistenFn | null = null;
@@ -286,6 +292,8 @@
       resetFlagCache();
       resetProductIconCache();
       context = loaded;
+      loadedPath = path;
+      saveVersion += 1;
       elapsedMs = performance.now() - started;
       try {
         localStorage.setItem(LAST_SAVE_KEY, path);
@@ -383,6 +391,9 @@
     </button>
     <button class:active={tab === "economy"} onclick={() => selectTab("economy")}>
       {t("app.tab.economy")}
+    </button>
+    <button class:active={tab === "map"} onclick={() => selectTab("map")}>
+      {t("app.tab.map")}
     </button>
     <button class:active={tab === "history"} onclick={() => selectTab("history")}>
       {t("app.tab.history")}
@@ -494,10 +505,27 @@
           <p class="muted">{t("app.economyBody")}</p>
         </div>
       {/if}
+    {:else if tab === "map"}
+      {#if !context}
+        <div class="empty">
+          <h2>{t("app.mapTitle")}</h2>
+          <p class="muted">{t("app.mapBody")}</p>
+        </div>
+      {/if}
     {:else if tab === "history"}
       <HistoryTab refreshKey={historyVersion} initialCountryTag={countryTag} />
     {:else if tab === "settings"}
       <SettingsTab {context} />
+    {/if}
+    {#if context && (mapVisited || tab === "map")}
+      <div hidden={tab !== "map"}>
+        <MapTab
+          savePath={loadedPath}
+          saveKey={saveVersion}
+          config={currentConfig()}
+          onOpenCountry={openCountry}
+        />
+      </div>
     {/if}
     {#if compareVisited || tab === "compare"}
       <div hidden={tab !== "compare"}>

@@ -260,6 +260,39 @@ export interface GameConfig {
   modPaths: string[];
 }
 
+// ---------------------------------------------------------------------------
+// Political world map
+// ---------------------------------------------------------------------------
+
+export interface MapProvince {
+  id: number;
+  name: string;
+  owner: string;
+  controller: string;
+  population: number;
+}
+
+export interface MapCountry {
+  tag: string;
+  name: string;
+  color: [number, number, number];
+  provinces: number;
+  population: number;
+}
+
+export interface MapMetadata {
+  metadata: SaveMetadata;
+  width: number;
+  height: number;
+  provinces: MapProvince[];
+  countries: MapCountry[];
+  mods: string[];
+  saveMod: string | null;
+  warnings: string[];
+  rasterToken: number;
+  rasterBytes: number;
+}
+
 export interface SaveSummary {
   metadata: SaveMetadata;
   wars: number;

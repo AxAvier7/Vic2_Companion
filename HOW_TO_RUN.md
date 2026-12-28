@@ -89,9 +89,10 @@ work in the Tauri app.
 1. **Settings**
    - Choose the interface language (Spanish or English). The change is immediate
      and saved on your computer. All tabs are translated: general interface,
-     Settings, Overview, Country, Wars, Economy, History, Compare and
+     Settings, Overview, Country, Wars, Economy, Map, History, Compare and
      Evolution.
-   - Set the Victoria II folder (optional if mods are in `<game>\mod`).
+   - Set the Victoria II folder (optional if mods are in `<game>\mod`, but
+     required to read the political map if no mod provides `map/`).
    - Add one or more mod folders; **order is priority** (top wins).
    - Configure history/watching: saves folder, interval (1/2/5 s),
      auto-start, auto-reload and snapshot autosave.
@@ -115,13 +116,26 @@ work in the Tauri app.
    - Press **Esc** or **Backspace** (outside a text field) to return to the
      previous tab.
    - Use **Export** for JSON/CSV and **PNG** on the Top 10 countries chart.
-4. **History**
+4. **Map**
+   - Open the **Map** tab after loading a save. Provinces are coloured by owning
+     country using `map/provinces.bmp`, `map/definition.csv` and country colours
+     from your Victoria II installation and active mods (mods take priority and
+     the map is cached until those files change).
+   - Hover over a province to see its name, owner, controller and population;
+     click a province to open its country profile.
+   - Use the side list or search box to select and highlight a country and press
+     **Open profile** (or double-click the row) to view its profile.
+   - **Reset view** clears the search and selection; **Export PNG** saves the
+     full map with title and date.
+   - If `map/provinces.bmp`, `map/definition.csv` or the game folder are missing,
+     the tab shows a clear error in the active language.
+5. **History**
    - Each analysis is stored as a snapshot (if enabled).
    - Select **From (base)** and **To (new)**, press **Compare** and review KPIs,
      countries, products and wars.
    - Export the comparison to JSON/CSV or delete snapshots.
    - Data in: `%APPDATA%\com.vic2companion.app\history`.
-5. **Compare**
+6. **Compare**
    - Choose **Two countries** (same snapshot, two different countries) or
      **Two dates** (two snapshots; each side can be a country or **World**).
    - Select sides A and B with their country search boxes or use the swap
@@ -134,7 +148,7 @@ work in the Tauri app.
      society breakdowns, and wars between dates.
    - Export to JSON or CSV (metrics, products, society) with labels in the
      active language. History lineages are applied to both sides.
-6. **Evolution**
+7. **Evolution**
    - The timeline uses history snapshots with economy data (one point per game
      date; duplicates are merged).
    - In **Analyse saves folder**, choose the folder with `.v2` files and press
@@ -175,14 +189,14 @@ work in the Tauri app.
      the snapshots and only affect the history's campaign/mod; they are applied
      to series, world totals, breakdowns, comparisons and exports (which include
      original tag and lineage). Deleting a snapshot removes its links.
-7. **View preferences**
+8. **View preferences**
    - The app remembers per tab the active tab, visible columns, sorting,
      filters, ranges, searches and the selection of countries, snapshots and
      saves. In tables you can hide or show columns with the **Columns** button.
    - Press **Reset view** in a tab's header to restore only that tab to its
      defaults (empty filters, initial sorting, all columns visible and default
      selection).
-8. **Watcher**
+9. **Watcher**
    - In Settings press **Start watching** on the saves folder.
    - When you save the game, wait for the `.v2` to be stable and notify;
      reload only if auto-reload is enabled.

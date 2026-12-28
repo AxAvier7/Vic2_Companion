@@ -10,6 +10,7 @@ const es = {
   "app.tab.country": "País",
   "app.tab.wars": "Guerras",
   "app.tab.economy": "Economía",
+  "app.tab.map": "Mapa",
   "app.tab.history": "Historial",
   "app.tab.compare": "Comparar",
   "app.tab.evolution": "Evolución",
@@ -41,6 +42,9 @@ const es = {
   "app.analyzeEconomy": "Analizar economía",
   "app.economyBody":
     "Carga un savegame para ver el mercado mundial, países, productos, PIB y gráficas.",
+  "app.mapTitle": "Mapa político",
+  "app.mapBody":
+    "Carga un savegame para ver el mapa político del mundo con las provincias coloreadas por país dueño.",
   "app.countryTitle": "Ficha de país",
   "app.countryBody":
     "Carga un savegame para consultar el gobierno, la capital, la población, la economía, el ejército, la esfera y las guerras de cualquier país.",
@@ -1050,6 +1054,37 @@ const es = {
   "compare.wars.ongoing": "En curso",
   "compare.wars.none": "Sin cambios en guerras entre estas fechas.",
 
+  // Mapa político
+  "map.title": "Mapa político",
+  "map.intro":
+    "Provincias coloreadas por país dueño. Los datos del mapa se leen de tu instalación del juego y de los mods.",
+  "map.loading": "Cargando mapa…",
+  "map.errorTitle": "No se pudo cargar el mapa",
+  "map.errorRaster": "El mapa recibido no tiene el tamaño esperado.",
+  "map.summary": "Fecha: {date} · {countries} países · {provinces} provincias",
+  "map.mods": "Mods: {mods}",
+  "map.water": "Agua",
+  "map.unowned": "Sin dueño",
+  "map.selectedLegend": "País seleccionado",
+  "map.clickHint": "Haz clic en una provincia para abrir la ficha de su país.",
+  "map.selectHint": "Elige un país en la lista o haz clic en el mapa para resaltarlo.",
+  "map.provinces": "Provincias",
+  "map.population": "Población",
+  "map.countries": "Países",
+  "map.openCountry": "Abrir ficha",
+  "map.exportPng": "Exportar PNG",
+  "map.exporting": "Exportando…",
+  "map.exported": "PNG guardado en {path}",
+  "map.pngNotReady": "El mapa aún no está listo para exportar.",
+  "map.pngFilter": "Imagen PNG",
+  "map.pngTitle": "Mapa político · {date}",
+  "map.unknownProvince": "Provincia #{id}",
+  "map.tooltipOwner": "Dueño",
+  "map.tooltipController": "Controlador",
+  "map.tooltipWaterTitle": "Agua",
+  "map.tooltipWaterBody": "Sin provincia",
+  "map.canvasAria": "Mapa político mundial",
+
   // Preferencias de vista
   "prefs.resetView": "Restablecer vista",
   "prefs.resetViewTitle":
@@ -1074,6 +1109,7 @@ const en: Record<MessageKey, string> = {
   "app.tab.country": "Country",
   "app.tab.wars": "Wars",
   "app.tab.economy": "Economy",
+  "app.tab.map": "Map",
   "app.tab.history": "History",
   "app.tab.compare": "Compare",
   "app.tab.evolution": "Evolution",
@@ -1105,6 +1141,9 @@ const en: Record<MessageKey, string> = {
   "app.analyzeEconomy": "Analyse economy",
   "app.economyBody":
     "Load a savegame to see the world market, countries, goods, GDP and charts.",
+  "app.mapTitle": "Political map",
+  "app.mapBody":
+    "Load a savegame to see the world's political map with provinces coloured by owning country.",
   "app.countryTitle": "Country profile",
   "app.countryBody":
     "Load a savegame to view the government, capital, population, economy, military, sphere and wars of any country.",
@@ -2104,6 +2143,38 @@ const en: Record<MessageKey, string> = {
   "compare.wars.ended": "Ended",
   "compare.wars.ongoing": "Ongoing",
   "compare.wars.none": "No war changes between these dates.",
+
+  // Political map
+  "map.title": "Political map",
+  "map.intro":
+    "Provinces coloured by owning country. Map data is read from your game installation and mods.",
+  "map.loading": "Loading map…",
+  "map.errorTitle": "Could not load the map",
+  "map.errorRaster": "The received map does not have the expected size.",
+  "map.summary": "Date: {date} · {countries} countries · {provinces} provinces",
+  "map.mods": "Mods: {mods}",
+  "map.water": "Water",
+  "map.unowned": "Unowned",
+  "map.selectedLegend": "Selected country",
+  "map.clickHint": "Click a province to open its country profile.",
+  "map.selectHint":
+    "Pick a country from the list or click the map to highlight it.",
+  "map.provinces": "Provinces",
+  "map.population": "Population",
+  "map.countries": "Countries",
+  "map.openCountry": "Open profile",
+  "map.exportPng": "Export PNG",
+  "map.exporting": "Exporting…",
+  "map.exported": "PNG saved to {path}",
+  "map.pngNotReady": "The map is not ready to export yet.",
+  "map.pngFilter": "PNG image",
+  "map.pngTitle": "Political map · {date}",
+  "map.unknownProvince": "Province #{id}",
+  "map.tooltipOwner": "Owner",
+  "map.tooltipController": "Controller",
+  "map.tooltipWaterTitle": "Water",
+  "map.tooltipWaterBody": "No province",
+  "map.canvasAria": "World political map",
 
   // View preferences
   "prefs.resetView": "Reset view",

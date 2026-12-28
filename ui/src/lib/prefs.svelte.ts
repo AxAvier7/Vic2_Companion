@@ -17,6 +17,7 @@ export type AppTab =
   | "country"
   | "wars"
   | "economy"
+  | "map"
   | "history"
   | "compare"
   | "evolution"
@@ -194,6 +195,10 @@ export interface EconomyViewPrefs {
   productHiddenColumns: string[];
 }
 
+export interface MapViewPrefs {
+  selectedTag: string;
+}
+
 export interface HistoryViewPrefs {
   fromId: string;
   toId: string;
@@ -240,6 +245,7 @@ export interface ViewPrefs {
   country: CountryViewPrefs;
   wars: WarsViewPrefs;
   economy: EconomyViewPrefs;
+  map: MapViewPrefs;
   history: HistoryViewPrefs;
   compare: CompareViewPrefs;
   evolution: EvolutionViewPrefs;
@@ -250,6 +256,7 @@ const APP_TABS: readonly AppTab[] = [
   "country",
   "wars",
   "economy",
+  "map",
   "history",
   "compare",
   "evolution",
@@ -337,6 +344,10 @@ function defaultEconomyPrefs(): EconomyViewPrefs {
   };
 }
 
+function defaultMapPrefs(): MapViewPrefs {
+  return { selectedTag: "" };
+}
+
 function defaultHistoryPrefs(): HistoryViewPrefs {
   return {
     fromId: "",
@@ -390,6 +401,7 @@ function defaultViewPrefs(): ViewPrefs {
     country: defaultCountryPrefs(),
     wars: defaultWarsPrefs(),
     economy: defaultEconomyPrefs(),
+    map: defaultMapPrefs(),
     history: defaultHistoryPrefs(),
     compare: defaultComparePrefs(),
     evolution: defaultEvolutionPrefs(),
@@ -510,6 +522,14 @@ function readEconomyPrefs(value: unknown): EconomyViewPrefs {
   };
 }
 
+function readMapPrefs(value: unknown): MapViewPrefs {
+  const fallback = defaultMapPrefs();
+  if (!isRecord(value)) return fallback;
+  return {
+    selectedTag: readString(value.selectedTag),
+  };
+}
+
 function readHistoryPrefs(value: unknown): HistoryViewPrefs {
   const fallback = defaultHistoryPrefs();
   if (!isRecord(value)) return fallback;
@@ -603,6 +623,7 @@ function readPrefs(): ViewPrefs {
     country: readCountryPrefs(stored.country),
     wars: readWarsPrefs(stored.wars),
     economy: readEconomyPrefs(stored.economy),
+    map: readMapPrefs(stored.map),
     history: readHistoryPrefs(stored.history),
     compare: readComparePrefs(stored.compare),
     evolution: readEvolutionPrefs(stored.evolution),
@@ -637,6 +658,9 @@ export function viewPrefsSnapshot(): ViewPrefs {
       selectedProduct: p.economy.selectedProduct,
       countryHiddenColumns: [...p.economy.countryHiddenColumns],
       productHiddenColumns: [...p.economy.productHiddenColumns],
+    },
+    map: {
+      selectedTag: p.map.selectedTag,
     },
     history: {
       fromId: p.history.fromId,
@@ -706,6 +730,7 @@ export function resetAllViewPrefs() {
   Object.assign(prefs.country, defaultCountryPrefs());
   Object.assign(prefs.wars, defaultWarsPrefs());
   Object.assign(prefs.economy, defaultEconomyPrefs());
+  Object.assign(prefs.map, defaultMapPrefs());
   Object.assign(prefs.history, defaultHistoryPrefs());
   Object.assign(prefs.compare, defaultComparePrefs());
   Object.assign(prefs.evolution, defaultEvolutionPrefs());

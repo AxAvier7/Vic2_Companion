@@ -9,6 +9,7 @@ Lightweight, portable desktop application for analysing **Victoria II** saves. W
 - **Wars:** summary, search, filters and sorting; participants, war goals, casualties by side and battles with leaders and units.
 - **Country profile:** dedicated tab with country search and selector; shows government, capital, GDP rank, population, GDP per capita, literacy, militancy, consciousness, cultures/ethnicities, religions, POP types, army and navy with unit types, sphere and relations (leader, members, puppet, substate), top economic sectors and the country's wars. Includes shortcuts to Evolution, History, Economy and Wars, plus links to the profile from Overview, Economy and Wars.
 - **Economy:** GDP, GDP per capita, world market, prices and inflation, products, countries, employment, wages, gold income, trade, real product icons and the 8 spheres of influence of the great powers. Each sphere shows charts for its GDP, its share of world GDP, the distribution of GDP among its countries and its production by product, plus population, armies, navies, trade, gold income and dependency relations (puppets and substates) integrated into each country's sphere.
+- **Political map:** dedicated tab with an interactive world map of provinces coloured by owning country. Shows a tooltip with province, owner, controller and population; clicking a province opens its country profile, and the country search/list lets you highlight a country and open its profile. Includes a legend, load warnings and full-resolution PNG export with title and date.
 - **History and comparison:** stores each analysed save as a snapshot, compares two dates and shows changes by country, product and war.
 - **Free comparator:** dedicated tab to compare two countries on the same date or two dates of the campaign (with the option to use the world on either side). Shows A/B cards, comparison bars, historical trajectory, a metrics table highlighting the better side and the change, world market products, population and society breakdowns, and wars between dates. Exports the comparison to JSON and CSV (metrics, products and society) with labels in the active language and applies history lineages.
 - **Evolution:** timeline by game date with series for the world, the player's country and any country (with search); lets you list the `.v2` files in a folder and choose which saves to analyse, keeping the selection when switching tabs. Includes breakdowns of POP types, cultures/ethnicities and religions.
@@ -24,7 +25,7 @@ Lightweight, portable desktop application for analysing **Victoria II** saves. W
 1. Download the ZIP of the latest version from [Releases](https://github.com/AxAvier7/Vic2_Companion/releases/latest).
 2. Extract it and run `vic2-companion.exe`, keeping `WebView2Loader.dll` in the same folder.
 3. In **Settings**, set the Victoria II folder and add the folders of the mods you use.
-4. Choose a `.v2` save and analyse it; check the **Country profile**, **Wars**, **Economy** or **Overview**.
+4. Choose a `.v2` save and analyse it; check the **Country profile**, **Wars**, **Economy**, **Map** or **Overview**.
 5. In **History**, compare snapshots; in **Compare**, pit two countries or two dates against each other; in **Evolution**, list a saves folder, select the ones you want to include (Shift+click or dragging the mouse lets you select several saves at once) and press **Analyse selected**.
 
 Requirements: Windows 10/11 with WebView2 (included by default).
@@ -34,6 +35,7 @@ Requirements: Windows 10/11 with WebView2 (included by default).
 - The **order of the mod list is the priority**: mods at the top take precedence over those below, and all of them over the base game.
 - A save's mod is detected automatically from its folder, name or initials; if it is a submod, its dependencies are loaded too.
 - Flags and country names are resolved from the active mods and base game, including variants based on government type.
+- The **Political map** reads `map/provinces.bmp`, `map/definition.csv` and political colours (`common/countries.txt` and `common/countries/*.txt`) from your game installation and active mods, giving priority to mods. The application does not bundle game map or graphical data; if map files are missing, a clear error is shown in the active language.
 
 ## Data and exports
 

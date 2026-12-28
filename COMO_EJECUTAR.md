@@ -88,9 +88,10 @@ watcher solo funcionan en la app Tauri.
 1. **Ajustes**
    - Elige el idioma de la interfaz (español o inglés). El cambio es inmediato
      y se guarda en el equipo. Están traducidas todas las pestañas: interfaz
-     general, Ajustes, Resumen, País, Guerras, Economía, Historial, Comparador
-     y Evolución.
-   - Indica la carpeta de Victoria II (opcional si los mods están en `<juego>\mod`).
+     general, Ajustes, Resumen, País, Guerras, Economía, Mapa, Historial,
+     Comparador y Evolución.
+   - Indica la carpeta de Victoria II (opcional si los mods están en `<juego>\mod`,
+     pero necesaria para leer el mapa político si ningún mod aporta `map/`).
    - Añade una o varias carpetas de mods; **el orden es la prioridad** (arriba gana).
    - Configura historial/vigilancia: carpeta de saves, intervalo (1/2/5 s),
      auto-inicio, recarga automática y autoguardado de snapshots.
@@ -115,13 +116,26 @@ watcher solo funcionan en la app Tauri.
    - Pulsa **Esc** o **Backspace** (fuera de un campo de texto) para volver a
      la pestaña anterior.
    - Usa **Exportar** para JSON/CSV y **PNG** en la gráfica Top 10 países.
-4. **Historial**
+4. **Mapa**
+   - Abre la pestaña **Mapa** tras cargar un save. Las provincias se colorean
+     por país dueño usando `map/provinces.bmp`, `map/definition.csv` y los
+     colores de país de tu instalación de Victoria II y de los mods activos (los
+     mods tienen prioridad y el mapa se cachea hasta que cambien esos archivos).
+   - Pasa el cursor por una provincia para ver su nombre, dueño, controlador y
+     población; haz clic en una provincia para abrir la ficha de su país.
+   - Usa la lista o el buscador lateral para seleccionar y resaltar un país y
+     pulsa **Abrir ficha** (o haz doble clic en la fila) para ver su ficha.
+   - **Restablecer vista** limpia la búsqueda y la selección; **Exportar PNG**
+     guarda el mapa completo con título y fecha.
+   - Si faltan `map/provinces.bmp`, `map/definition.csv` o la carpeta del juego,
+     la pestaña muestra un error claro en el idioma activo.
+5. **Historial**
    - Cada análisis se guarda como snapshot (si está activado).
    - Selecciona **Desde (base)** y **Hasta (nuevo)**, pulsa **Comparar** y revisa
      KPIs, países, productos y guerras.
    - Exporta la comparativa a JSON/CSV o elimina snapshots.
    - Datos en: `%APPDATA%\com.vic2companion.app\history`.
-5. **Comparador**
+6. **Comparador**
    - Elige el modo **Dos países** (mismo snapshot, dos países distintos) o
      **Dos fechas** (dos snapshots; cada lado puede ser un país o **Mundo**).
    - Selecciona los lados A y B con su buscador de país o usa el botón para
@@ -134,7 +148,7 @@ watcher solo funcionan en la app Tauri.
      mercado mundial, desgloses de población y sociedad y guerras entre fechas.
    - Exporta a JSON o CSV (métricas, productos, sociedad) con etiquetas en el
      idioma activo. Los linajes del historial se aplican a ambos lados.
-6. **Evolución**
+7. **Evolución**
    - La línea temporal usa los snapshots con economía del historial (un punto
      por fecha de juego; los duplicados se combinan).
    - En «Analizar carpeta de saves» elige la carpeta con `.v2` y pulsa
@@ -178,7 +192,7 @@ watcher solo funcionan en la app Tauri.
      aplican a las series, totales mundiales, desgloses, comparaciones y
      exportaciones (que incluyen tag original y linaje). Al borrar un snapshot
      se eliminan sus vínculos.
-7. **Preferencias de vista**
+8. **Preferencias de vista**
    - La app recuerda por pestaña la pestaña activa, las columnas visibles, el
      orden, los filtros, los rangos, las búsquedas y la selección de países,
      snapshots y saves. En las tablas puedes ocultar o mostrar columnas con el
@@ -186,7 +200,7 @@ watcher solo funcionan en la app Tauri.
    - Pulsa **Restablecer vista** en la cabecera de una pestaña para devolver
      solo esa pestaña a sus valores por defecto (filtros vacíos, orden inicial,
      todas las columnas visibles y selección por defecto).
-8. **Watcher**
+9. **Watcher**
    - En Ajustes pulsa **Iniciar vigilancia** sobre la carpeta de saves.
    - Al guardar la partida, espera a que el `.v2` esté estable y avisa;
      recarga solo si la recarga automática está activada.

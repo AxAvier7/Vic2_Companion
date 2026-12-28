@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 const MAX_DEPTH: usize = 3;
-const MOD_FOLDERS: &[&str] = &["localisation", "common", "gfx"];
+const MOD_FOLDERS: &[&str] = &["localisation", "common", "gfx", "map"];
 
 #[derive(Debug, Clone, Default)]
 pub struct ModResolution {

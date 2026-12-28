@@ -74,9 +74,9 @@ P2 - EXPERIENCIA DE USUARIO (UI/UX)
 -------------------------------------------------
 P3 - FUNCIONALIDADES A EXPLORAR
 -------------------------------------------------
-- [P3] Mapa del mundo con provincias coloreadas por pais/PIB/poblacion.
-  Requiere parsear provincias y mapa; evaluar peso, rendimiento y licencias
-  de los datos graficos antes de comprometerse.
+- [P3] Ampliar el mapa politico (MVP ya incluido): modos de coloreado por
+  PIB/poblacion, zoom y desplazamiento, seleccion de fechas historicas y
+  filtros por controlador/ocupacion.
 - [P3] Seguimiento en vivo de una campana con linea temporal automatica y
   notificaciones de cambios relevantes.
 - [P3] Comparativas contra partidas historicas del usuario: percentiles,

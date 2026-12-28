@@ -15,6 +15,7 @@ pub mod history;
 pub mod lexer;
 pub mod lineage;
 pub mod localisation;
+pub mod map;
 pub mod model;
 pub mod mods;
 pub mod product_icons;
@@ -64,6 +65,10 @@ pub use lineage::{
     LineageSnapshotView, LineageStore, LineageSuggestion, LineageView, ResolvedCountry,
 };
 pub use localisation::read_governments_from_path;
+pub use map::{
+    analyze_map, analyze_map_cached, fallback_country_color, MapCache, MapCountry, MapData,
+    MapError, MapProvince, MapStats,
+};
 pub use model::*;
 pub use mods::{resolve_mods, ModResolution};
 pub use product_icons::{IconImage, ProductIconProvider};
