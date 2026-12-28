@@ -121,8 +121,10 @@ work in the Tauri app.
      country using `map/provinces.bmp`, `map/definition.csv` and country colours
      from your Victoria II installation and active mods (mods take priority and
      the map is cached until those files change).
-   - Hover over a province to see its name, owner, controller and population;
-     click a province to open its country profile.
+   - Hover over a province to see its flag, name, owner, controller and
+     population; click a province to open its country profile.
+   - Use the mouse wheel or the **+ / −** buttons to zoom; while zoomed, drag to
+     pan the map. Click the percentage to return to 100%.
    - Use the side list or search box to select and highlight a country and press
      **Open profile** (or double-click the row) to view its profile.
    - **Reset view** clears the search and selection; **Export PNG** saves the

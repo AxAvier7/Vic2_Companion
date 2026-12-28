@@ -121,8 +121,11 @@ watcher solo funcionan en la app Tauri.
      por país dueño usando `map/provinces.bmp`, `map/definition.csv` y los
      colores de país de tu instalación de Victoria II y de los mods activos (los
      mods tienen prioridad y el mapa se cachea hasta que cambien esos archivos).
-   - Pasa el cursor por una provincia para ver su nombre, dueño, controlador y
-     población; haz clic en una provincia para abrir la ficha de su país.
+   - Pasa el cursor por una provincia para ver su bandera, nombre, dueño,
+     controlador y población; haz clic en una provincia para abrir la ficha de
+     su país.
+   - Usa la rueda del ratón o los botones **+ / −** para hacer zoom; con el mapa
+     ampliado, arrastra para moverlo. Pulsa el porcentaje para volver al 100 %.
    - Usa la lista o el buscador lateral para seleccionar y resaltar un país y
      pulsa **Abrir ficha** (o haz doble clic en la fila) para ver su ficha.
    - **Restablecer vista** limpia la búsqueda y la selección; **Exportar PNG**

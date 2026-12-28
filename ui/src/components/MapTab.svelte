@@ -31,7 +31,10 @@
   let selectedTag = $state(prefs.map.selectedTag);
   let query = $state("");
 
-  let mapRef = $state<{ pngDataUrl: (title?: string) => string | null } | null>(null);
+  let mapRef = $state<{
+    pngDataUrl: (title?: string) => string | null;
+    resetZoom: () => void;
+  } | null>(null);
   let pngBusy = $state(false);
   let pngMsg = $state("");
   let pngError = $state("");
@@ -70,6 +73,7 @@
   function resetView() {
     selectedTag = "";
     query = "";
+    mapRef?.resetZoom();
   }
 
   function decodeRaster(raw: unknown, meta: MapMetadata): Uint16Array {
@@ -249,7 +253,10 @@
               {selectedCountry.name || selectedCountry.tag}
             </span>
           {/if}
-          <span class="legend-hint">{t("map.clickHint")}</span>
+          <span class="legend-hints">
+            <span>{t("map.zoomHint")}</span>
+            <span>{t("map.clickHint")}</span>
+          </span>
         </div>
       </div>
 
@@ -399,13 +406,17 @@
     border: 1px solid var(--border);
   }
   .swatch.water {
-    background: rgb(34, 48, 64);
+    background: rgb(47, 111, 159);
   }
   .swatch.unowned {
     background: rgb(92, 96, 104);
   }
-  .legend-hint {
+  .legend-hints {
     margin-left: auto;
+    display: inline-flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.2rem 0.75rem;
   }
   .map-side {
     display: flex;
