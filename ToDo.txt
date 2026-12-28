@@ -28,10 +28,6 @@ P1 - COMPATIBILIDAD Y CALIDAD
   version futura, mod sin localizacion, carpeta de juego inexistente, ruta
   sin permisos y mods con descriptor .mod roto. Mostrar siempre un mensaje
   claro en ES/EN y nunca dejar la UI en estado "cargando" infinito.
-- [P1] Pipeline de CI en GitHub Actions para ejecutar como minimo:
-  cargo fmt --check, cargo clippy, cargo test --workspace,
-  cargo test --manifest-path src-tauri/Cargo.toml (o compilacion equivalente),
-  npm run check y npm run build. Evita publicar releases con regresiones.
 
 -------------------------------------------------
 P1 - RENDIMIENTO Y ESTABILIDAD
@@ -110,5 +106,4 @@ ORDEN SUGERIDO PARA EMPEZAR
 -------------------------------------------------
 1. Matriz de pruebas de mods + fixtures de regresion.
 2. Diagnostico de carga de mods/localizacion/banderas en Ajustes.
-3. CI basica (fmt, clippy, tests, check/build UI).
-4. Cache de indices de mods y optimizacion del watcher.
+3. Cache de indices de mods y optimizacion del watcher.
