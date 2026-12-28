@@ -100,7 +100,8 @@ tr.selected {
 .flag {
   width: 21px;
   height: 14px;
-  object-fit: cover;
+  aspect-ratio: 3 / 2;
+  object-fit: contain;
   border-radius: 2px;
   vertical-align: middle;
   flex-shrink: 0;

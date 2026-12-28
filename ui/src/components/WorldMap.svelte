@@ -3,6 +3,7 @@
   import type { MapCountry, MapMetadata, MapProvince } from "../lib/types";
   import { formatNumber } from "../lib/format";
   import { t } from "../lib/i18n.svelte";
+  import Flag from "./Flag.svelte";
 
   let {
     metadata,
@@ -27,6 +28,7 @@
     left: number;
     top: number;
     title: string;
+    flagTag: string;
     owner: string;
     controller: string;
     population: string;
@@ -185,6 +187,7 @@
         left,
         top,
         title: t("map.tooltipWaterTitle"),
+        flagTag: "",
         owner: "",
         controller: "",
         population: "",
@@ -198,6 +201,7 @@
         left,
         top,
         title: t("map.unknownProvince", { id: hit.id }),
+        flagTag: "",
         owner: "—",
         controller: "—",
         population: "0",
@@ -209,6 +213,7 @@
       left,
       top,
       title: province.name || t("map.unknownProvince", { id: hit.id }),
+      flagTag: province.owner || province.controller || "",
       owner: province.owner ? countryLabel(province.owner) : t("map.unowned"),
       controller: province.controller ? countryLabel(province.controller) : "—",
       population: formatNumber(province.population),
@@ -284,7 +289,12 @@
           <strong>{tip.title}</strong>
           <div class="muted">{t("map.tooltipWaterBody")}</div>
         {:else}
-          <strong>{tip.title}</strong>
+          <div class="tip-head">
+            {#if tip.flagTag}
+              <Flag tag={tip.flagTag} width={30} />
+            {/if}
+            <strong>{tip.title}</strong>
+          </div>
           <div><span class="muted">{t("map.tooltipOwner")}:</span> {tip.owner}</div>
           <div>
             <span class="muted">{t("map.tooltipController")}:</span>
@@ -328,8 +338,13 @@
     max-width: 240px;
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
   }
+  .tip-head {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    margin-bottom: 0.25rem;
+  }
   .tooltip strong {
     display: block;
-    margin-bottom: 0.15rem;
   }
 </style>

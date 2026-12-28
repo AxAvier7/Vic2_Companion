@@ -207,7 +207,6 @@ fn trim_ascii(bytes: &[u8]) -> &[u8] {
 struct BmpLayout {
     width: usize,
     height: usize,
-    top_down: bool,
     bytes_per_pixel: usize,
     row_stride: usize,
     data_offset: usize,
@@ -269,7 +268,6 @@ fn parse_bmp_layout(data: &[u8]) -> Result<BmpLayout, MapError> {
         return Err(MapError::InvalidBmp("invalid dimensions".into()));
     }
     let width = width_i as usize;
-    let top_down = height_i < 0;
     let height = height_i.unsigned_abs() as usize;
     if width > 32768 || height > 32768 {
         return Err(MapError::InvalidBmp(format!(
@@ -333,7 +331,6 @@ fn parse_bmp_layout(data: &[u8]) -> Result<BmpLayout, MapError> {
     Ok(BmpLayout {
         width,
         height,
-        top_down,
         bytes_per_pixel,
         row_stride,
         data_offset,
@@ -377,11 +374,11 @@ fn build_raster(
 
     for out_y in 0..out_h_usize {
         let src_y_top = ((out_y as u64 * layout.height as u64) / out_h as u64) as usize;
-        let src_row = if layout.top_down {
-            src_y_top
-        } else {
-            layout.height - 1 - src_y_top
-        };
+        // Victoria II / Clausewitz `provinces.bmp` files store rows top-to-bottom
+        // (north at the start of the pixel data) even when `biHeight` is positive,
+        // unlike standard BMP files whose positive height means bottom-up. Read the
+        // file row as the top-origin row so the map renders north-up.
+        let src_row = src_y_top;
         let row_start = layout.data_offset + src_row * layout.row_stride;
         let row_end = row_start + layout.width * layout.bytes_per_pixel;
         let row = &data[row_start..row_end];
@@ -973,8 +970,9 @@ mod tests {
         out[22..26].copy_from_slice(&(height as i32).to_le_bytes());
         out[26..28].copy_from_slice(&1u16.to_le_bytes());
         out[28..30].copy_from_slice(&24u16.to_le_bytes());
+        // Store rows top-down like Victoria II `provinces.bmp` (positive height).
         for file_row in 0..height {
-            let src_row = height - 1 - file_row;
+            let src_row = file_row;
             for x in 0..width {
                 let pixel = pixels[src_row * width + x];
                 let off = 54 + file_row * row_stride + x * 3;
@@ -1009,7 +1007,7 @@ mod tests {
             out[off + 2] = color[0];
         }
         for file_row in 0..height {
-            let src_row = height - 1 - file_row;
+            let src_row = file_row;
             for x in 0..width {
                 out[data_offset + file_row * row_stride + x] = indices[src_row * width + x];
             }
@@ -1123,7 +1121,7 @@ FRA=
     }
 
     #[test]
-    fn decodes_24_bit_bottom_up_with_row_padding() {
+    fn decodes_24_bit_top_down_with_row_padding() {
         let red = [255u8, 0, 0];
         let green = [0u8, 255, 0];
         let blue = [0u8, 0, 255];

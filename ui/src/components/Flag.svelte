@@ -26,7 +26,7 @@
 
 <img
   class="flag"
-  style={`width:${width}px`}
+  style={`width:${width}px;height:${Math.max(1, Math.round((width * 2) / 3))}px`}
   src={!tag || failed ? TRANSPARENT : src}
   alt=""
   title={tag}
