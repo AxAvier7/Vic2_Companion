@@ -1,4 +1,5 @@
 import { untrack } from "svelte";
+import type { MapViewMode } from "./types";
 
 /**
  * Preferencias de vista por pestaña.
@@ -196,7 +197,7 @@ export interface EconomyViewPrefs {
 }
 
 export interface MapViewPrefs {
-  selectedTag: string;
+  viewMode: MapViewMode;
 }
 
 export interface HistoryViewPrefs {
@@ -288,6 +289,7 @@ const ECONOMY_PRODUCT_SORTS: readonly EconomyProductSort[] = [
   "actualSupply",
   "overproduced",
 ];
+const MAP_VIEW_MODES: readonly MapViewMode[] = ["political", "provinces", "states"];
 const COMPARE_MODES: readonly CompareMode[] = ["countries", "dates"];
 const RANK_MODES: readonly RankMode[] = ["bars", "pie"];
 const RANK_KEYS = ["gdp", "population", "army", "navy"] as const;
@@ -345,7 +347,7 @@ function defaultEconomyPrefs(): EconomyViewPrefs {
 }
 
 function defaultMapPrefs(): MapViewPrefs {
-  return { selectedTag: "" };
+  return { viewMode: "political" };
 }
 
 function defaultHistoryPrefs(): HistoryViewPrefs {
@@ -526,7 +528,7 @@ function readMapPrefs(value: unknown): MapViewPrefs {
   const fallback = defaultMapPrefs();
   if (!isRecord(value)) return fallback;
   return {
-    selectedTag: readString(value.selectedTag),
+    viewMode: readEnum(value.viewMode, MAP_VIEW_MODES, fallback.viewMode),
   };
 }
 
@@ -660,7 +662,7 @@ export function viewPrefsSnapshot(): ViewPrefs {
       productHiddenColumns: [...p.economy.productHiddenColumns],
     },
     map: {
-      selectedTag: p.map.selectedTag,
+      viewMode: p.map.viewMode,
     },
     history: {
       fromId: p.history.fromId,

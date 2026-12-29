@@ -67,7 +67,7 @@ pub use lineage::{
 pub use localisation::read_governments_from_path;
 pub use map::{
     analyze_map, analyze_map_cached, fallback_country_color, MapCache, MapCountry, MapData,
-    MapError, MapProvince, MapStats,
+    MapError, MapProvince, MapState, MapStats,
 };
 pub use model::*;
 pub use mods::{resolve_mods, ModResolution};

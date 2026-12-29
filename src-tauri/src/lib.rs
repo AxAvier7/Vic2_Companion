@@ -19,8 +19,8 @@ use vic2_core::{
     BreakdownSeries, CompareCountryOption, EvolutionContext, EvolutionExportKind, ExportKind,
     FlagProvider, FolderSaveListing, FolderScanReport, FreeCompareExportKind, FreeComparison,
     GameConfig, HistoryExportKind, HistoryStore, LineageStore, LineageView, MapCache, MapCountry,
-    MapError, MapProvince, MapStats, ProductIconProvider, RecordOutcome, SaveMetadata, Snapshot,
-    SnapshotComparison, SnapshotSummary, WarContext,
+    MapError, MapProvince, MapState as CoreMapState, MapStats, ProductIconProvider, RecordOutcome,
+    SaveMetadata, Snapshot, SnapshotComparison, SnapshotSummary, WarContext,
 };
 
 fn wants_english(locale: Option<&str>) -> bool {
@@ -329,6 +329,7 @@ struct MapMetadataResponse {
     height: u32,
     provinces: Vec<MapProvince>,
     countries: Vec<MapCountry>,
+    states: Vec<CoreMapState>,
     mods: Vec<String>,
     save_mod: Option<String>,
     warnings: Vec<String>,
@@ -482,6 +483,7 @@ async fn load_map(
                 height,
                 provinces: data.provinces,
                 countries: data.countries,
+                states: data.states,
                 mods: data.mods,
                 save_mod: data.save_mod,
                 warnings,

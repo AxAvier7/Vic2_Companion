@@ -117,18 +117,25 @@ work in the Tauri app.
      previous tab.
    - Use **Export** for JSON/CSV and **PNG** on the Top 10 countries chart.
 4. **Map**
-   - Open the **Map** tab after loading a save. Provinces are coloured by owning
-     country using `map/provinces.bmp`, `map/definition.csv` and country colours
-     from your Victoria II installation and active mods (mods take priority and
-     the map is cached until those files change).
-   - Hover over a province to see its flag, name, owner, controller and
+   - Open the **Map** tab after loading a save. The map is rendered at the native
+     resolution of `map/provinces.bmp` using `map/definition.csv`,
+     `map/default.map` (water and sea zones), `map/region.txt` (states and their
+     localisation) and country colours from your Victoria II installation and
+     active mods (mods take priority and the map is cached until those files
+     change).
+   - Switch between the **Political** (owning country), **Provinces** (own
+     colour per province) and **States** (own colour per state) views, with
+     province, state and country borders.
+   - Hover over a province to see its flag, name, state, owner, controller and
      population; click a province to open its country profile.
    - Use the mouse wheel or the **+ / −** buttons to zoom; while zoomed, drag to
      pan the map. Click the percentage to return to 100%.
-   - Use the side list or search box to select and highlight a country and press
-     **Open profile** (or double-click the row) to view its profile.
-   - **Reset view** clears the search and selection; **Export PNG** saves the
-     full map with title and date.
+   - Use the side list or search box to select a country (it is outlined in gold
+     and its counts only include visible provinces) and press **Open profile**
+     (or double-click the row) to view its profile. The legend shows the
+     selected country and lets you clear it.
+   - **Reset view** clears the search, selection and zoom; **Export PNG** saves
+     the full active view with title and date.
    - If `map/provinces.bmp`, `map/definition.csv` or the game folder are missing,
      the tab shows a clear error in the active language.
 5. **History**

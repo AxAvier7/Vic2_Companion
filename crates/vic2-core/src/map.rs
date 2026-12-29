@@ -1,15 +1,16 @@
 //! Political world map.
 //!
-//! Reads `map/provinces.bmp`, `map/definition.csv` and country colours
-//! (`common/countries.txt` + `common/countries/*.txt`) from the active mods and
-//! the base game, combines them with province ownership from a savegame and
-//! produces a compact raster of province ids (`u16`, `0` = water/unmapped)
-//! plus the metadata needed by the UI.
+//! Reads `map/provinces.bmp`, `map/definition.csv`, `map/default.map` (sea
+//! zones), `map/region.txt` (states), state localisation and country colours
+//! (`common/countries.txt` + `common/countries/*.txt`) from the active mods
+//! and the base game, combines them with province ownership from a savegame
+//! and produces a raster of province ids (`u16`, `0` = water/unmapped) plus
+//! the metadata needed by the UI.
 //!
 //! No map assets are bundled with the application: everything comes from the
-//! user's own Victoria II installation/mod folders. The raster is downscaled
-//! to at most [`MAX_RASTER_WIDTH`] x [`MAX_RASTER_HEIGHT`] pixels to keep the
-//! IPC payload small and the canvas responsive.
+//! user's own Victoria II installation/mod folders. The raster keeps the
+//! native resolution (up to [`MAX_RASTER_WIDTH`] x [`MAX_RASTER_HEIGHT`]) so
+//! province shapes and small islands stay crisp.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -22,14 +23,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::GameConfig;
 use crate::lexer::{decode_scalar, Token};
-use crate::localisation::{load_country_names, read_governments};
+use crate::localisation::{load_country_names, load_localisation_values, read_governments};
 use crate::model::SaveMetadata;
 use crate::mods::{resolve_mods, ModResolution};
 use crate::save::SaveFile;
 use crate::value::{Block, TokenCursor, Value};
 
-pub const MAX_RASTER_WIDTH: u32 = 2816;
-pub const MAX_RASTER_HEIGHT: u32 = 1024;
+pub const MAX_RASTER_WIDTH: u32 = 8192;
+pub const MAX_RASTER_HEIGHT: u32 = 4096;
 
 #[derive(Debug)]
 pub enum MapError {
@@ -74,6 +75,11 @@ pub struct MapProvince {
     pub owner: String,
     pub controller: String,
     pub population: i64,
+    /// Region/state key from `map/region.txt` (also its localisation key), or
+    /// empty for provinces that do not belong to a state.
+    pub state: String,
+    /// True for sea zones listed in `sea_starts` of `map/default.map`.
+    pub sea: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -82,8 +88,18 @@ pub struct MapCountry {
     pub tag: String,
     pub name: String,
     pub color: [u8; 3],
+    /// Owned provinces that are actually rendered on the map.
     pub provinces: u32,
     pub population: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MapState {
+    /// State key from `map/region.txt` (for example `SIC_753`).
+    pub id: String,
+    pub name: String,
+    pub provinces: Vec<u16>,
 }
 
 /// Diagnostic counters returned by the core so the Tauri layer can build
@@ -104,6 +120,7 @@ pub struct MapData {
     pub height: u32,
     pub provinces: Vec<MapProvince>,
     pub countries: Vec<MapCountry>,
+    pub states: Vec<MapState>,
     pub mods: Vec<String>,
     pub save_mod: Option<String>,
     pub stats: MapStats,
@@ -135,7 +152,16 @@ fn parse_u8_field(bytes: &[u8]) -> Option<u8> {
     if trimmed.is_empty() {
         return None;
     }
-    trimmed.parse::<u8>().ok()
+    if let Ok(value) = trimmed.parse::<i32>() {
+        return Some(value.clamp(0, 255) as u8);
+    }
+    // Some mods contain decimal values (for example `223.` in DoD's
+    // definition.csv); round them instead of dropping the whole province.
+    let value = trimmed.parse::<f64>().ok()?;
+    if !value.is_finite() {
+        return None;
+    }
+    Some(value.round().clamp(0.0, 255.0) as u8)
 }
 
 fn parse_definition_csv(bytes: &[u8]) -> DefinitionSet {
@@ -410,12 +436,110 @@ fn build_raster(
 }
 
 // ---------------------------------------------------------------------------
+// region.txt (states) and default.map (sea zones)
+// ---------------------------------------------------------------------------
+
+/// State keys in `map/region.txt` look like `SIC_753`, `ENG_1264`, `NA_1` or
+/// `SA_1`: a 2-4 alphanumeric prefix followed by `_` and a number. Other keys
+/// (for example DoD's `any_province_scope`) are quirks of the map format and
+/// are ignored.
+fn is_state_key(key: &str) -> bool {
+    let Some((tag, number)) = key.split_once('_') else {
+        return false;
+    };
+    (2..=4).contains(&tag.len())
+        && tag
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        && !number.is_empty()
+        && number.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn parse_region_txt(bytes: &[u8]) -> Vec<(String, Vec<u16>)> {
+    let mut entries = Vec::new();
+    let mut cursor = TokenCursor::new(bytes);
+    loop {
+        match cursor.next() {
+            Token::Eof => break,
+            Token::Word(key_bytes) => {
+                let key = decode_scalar(key_bytes);
+                if cursor.peek() != Token::Eq {
+                    continue;
+                }
+                cursor.next(); // '='
+                if !is_state_key(&key) || cursor.peek() != Token::LBrace {
+                    cursor.skip_value();
+                    continue;
+                }
+                cursor.next(); // '{'
+                let mut provinces = Vec::new();
+                loop {
+                    match cursor.next() {
+                        Token::Word(value) => {
+                            if let Ok(id) = decode_scalar(value).trim().parse::<u32>() {
+                                if id > 0 && id <= u16::MAX as u32 {
+                                    provinces.push(id as u16);
+                                }
+                            }
+                        }
+                        Token::RBrace | Token::Eof => break,
+                        _ => {}
+                    }
+                }
+                entries.push((key, provinces));
+            }
+            _ => {}
+        }
+    }
+    entries
+}
+
+fn parse_sea_starts(bytes: &[u8]) -> BTreeSet<u16> {
+    let mut sea = BTreeSet::new();
+    let mut cursor = TokenCursor::new(bytes);
+    loop {
+        match cursor.next() {
+            Token::Eof => break,
+            Token::Word(key_bytes) => {
+                let key = decode_scalar(key_bytes);
+                if cursor.peek() != Token::Eq {
+                    continue;
+                }
+                cursor.next(); // '='
+                if key.eq_ignore_ascii_case("sea_starts") && cursor.peek() == Token::LBrace {
+                    cursor.next(); // '{'
+                    loop {
+                        match cursor.next() {
+                            Token::Word(value) => {
+                                if let Ok(id) = decode_scalar(value).trim().parse::<u32>() {
+                                    if id > 0 && id <= u16::MAX as u32 {
+                                        sea.insert(id as u16);
+                                    }
+                                }
+                            }
+                            Token::RBrace | Token::Eof => break,
+                            _ => {}
+                        }
+                    }
+                } else {
+                    cursor.skip_value();
+                }
+            }
+            _ => {}
+        }
+    }
+    sea
+}
+
+// ---------------------------------------------------------------------------
 // Resource resolution and raster cache
 // ---------------------------------------------------------------------------
 
 struct MapResources {
     provinces_bmp: PathBuf,
     definition_csv: PathBuf,
+    region_txt: Option<PathBuf>,
+    default_map: Option<PathBuf>,
 }
 
 fn resource_roots(resolution: &ModResolution) -> Vec<PathBuf> {
@@ -433,19 +557,19 @@ fn resolve_map_resources(resolution: &ModResolution) -> Result<MapResources, Map
     if roots.is_empty() {
         return Err(MapError::MissingGameDir);
     }
-    let provinces_bmp = roots
-        .iter()
-        .map(|root| root.join("map").join("provinces.bmp"))
-        .find(|path| path.is_file())
-        .ok_or(MapError::MissingProvincesBmp)?;
-    let definition_csv = roots
-        .iter()
-        .map(|root| root.join("map").join("definition.csv"))
-        .find(|path| path.is_file())
-        .ok_or(MapError::MissingDefinitionCsv)?;
+    let find = |name: &str| {
+        roots
+            .iter()
+            .map(|root| root.join("map").join(name))
+            .find(|path| path.is_file())
+    };
+    let provinces_bmp = find("provinces.bmp").ok_or(MapError::MissingProvincesBmp)?;
+    let definition_csv = find("definition.csv").ok_or(MapError::MissingDefinitionCsv)?;
     Ok(MapResources {
         provinces_bmp,
         definition_csv,
+        region_txt: find("region.txt"),
+        default_map: find("default.map"),
     })
 }
 
@@ -455,6 +579,9 @@ struct MapRaster {
     height: u32,
     ids: Vec<u16>,
     definitions: BTreeMap<u16, String>,
+    province_state: HashMap<u16, String>,
+    states: Vec<MapState>,
+    sea_ids: BTreeSet<u16>,
 }
 
 fn file_stamp(path: &Path) -> String {
@@ -475,10 +602,20 @@ fn cache_key(resolution: &ModResolution, resources: &MapResources) -> String {
         .map(|p| p.to_string_lossy().to_string())
         .collect();
     format!(
-        "roots={};bmp={};def={}",
+        "roots={};bmp={};def={};region={};default={}",
         roots.join(";"),
         file_stamp(&resources.provinces_bmp),
-        file_stamp(&resources.definition_csv)
+        file_stamp(&resources.definition_csv),
+        resources
+            .region_txt
+            .as_deref()
+            .map(file_stamp)
+            .unwrap_or_default(),
+        resources
+            .default_map
+            .as_deref()
+            .map(file_stamp)
+            .unwrap_or_default()
     )
 }
 
@@ -507,10 +644,66 @@ impl MapCache {
                 ));
             }
             let (width, height, ids) = build_raster(&bmp_bytes, &layout, &defs)?;
-            let definitions = defs
+            let definitions: BTreeMap<u16, String> = defs
                 .by_id
                 .into_iter()
                 .map(|(id, def)| (id, def.name))
+                .collect();
+            let sea_ids = resources
+                .default_map
+                .as_deref()
+                .and_then(|path| fs::read(path).ok())
+                .map(|bytes| parse_sea_starts(&bytes))
+                .unwrap_or_default();
+            let raw_states = resources
+                .region_txt
+                .as_deref()
+                .and_then(|path| fs::read(path).ok())
+                .map(|bytes| parse_region_txt(&bytes))
+                .unwrap_or_default();
+            let mut province_state: HashMap<u16, String> = HashMap::new();
+            let mut state_entries: Vec<(String, Vec<u16>)> = Vec::new();
+            for (state_key, province_ids) in raw_states {
+                let mut kept = Vec::new();
+                for id in province_ids {
+                    // Only land provinces present in definition.csv belong to
+                    // a state, and the first state listed wins if mods repeat
+                    // a province.
+                    if !definitions.contains_key(&id)
+                        || sea_ids.contains(&id)
+                        || province_state.contains_key(&id)
+                    {
+                        continue;
+                    }
+                    province_state.insert(id, state_key.clone());
+                    kept.push(id);
+                }
+                if !kept.is_empty() {
+                    kept.sort_unstable();
+                    state_entries.push((state_key, kept));
+                }
+            }
+            let state_keys: Vec<String> =
+                state_entries.iter().map(|(key, _)| key.clone()).collect();
+            let state_names = load_localisation_values(
+                &resolution.mods,
+                resolution.game_dir.as_deref(),
+                &state_keys,
+            );
+            let states = state_entries
+                .into_iter()
+                .map(|(state_key, provinces)| {
+                    let name = state_names
+                        .get(&state_key)
+                        .map(|value| value.trim().to_string())
+                        .filter(|value| !value.is_empty())
+                        .unwrap_or_else(|| state_key.clone());
+                    MapState {
+                        id: state_key,
+                        name,
+                        provinces,
+                    }
+                })
                 .collect();
             self.key = Some(key);
             self.raster = Some(MapRaster {
@@ -518,6 +711,9 @@ impl MapCache {
                 height,
                 ids,
                 definitions,
+                province_state,
+                states,
+                sea_ids,
             });
         }
         self.raster
@@ -848,6 +1044,8 @@ fn build_map_data(
                     owner: String::new(),
                     controller: String::new(),
                     population: 0,
+                    state: raster.province_state.get(id).cloned().unwrap_or_default(),
+                    sea: raster.sea_ids.contains(id),
                 },
             )
         })
@@ -868,12 +1066,16 @@ fn build_map_data(
         if !in_definition {
             stats.provinces_not_in_definition += 1;
         }
+        let state = raster.province_state.get(&id).cloned().unwrap_or_default();
+        let sea = raster.sea_ids.contains(&id);
         let entry = provinces.entry(id).or_insert_with(|| MapProvince {
             id,
             name: String::new(),
             owner: String::new(),
             controller: String::new(),
             population: 0,
+            state,
+            sea,
         });
         if !saved.name.is_empty() {
             entry.name = saved.name.clone();
@@ -882,13 +1084,16 @@ fn build_map_data(
         entry.controller = saved.controller.clone();
         entry.population = saved.population;
 
+        let visible = present_ids.contains(&id) && !entry.sea;
         if !saved.owner.is_empty() {
-            if !present_ids.contains(&id) {
+            if !visible {
                 stats.owned_provinces_not_on_map += 1;
             }
             tags.insert(saved.owner.clone());
-            *owned_counts.entry(saved.owner.clone()).or_insert(0) += 1;
-            *owned_population.entry(saved.owner.clone()).or_insert(0) += saved.population;
+            if visible {
+                *owned_counts.entry(saved.owner.clone()).or_insert(0) += 1;
+                *owned_population.entry(saved.owner.clone()).or_insert(0) += saved.population;
+            }
         }
         if !saved.controller.is_empty() {
             tags.insert(saved.controller.clone());
@@ -946,6 +1151,7 @@ fn build_map_data(
         height: raster.height,
         provinces: provinces.into_values().collect(),
         countries,
+        states: raster.states.clone(),
         mods: resolution.mod_names(),
         save_mod: resolution.save_mod_name.clone(),
         stats,
@@ -1091,6 +1297,16 @@ start_date="1836.1.1"
     name="Sea"
     garrison=100.0
 }
+7=
+{
+    name="Modland"
+    owner="FRA"
+    controller="ENG"
+    farmers=
+    {
+        size=4
+    }
+}
 FRA=
 {
 	government="monarchy"
@@ -1156,15 +1372,66 @@ FRA=
     }
 
     #[test]
-    fn rejects_invalid_bmp_and_scales_large_maps() {
+    fn rejects_invalid_bmp_and_keeps_native_map_resolution() {
         assert!(matches!(
             parse_bmp_layout(b"not a bitmap"),
             Err(MapError::InvalidBmp(_))
         ));
-        assert_eq!(scaled_dimensions(5632, 2048), (2816, 1024));
+        assert_eq!(scaled_dimensions(5632, 2048), (5632, 2048));
+        assert_eq!(scaled_dimensions(5616, 2160), (5616, 2160));
         assert_eq!(scaled_dimensions(100, 50), (100, 50));
-        let (w, h) = scaled_dimensions(5616, 2160);
+        let (w, h) = scaled_dimensions(20000, 10000);
         assert!(w <= MAX_RASTER_WIDTH && h <= MAX_RASTER_HEIGHT);
+    }
+
+    #[test]
+    fn parses_region_txt_keys_and_default_map_sea_starts() {
+        assert!(is_state_key("SIC_753"));
+        assert!(is_state_key("ENG_1264"));
+        assert!(is_state_key("NA_1"));
+        assert!(is_state_key("SA_1"));
+        assert!(!is_state_key("any_province_scope"));
+        assert!(!is_state_key("X_1"));
+        assert!(!is_state_key("TOOLONG_1"));
+        assert!(!is_state_key("ENG_"));
+        assert!(!is_state_key("eng_1"));
+
+        let region = br#"
+            # comment
+            SIC_753 = { 753 756 757 }
+            NA_1 = { 145 147 }
+            any_province_scope = { 1 2 3 4 5 }
+            bad_key = { 6 }
+            "#;
+        let parsed = parse_region_txt(region);
+        assert_eq!(
+            parsed,
+            vec![
+                ("SIC_753".to_string(), vec![753, 756, 757]),
+                ("NA_1".to_string(), vec![145, 147]),
+            ]
+        );
+
+        let default_map = br#"
+            max_provinces = 3249
+            sea_starts = { 2703 2704 99999 }
+            lakes = { 1 2 }
+            sea_starts_more = { 5 }
+        "#;
+        let sea = parse_sea_starts(default_map);
+        assert_eq!(sea.len(), 2);
+        assert!(sea.contains(&2703));
+        assert!(sea.contains(&2704));
+        assert!(!sea.contains(&1));
+    }
+
+    #[test]
+    fn parses_decimal_rgb_components_in_definition_csv() {
+        let csv = b"province;red;green;blue;x;x\n1825;208;17;223.;Zouar;x\n";
+        let defs = parse_definition_csv(csv);
+        let def = defs.by_id.get(&1825).unwrap();
+        assert_eq!(def.name, "Zouar");
+        assert_eq!(defs.color_to_id.get(&color_key(208, 17, 223)), Some(&1825));
     }
 
     #[test]
@@ -1262,7 +1529,19 @@ FRA=
         );
         write_file(
             &mod_dir.join("map").join("definition.csv"),
-            b"province;red;green;blue;x;x\r\n7;0;0;255;Modland;x\r\n8;0;255;0;Modland2;x\r\n",
+            b"province;red;green;blue;x;x\r\n7;0;0;255;Modland;x\r\n8;0;255;0;Modland2;x\r\n9;255;255;0;Unpainted;x\r\n",
+        );
+        write_file(
+            &mod_dir.join("localisation").join("00_states.csv"),
+            b"MOD_7;Mod State Seven;;;;;;;;\n",
+        );
+        write_file(
+            &mod_dir.join("map").join("region.txt"),
+            b"MOD_7 = { 7 8 999 }\nOTHER_7 = { 7 }\nany_province_scope = { 1 2 3 }\nLAND_9 = { 9 }\n",
+        );
+        write_file(
+            &mod_dir.join("map").join("default.map"),
+            b"max_provinces = 10\nsea_starts = { 8 }\n",
         );
 
         let save_path = root
@@ -1284,10 +1563,10 @@ FRA=
         assert_eq!(data.save_mod, None);
         assert_eq!(data.mods, vec!["TestMod".to_string()]);
 
-        // Province 7 and 8 come from the mod definition; 1 and 2 from the save
-        // are flagged as not present in definition but still exposed.
-        assert!(data.stats.provinces_not_in_definition >= 2);
-        assert_eq!(data.stats.save_provinces, 3);
+        // Provinces 7, 8 and 9 come from the mod definition; 1, 2 and 3 from
+        // the save are flagged as not present in definition but still exposed.
+        assert_eq!(data.stats.provinces_not_in_definition, 3);
+        assert_eq!(data.stats.save_provinces, 4);
         assert_eq!(data.stats.owned_provinces_not_on_map, 2);
         assert!(!data.stats.no_owned_provinces);
 
@@ -1296,6 +1575,8 @@ FRA=
         assert_eq!(p1.owner, "FRA");
         assert_eq!(p1.controller, "FRA");
         assert_eq!(p1.population, (10 + 3) * 4);
+        assert_eq!(p1.state, "");
+        assert!(!p1.sea);
 
         let p2 = data.provinces.iter().find(|p| p.id == 2).unwrap();
         assert_eq!(p2.owner, "FRA");
@@ -1308,21 +1589,57 @@ FRA=
         assert_eq!(p3.controller, "");
         assert_eq!(p3.population, 0);
 
+        let p7 = data.provinces.iter().find(|p| p.id == 7).unwrap();
+        assert_eq!(p7.name, "Modland");
+        assert_eq!(p7.owner, "FRA");
+        assert_eq!(p7.controller, "ENG");
+        assert_eq!(p7.population, 16);
+        assert_eq!(p7.state, "MOD_7");
+        assert!(!p7.sea);
+
+        // Province 8 is a sea zone, so it is not part of state MOD_7.
+        let p8 = data.provinces.iter().find(|p| p.id == 8).unwrap();
+        assert!(p8.sea);
+        assert_eq!(p8.state, "");
+
+        // Province 9 belongs to a state without localisation: the key is used.
+        let p9 = data.provinces.iter().find(|p| p.id == 9).unwrap();
+        assert_eq!(p9.state, "LAND_9");
+        assert!(!p9.sea);
+
+        let mod_state = data
+            .states
+            .iter()
+            .find(|state| state.id == "MOD_7")
+            .unwrap();
+        assert_eq!(mod_state.name, "Mod State Seven");
+        assert_eq!(mod_state.provinces, vec![7]);
+        let fallback_state = data
+            .states
+            .iter()
+            .find(|state| state.id == "LAND_9")
+            .unwrap();
+        assert_eq!(fallback_state.name, "LAND_9");
+        assert_eq!(fallback_state.provinces, vec![9]);
+        assert_eq!(data.states.len(), 2);
+
+        // Only owned provinces that are actually rendered on the map count
+        // towards a country's province and population totals.
         let fra = data.countries.iter().find(|c| c.tag == "FRA").unwrap();
         assert_eq!(fra.name, "Kingdom of France");
         assert_eq!(fra.color, [20, 50, 210]);
-        assert_eq!(fra.provinces, 2);
-        assert_eq!(fra.population, 52 + 20);
+        assert_eq!(fra.provinces, 1);
+        assert_eq!(fra.population, 16);
         let eng = data.countries.iter().find(|c| c.tag == "ENG").unwrap();
         assert_eq!(eng.name, "England");
         assert_eq!(eng.provinces, 0);
+        assert_eq!(eng.population, 0);
 
-        // Cache invalidation: overwrite the mod definition with same size but
-        // new timestamp and id 9.
+        // Cache invalidation: overwrite the mod definition with a new
+        // timestamp and id 9 instead of 7.
         let def_path = mod_dir.join("map").join("definition.csv");
         let new_csv =
             b"province;red;green;blue;x;x\r\n9;0;0;255;Modland;x\r\n8;0;255;0;Modland2;x\r\n";
-        assert_eq!(new_csv.len(), fs::read(&def_path).unwrap().len());
         write_file(&def_path, new_csv);
         let future = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
         fs::File::options()
@@ -1341,6 +1658,10 @@ FRA=
         };
         let data = analyze_map_cached(&mut cache, &save_path, &base_only).unwrap();
         assert_eq!(data.raster, vec![1, 2, 0, 0]);
+        assert!(data.states.is_empty());
+        let fra = data.countries.iter().find(|c| c.tag == "FRA").unwrap();
+        assert_eq!(fra.provinces, 2);
+        assert_eq!(fra.population, 52 + 20);
         let _ = fs::remove_dir_all(&root);
     }
 

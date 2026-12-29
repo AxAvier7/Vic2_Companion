@@ -264,12 +264,16 @@ export interface GameConfig {
 // Political world map
 // ---------------------------------------------------------------------------
 
+export type MapViewMode = "political" | "provinces" | "states";
+
 export interface MapProvince {
   id: number;
   name: string;
   owner: string;
   controller: string;
   population: number;
+  state: string;
+  sea: boolean;
 }
 
 export interface MapCountry {
@@ -280,12 +284,19 @@ export interface MapCountry {
   population: number;
 }
 
+export interface MapState {
+  id: string;
+  name: string;
+  provinces: number[];
+}
+
 export interface MapMetadata {
   metadata: SaveMetadata;
   width: number;
   height: number;
   provinces: MapProvince[];
   countries: MapCountry[];
+  states: MapState[];
   mods: string[];
   saveMod: string | null;
   warnings: string[];

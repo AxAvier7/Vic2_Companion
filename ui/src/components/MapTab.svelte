@@ -1,10 +1,16 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import type { GameConfig, MapCountry, MapMetadata } from "../lib/types";
+  import type {
+    GameConfig,
+    MapCountry,
+    MapMetadata,
+    MapViewMode,
+  } from "../lib/types";
   import { invoke, isTauri } from "../lib/brief";
   import { exportFileName, pickExportPath, savePngDataUrl } from "../lib/export";
   import { formatNumber } from "../lib/format";
   import { localeTag, t } from "../lib/i18n.svelte";
+  import { cssRgb, highlightCountryColor } from "../lib/mapColors";
   import { persistViewPrefs, prefs } from "../lib/prefs.svelte";
   import Flag from "./Flag.svelte";
   import ResetViewButton from "./ResetViewButton.svelte";
@@ -28,8 +34,17 @@
   let error = $state("");
   let request = 0;
 
-  let selectedTag = $state(prefs.map.selectedTag);
+  let selectedTag = $state("");
+  let viewMode = $state<MapViewMode>(prefs.map.viewMode);
   let query = $state("");
+
+  const VIEW_MODES: readonly MapViewMode[] = ["political", "provinces", "states"];
+
+  function modeLabel(mode: MapViewMode): string {
+    if (mode === "provinces") return t("map.viewProvinces");
+    if (mode === "states") return t("map.viewStates");
+    return t("map.viewPolitical");
+  }
 
   let mapRef = $state<{
     pngDataUrl: (title?: string) => string | null;
@@ -43,7 +58,7 @@
     const meta = metadata;
     if (!meta) return [] as MapCountry[];
     return [...meta.countries]
-      .filter((c) => c.provinces > 0 || c.population > 0)
+      .filter((c) => c.provinces > 0)
       .sort((a, b) => {
         const left = (a.name || a.tag).toLocaleLowerCase(localeTag());
         const right = (b.name || b.tag).toLocaleLowerCase(localeTag());
@@ -62,11 +77,13 @@
   });
 
   const selectedCountry = $derived(
-    selectedTag ? (metadata?.countries.find((c) => c.tag === selectedTag) ?? null) : null,
+    selectedTag
+      ? (metadata?.countries.find((c) => c.tag === selectedTag && c.provinces > 0) ?? null)
+      : null,
   );
 
   $effect(() => {
-    prefs.map.selectedTag = selectedTag;
+    prefs.map.viewMode = viewMode;
     persistViewPrefs();
   });
 
@@ -102,6 +119,7 @@
     error = "";
     metadata = null;
     raster = null;
+    selectedTag = "";
     loading = true;
     try {
       if (!isTauri()) throw new Error(t("app.noBackend"));
@@ -111,7 +129,10 @@
       const raw = await invoke<unknown>("load_map_raster", { token: meta.rasterToken });
       if (req !== request) return;
       const ids = decodeRaster(raw, meta);
-      if (selectedTag && !meta.countries.some((c) => c.tag === selectedTag)) {
+      if (
+        selectedTag &&
+        !meta.countries.some((c) => c.tag === selectedTag && c.provinces > 0)
+      ) {
         selectedTag = "";
       }
       metadata = meta;
@@ -142,7 +163,9 @@
       pngError = t("map.pngNotReady");
       return;
     }
-    const dataUrl = mapRef?.pngDataUrl(t("map.pngTitle", { date: metadata.metadata.date }));
+    const dataUrl = mapRef?.pngDataUrl(
+      t("map.pngTitle", { view: modeLabel(viewMode), date: metadata.metadata.date }),
+    );
     if (!dataUrl) {
       pngError = t("map.pngNotReady");
       return;
@@ -150,7 +173,7 @@
     pngBusy = true;
     try {
       const path = await pickExportPath(
-        exportFileName("vic2-mapa-politico", metadata.metadata.date, "png"),
+        exportFileName(`vic2-mapa-${viewMode}`, metadata.metadata.date, "png"),
         "png",
         t("map.pngFilter"),
       );
@@ -172,6 +195,18 @@
       <p class="muted intro">{t("map.intro")}</p>
     </div>
     <div class="panel-tools">
+      <div class="view-switch" role="group" aria-label={t("map.viewMode")}>
+        {#each VIEW_MODES as mode (mode)}
+          <button
+            type="button"
+            class:active={viewMode === mode}
+            aria-pressed={viewMode === mode}
+            onclick={() => (viewMode = mode)}
+          >
+            {modeLabel(mode)}
+          </button>
+        {/each}
+      </div>
       <ResetViewButton onreset={resetView} />
       <button
         type="button"
@@ -189,8 +224,9 @@
       <span>
         {t("map.summary", {
           date: metadata.metadata.date,
-          countries: metadata.countries.length,
+          countries: countries.length,
           provinces: metadata.provinces.length,
+          states: metadata.states.length,
         })}
       </span>
       {#if metadata.mods.length > 0}
@@ -235,22 +271,39 @@
           {metadata}
           {raster}
           {selectedTag}
+          {viewMode}
           onOpenCountry={(tag) => onOpenCountry?.(tag)}
         />
         <div class="legend muted">
           <span class="legend-item">
             <span class="swatch water"></span>{t("map.water")}
           </span>
-          <span class="legend-item">
-            <span class="swatch unowned"></span>{t("map.unowned")}
-          </span>
-          {#if selectedCountry}
+          {#if viewMode === "political"}
             <span class="legend-item">
+              <span class="swatch unowned"></span>{t("map.unowned")}
+            </span>
+          {:else}
+            <span class="legend-item">
+              {viewMode === "provinces"
+                ? t("map.legendProvinces")
+                : t("map.legendStates")}
+            </span>
+          {/if}
+          {#if selectedCountry}
+            <span class="legend-item selected-legend">
               <span
-                class="swatch"
-                style={`background: rgb(${selectedCountry.color[0]}, ${selectedCountry.color[1]}, ${selectedCountry.color[2]});`}
+                class="swatch selected-swatch"
+                style={`background: ${cssRgb(highlightCountryColor(selectedCountry.color))};`}
               ></span>{t("map.selectedLegend")}:
               {selectedCountry.name || selectedCountry.tag}
+              <button
+                type="button"
+                class="link-btn"
+                onclick={() => (selectedTag = "")}
+                title={t("map.clearSelection")}
+              >
+                {t("map.clearSelection")}
+              </button>
             </span>
           {/if}
           <span class="legend-hints">
@@ -301,13 +354,18 @@
               <span class="muted">{t("map.population")}</span>
               <strong>{formatNumber(selectedCountry.population)}</strong>
             </div>
-            <button
-              type="button"
-              class="primary"
-              onclick={() => onOpenCountry?.(selectedCountry.tag)}
-            >
-              {t("map.openCountry")}
-            </button>
+            <div class="selected-actions">
+              <button
+                type="button"
+                class="primary"
+                onclick={() => onOpenCountry?.(selectedCountry.tag)}
+              >
+                {t("map.openCountry")}
+              </button>
+              <button type="button" class="secondary" onclick={() => (selectedTag = "")}>
+                {t("map.clearSelection")}
+              </button>
+            </div>
           </div>
         {/if}
       </aside>
@@ -331,6 +389,31 @@
   .map-head h2 {
     margin: 0 0 0.25rem;
     font-size: 1.1rem;
+  }
+  .view-switch {
+    display: inline-flex;
+    padding: 0.15rem;
+    gap: 0.15rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--panel);
+  }
+  .view-switch button {
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: inherit;
+    padding: 0.3rem 0.65rem;
+    font-size: 0.82rem;
+    cursor: pointer;
+  }
+  .view-switch button:hover:not(.active) {
+    background: var(--panel-2);
+  }
+  .view-switch button.active {
+    background: var(--accent);
+    color: #1b1d22;
+    font-weight: 600;
   }
   .intro {
     margin: 0;
@@ -411,6 +494,22 @@
   .swatch.unowned {
     background: rgb(92, 96, 104);
   }
+  .swatch.selected-swatch {
+    border-color: rgb(255, 216, 74);
+    box-shadow: 0 0 0 1px rgba(26, 24, 20, 0.9);
+  }
+  .selected-legend {
+    color: var(--text);
+  }
+  .link-btn {
+    border: none;
+    background: transparent;
+    color: var(--accent);
+    padding: 0;
+    font-size: 0.76rem;
+    text-decoration: underline;
+    cursor: pointer;
+  }
   .legend-hints {
     margin-left: auto;
     display: inline-flex;
@@ -490,5 +589,9 @@
     gap: 0.2rem 0.5rem;
     font-size: 0.82rem;
     align-items: center;
+  }
+  .selected-actions {
+    display: flex;
+    gap: 0.4rem;
   }
 </style>

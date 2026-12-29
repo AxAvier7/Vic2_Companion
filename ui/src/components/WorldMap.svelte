@@ -1,28 +1,55 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import type { MapCountry, MapMetadata, MapProvince } from "../lib/types";
+  import type {
+    MapCountry,
+    MapMetadata,
+    MapProvince,
+    MapViewMode,
+  } from "../lib/types";
   import { formatNumber } from "../lib/format";
   import { t } from "../lib/i18n.svelte";
+  import {
+    SELECTION_OUTLINE,
+    SELECTION_OUTLINE_DARK,
+    UNOWNED,
+    WATER,
+    blendColor,
+    highlightCountryColor,
+    provinceColor,
+    stateColor,
+  } from "../lib/mapColors";
+  import type { Rgb } from "../lib/mapColors";
   import Flag from "./Flag.svelte";
 
   let {
     metadata,
     raster,
     selectedTag = "",
+    viewMode = "political",
     onOpenCountry,
   }: {
     metadata: MapMetadata;
     raster: Uint16Array;
     selectedTag?: string;
+    viewMode?: MapViewMode;
     onOpenCountry?: (tag: string) => void;
   } = $props();
 
-  const WATER: [number, number, number] = [47, 111, 159];
-  const UNOWNED: [number, number, number] = [92, 96, 104];
-  const SELECTED_TINT: [number, number, number] = [201, 162, 39];
-  const SELECTED_MIX = 0.45;
+  const BORDER_DARK: Rgb = [18, 20, 26];
+  const STATE_BORDER_DARK: Rgb = [28, 22, 18];
+  const LITTLE_ENDIAN = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
   const MIN_ZOOM = 1;
   const MAX_ZOOM = 12;
+
+  function packColor(color: Rgb): number {
+    return LITTLE_ENDIAN
+      ? (((255 << 24) | (color[2] << 16) | (color[1] << 8) | color[0]) >>> 0)
+      : (((color[0] << 24) | (color[1] << 16) | (color[2] << 8) | 255) >>> 0);
+  }
+
+  const WATER32 = packColor(WATER);
+  const SELECTION_OUTLINE32 = packColor(SELECTION_OUTLINE);
+  const SELECTION_OUTLINE_DARK32 = packColor(SELECTION_OUTLINE_DARK);
 
   let wrap = $state<HTMLDivElement | null>(null);
   let canvas = $state<HTMLCanvasElement | null>(null);
@@ -43,17 +70,47 @@
     flagTag: string;
     owner: string;
     controller: string;
+    state: string;
     population: string;
     water: boolean;
+    sea: boolean;
   } | null>(null);
 
-  // Offscreen canvas at the raster resolution (province ids). The visible
-  // canvas only scales this image, so resizing is cheap and the exported PNG
-  // is always at full map resolution.
+  // Offscreen canvas at the native raster resolution. The visible canvas only
+  // scales this image, so resizing is cheap and the exported PNG is always at
+  // full map resolution.
   let baseCanvas: HTMLCanvasElement | null = null;
   let imageData: ImageData | null = null;
   let imageWidth = 0;
   let imageHeight = 0;
+
+  interface GeoCache {
+    metadata: MapMetadata;
+    ids: Uint16Array;
+    seaFlag: Uint8Array;
+    ownerCode: Int32Array;
+    stateCode: Int32Array;
+    tagCode: Map<string, number>;
+    borderMask: Uint8Array;
+    tProv: number;
+    tState: number;
+    tCountry: number;
+    tSelInner: number;
+    tSelOuter: number;
+  }
+
+  interface Palettes {
+    metadata: MapMetadata;
+    mode: MapViewMode;
+    base: Uint32Array;
+    highlight: Uint32Array;
+    provinceBorder: Uint32Array;
+    stateBorder: Uint32Array;
+    countryBorder: Uint32Array;
+  }
+
+  let geo: GeoCache | null = null;
+  let palettes: Palettes | null = null;
 
   const provinceById = $derived.by(() => {
     const map = new Map<number, MapProvince>();
@@ -67,6 +124,12 @@
     return map;
   });
 
+  const stateNameById = $derived.by(() => {
+    const map = new Map<string, string>();
+    for (const state of metadata.states) map.set(state.id, state.name || state.id);
+    return map;
+  });
+
   function countryLabel(tag: string): string {
     if (!tag) return "—";
     const country = countryByTag.get(tag);
@@ -75,19 +138,249 @@
     return name === tag ? tag : `${name} (${tag})`;
   }
 
-  function blend(
-    color: [number, number, number],
-    tint: [number, number, number],
-    amount: number,
-  ): [number, number, number] {
-    return [
-      Math.round(color[0] + (tint[0] - color[0]) * amount),
-      Math.round(color[1] + (tint[1] - color[1]) * amount),
-      Math.round(color[2] + (tint[2] - color[2]) * amount),
-    ];
+  function isLandNeighbor(ids: Uint16Array, seaFlag: Uint8Array, index: number): number {
+    const other = ids[index];
+    return other !== 0 && seaFlag[other] === 0 ? other : 0;
   }
 
-  function paintMap(meta: MapMetadata, ids: Uint16Array, selected: string): void {
+  function differsProvince(
+    ids: Uint16Array,
+    seaFlag: Uint8Array,
+    width: number,
+    height: number,
+    x: number,
+    y: number,
+    id: number,
+    t: number,
+  ): boolean {
+    const index = y * width + x;
+    if (x >= t) {
+      const other = isLandNeighbor(ids, seaFlag, index - t);
+      if (other !== 0 && other !== id) return true;
+    }
+    if (x + t < width) {
+      const other = isLandNeighbor(ids, seaFlag, index + t);
+      if (other !== 0 && other !== id) return true;
+    }
+    if (y >= t) {
+      const other = isLandNeighbor(ids, seaFlag, index - t * width);
+      if (other !== 0 && other !== id) return true;
+    }
+    if (y + t < height) {
+      const other = isLandNeighbor(ids, seaFlag, index + t * width);
+      if (other !== 0 && other !== id) return true;
+    }
+    return false;
+  }
+
+  function differsState(
+    ids: Uint16Array,
+    seaFlag: Uint8Array,
+    stateCode: Int32Array,
+    width: number,
+    height: number,
+    x: number,
+    y: number,
+    id: number,
+    t: number,
+  ): boolean {
+    const index = y * width + x;
+    const code = stateCode[id];
+    if (x >= t) {
+      const other = isLandNeighbor(ids, seaFlag, index - t);
+      if (other !== 0 && stateCode[other] !== code) return true;
+    }
+    if (x + t < width) {
+      const other = isLandNeighbor(ids, seaFlag, index + t);
+      if (other !== 0 && stateCode[other] !== code) return true;
+    }
+    if (y >= t) {
+      const other = isLandNeighbor(ids, seaFlag, index - t * width);
+      if (other !== 0 && stateCode[other] !== code) return true;
+    }
+    if (y + t < height) {
+      const other = isLandNeighbor(ids, seaFlag, index + t * width);
+      if (other !== 0 && stateCode[other] !== code) return true;
+    }
+    return false;
+  }
+
+  function differsCountry(
+    ids: Uint16Array,
+    seaFlag: Uint8Array,
+    ownerCode: Int32Array,
+    width: number,
+    height: number,
+    x: number,
+    y: number,
+    id: number,
+    t: number,
+  ): boolean {
+    const index = y * width + x;
+    const code = ownerCode[id];
+    if (x >= t) {
+      const other = isLandNeighbor(ids, seaFlag, index - t);
+      if (other !== 0 && ownerCode[other] !== code) return true;
+    }
+    if (x + t < width) {
+      const other = isLandNeighbor(ids, seaFlag, index + t);
+      if (other !== 0 && ownerCode[other] !== code) return true;
+    }
+    if (y >= t) {
+      const other = isLandNeighbor(ids, seaFlag, index - t * width);
+      if (other !== 0 && ownerCode[other] !== code) return true;
+    }
+    if (y + t < height) {
+      const other = isLandNeighbor(ids, seaFlag, index + t * width);
+      if (other !== 0 && ownerCode[other] !== code) return true;
+    }
+    return false;
+  }
+
+  function differsSelected(
+    ids: Uint16Array,
+    ownerCode: Int32Array,
+    width: number,
+    height: number,
+    x: number,
+    y: number,
+    t: number,
+    selectedCode: number,
+  ): boolean {
+    const index = y * width + x;
+    if (x >= t && ownerCode[ids[index - t]] !== selectedCode) return true;
+    if (x + t < width && ownerCode[ids[index + t]] !== selectedCode) return true;
+    if (y >= t && ownerCode[ids[index - t * width]] !== selectedCode) return true;
+    if (y + t < height && ownerCode[ids[index + t * width]] !== selectedCode) return true;
+    return false;
+  }
+
+  function ensureGeo(meta: MapMetadata, ids: Uint16Array): GeoCache {
+    const width = meta.width;
+    const height = meta.height;
+    const seaFlag = new Uint8Array(65536);
+    const ownerCode = new Int32Array(65536);
+    const stateCode = new Int32Array(65536);
+    const tagCode = new Map<string, number>();
+    const stateIndexById = new Map<string, number>();
+
+    meta.countries.forEach((country, index) => {
+      tagCode.set(country.tag, index + 1);
+    });
+    meta.states.forEach((state, index) => {
+      const code = index + 1;
+      stateIndexById.set(state.id, code);
+      for (const provinceId of state.provinces) {
+        if (provinceId > 0 && provinceId <= 65535) stateCode[provinceId] = code;
+      }
+    });
+    for (const province of meta.provinces) {
+      const id = province.id;
+      if (id <= 0 || id > 65535) continue;
+      if (province.sea) {
+        seaFlag[id] = 1;
+        ownerCode[id] = 0;
+        stateCode[id] = 0;
+        continue;
+      }
+      ownerCode[id] = province.owner ? (tagCode.get(province.owner) ?? 0) : 0;
+      if (stateCode[id] === 0) {
+        const stateCodeValue = province.state ? stateIndexById.get(province.state) : undefined;
+        stateCode[id] = stateCodeValue ?? -id;
+      }
+    }
+
+    const unit = Math.max(1, Math.round(width / 1400));
+    const tProv = Math.max(1, unit);
+    const tState = Math.max(2, Math.round(unit * 1.75));
+    const tCountry = Math.max(2, Math.round(unit * 2.5));
+    const tSelInner = Math.max(2, unit * 3);
+    const tSelOuter = tSelInner + Math.max(1, unit);
+    const borderMask = new Uint8Array(width * height);
+    for (let y = 0; y < height; y++) {
+      const row = y * width;
+      for (let x = 0; x < width; x++) {
+        const index = row + x;
+        const id = ids[index];
+        if (id === 0 || seaFlag[id] !== 0) continue;
+        let mask = 0;
+        if (differsProvince(ids, seaFlag, width, height, x, y, id, tProv)) mask |= 1;
+        if (differsState(ids, seaFlag, stateCode, width, height, x, y, id, tState)) {
+          mask |= 2;
+        }
+        if (differsCountry(ids, seaFlag, ownerCode, width, height, x, y, id, tCountry)) {
+          mask |= 4;
+        }
+        borderMask[index] = mask;
+      }
+    }
+    return {
+      metadata: meta,
+      ids,
+      seaFlag,
+      ownerCode,
+      stateCode,
+      tagCode,
+      borderMask,
+      tProv,
+      tState,
+      tCountry,
+      tSelInner,
+      tSelOuter,
+    };
+  }
+
+  function buildPalettes(meta: MapMetadata, mode: MapViewMode): Palettes {
+    const base = new Uint32Array(65536).fill(WATER32);
+    const highlight = new Uint32Array(65536).fill(WATER32);
+    const provinceBorder = new Uint32Array(65536).fill(WATER32);
+    const stateBorder = new Uint32Array(65536).fill(WATER32);
+    const countryBorder = new Uint32Array(65536).fill(WATER32);
+    const countries = new Map<string, MapCountry>();
+    for (const country of meta.countries) countries.set(country.tag, country);
+    const states = new Map<string, { id: string; name: string }>();
+    for (const state of meta.states) states.set(state.id, state);
+
+    for (const province of meta.provinces) {
+      const id = province.id;
+      if (id <= 0 || id > 65535 || province.sea) continue;
+      let politicalColor: Rgb = UNOWNED;
+      if (province.owner) {
+        const country = countries.get(province.owner);
+        if (country) politicalColor = country.color;
+      }
+      let color: Rgb;
+      if (mode === "political") {
+        color = politicalColor;
+      } else if (mode === "provinces") {
+        color = provinceColor(id, province.name);
+      } else {
+        const state = province.state ? states.get(province.state) : undefined;
+        color = state ? stateColor(state.id, state.name) : provinceColor(id, province.name);
+      }
+      base[id] = packColor(color);
+      highlight[id] = packColor(highlightCountryColor(politicalColor));
+      provinceBorder[id] = packColor(blendColor(color, BORDER_DARK, 0.36));
+      stateBorder[id] = packColor(blendColor(color, STATE_BORDER_DARK, 0.62));
+      countryBorder[id] = packColor(blendColor(color, BORDER_DARK, 0.85));
+    }
+    return {
+      metadata: meta,
+      mode,
+      base,
+      highlight,
+      provinceBorder,
+      stateBorder,
+      countryBorder,
+    };
+  }
+
+  function paintMap(
+    meta: MapMetadata,
+    ids: Uint16Array,
+    selected: string,
+    mode: MapViewMode,
+  ): void {
     const width = meta.width;
     const height = meta.height;
     if (width <= 0 || height <= 0 || ids.length !== width * height) return;
@@ -97,6 +390,7 @@
       zoom = 1;
       panX = 0;
       panY = 0;
+      tip = null;
     }
 
     if (!baseCanvas) baseCanvas = document.createElement("canvas");
@@ -113,37 +407,76 @@
       imageHeight = height;
     }
 
-    // Province id -> RGB lookup table (id 0 and unknown ids stay water).
-    const table = new Uint8Array(65536 * 3);
-    for (let id = 0; id < 65536; id++) {
-      const offset = id * 3;
-      table[offset] = WATER[0];
-      table[offset + 1] = WATER[1];
-      table[offset + 2] = WATER[2];
+    const cachedGeo =
+      geo && geo.metadata === meta && geo.ids === ids ? geo : ensureGeo(meta, ids);
+    geo = cachedGeo;
+    if (!palettes || palettes.metadata !== meta || palettes.mode !== mode) {
+      palettes = buildPalettes(meta, mode);
     }
-    for (const province of meta.provinces) {
-      if (province.id <= 0 || province.id > 65535) continue;
-      let color: [number, number, number] = UNOWNED;
-      if (province.owner) {
-        const country = countryByTag.get(province.owner);
-        if (country) color = country.color;
-      }
-      if (selected && province.owner === selected) {
-        color = blend(color, SELECTED_TINT, SELECTED_MIX);
-      }
-      const offset = province.id * 3;
-      table[offset] = color[0];
-      table[offset + 1] = color[1];
-      table[offset + 2] = color[2];
-    }
+    const palette = palettes;
+    const selectedCode = selected ? (cachedGeo.tagCode.get(selected) ?? 0) : 0;
+    const isPolitical = mode === "political";
+    const out32 = new Uint32Array(imageData.data.buffer);
+    const { seaFlag, ownerCode, borderMask, tSelInner, tSelOuter } = cachedGeo;
+    const baseColors = palette.base;
+    const highlightColors = palette.highlight;
+    const provinceBorders = palette.provinceBorder;
+    const stateBorders = palette.stateBorder;
+    const countryBorders = palette.countryBorder;
 
-    const data = imageData.data;
-    for (let index = 0, pixel = 0; index < ids.length; index++, pixel += 4) {
-      const offset = ids[index] * 3;
-      data[pixel] = table[offset];
-      data[pixel + 1] = table[offset + 1];
-      data[pixel + 2] = table[offset + 2];
-      data[pixel + 3] = 255;
+    for (let y = 0; y < height; y++) {
+      const row = y * width;
+      for (let x = 0; x < width; x++) {
+        const index = row + x;
+        const id = ids[index];
+        if (id === 0 || seaFlag[id] !== 0) {
+          out32[index] = WATER32;
+          continue;
+        }
+        let color = baseColors[id];
+        if (selectedCode !== 0 && ownerCode[id] === selectedCode) {
+          if (isPolitical) color = highlightColors[id];
+          if (
+            differsSelected(
+              ids,
+              ownerCode,
+              width,
+              height,
+              x,
+              y,
+              tSelInner,
+              selectedCode,
+            )
+          ) {
+            color = SELECTION_OUTLINE32;
+          } else if (
+            differsSelected(
+              ids,
+              ownerCode,
+              width,
+              height,
+              x,
+              y,
+              tSelOuter,
+              selectedCode,
+            )
+          ) {
+            color = SELECTION_OUTLINE_DARK32;
+          }
+        } else {
+          const mask = borderMask[index];
+          if (isPolitical) {
+            if ((mask & 4) !== 0) color = countryBorders[id];
+            else if ((mask & 2) !== 0) color = stateBorders[id];
+            else if ((mask & 1) !== 0) color = provinceBorders[id];
+          } else if ((mask & 2) !== 0) {
+            color = stateBorders[id];
+          } else if ((mask & 1) !== 0) {
+            color = provinceBorders[id];
+          }
+        }
+        out32[index] = color;
+      }
     }
     baseCtx.putImageData(imageData, 0, 0);
     drawToScreen();
@@ -165,7 +498,8 @@
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cssWidth, cssHeight);
-    ctx.imageSmoothingEnabled = zoom < 3;
+    ctx.imageSmoothingEnabled = zoom < 6;
+    if (ctx.imageSmoothingEnabled) ctx.imageSmoothingQuality = "high";
     ctx.save();
     ctx.translate(panX * cssWidth, panY * cssHeight);
     ctx.scale(zoom, zoom);
@@ -238,8 +572,8 @@
     const wrapRect = wrap.getBoundingClientRect();
     const relX = event.clientX - wrapRect.left;
     const relY = event.clientY - wrapRect.top;
-    const tipWidth = 240;
-    const tipHeight = 118;
+    const tipWidth = 250;
+    const tipHeight = 156;
     const left =
       relX + 14 + tipWidth > wrapRect.width
         ? Math.max(4, relX - 14 - tipWidth)
@@ -257,8 +591,10 @@
         flagTag: "",
         owner: "",
         controller: "",
+        state: "",
         population: "",
         water: true,
+        sea: false,
       };
       return;
     }
@@ -271,11 +607,31 @@
         flagTag: "",
         owner: "—",
         controller: "—",
+        state: "—",
         population: "0",
         water: false,
+        sea: false,
       };
       return;
     }
+    if (province.sea) {
+      tip = {
+        left,
+        top,
+        title: province.name || t("map.tooltipWaterTitle"),
+        flagTag: "",
+        owner: "",
+        controller: "",
+        state: "",
+        population: "",
+        water: true,
+        sea: true,
+      };
+      return;
+    }
+    const stateName = province.state
+      ? (stateNameById.get(province.state) ?? province.state)
+      : t("map.noState");
     tip = {
       left,
       top,
@@ -283,8 +639,10 @@
       flagTag: province.owner || province.controller || "",
       owner: province.owner ? countryLabel(province.owner) : t("map.unowned"),
       controller: province.controller ? countryLabel(province.controller) : "—",
+      state: stateName,
       population: formatNumber(province.population),
       water: false,
+      sea: false,
     };
   }
 
@@ -342,12 +700,12 @@
     const hit = hitTest(event.clientX, event.clientY);
     if (!hit || !hit.id) return;
     const province = provinceById.get(hit.id);
-    if (!province) return;
+    if (!province || province.sea) return;
     const tag = province.owner || province.controller;
     if (tag) onOpenCountry?.(tag);
   }
 
-  /** Full-resolution PNG of the political map (including the selected highlight). */
+  /** Full-resolution PNG of the active map view (including the selection outline). */
   export function pngDataUrl(imageTitle = ""): string | null {
     if (!baseCanvas || !baseCanvas.width || !baseCanvas.height) return null;
     const source = baseCanvas;
@@ -376,7 +734,8 @@
     const meta = metadata;
     const ids = raster;
     const selected = selectedTag;
-    untrack(() => paintMap(meta, ids, selected));
+    const mode = viewMode;
+    untrack(() => paintMap(meta, ids, selected, mode));
   });
 
   onMount(() => {
@@ -442,7 +801,9 @@
       <div class="tooltip" style={`left:${tip.left}px; top:${tip.top}px;`}>
         {#if tip.water}
           <strong>{tip.title}</strong>
-          <div class="muted">{t("map.tooltipWaterBody")}</div>
+          <div class="muted">
+            {tip.sea ? t("map.tooltipSeaBody") : t("map.tooltipWaterBody")}
+          </div>
         {:else}
           <div class="tip-head">
             {#if tip.flagTag}
@@ -455,6 +816,7 @@
             <span class="muted">{t("map.tooltipController")}:</span>
             {tip.controller}
           </div>
+          <div><span class="muted">{t("map.state")}:</span> {tip.state}</div>
           <div><span class="muted">{t("map.population")}:</span> {tip.population}</div>
         {/if}
       </div>
@@ -535,7 +897,7 @@
     padding: 0.45rem 0.6rem;
     font-size: 0.78rem;
     line-height: 1.4;
-    max-width: 240px;
+    max-width: 250px;
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
   }
   .tip-head {

@@ -117,19 +117,26 @@ watcher solo funcionan en la app Tauri.
      la pestaña anterior.
    - Usa **Exportar** para JSON/CSV y **PNG** en la gráfica Top 10 países.
 4. **Mapa**
-   - Abre la pestaña **Mapa** tras cargar un save. Las provincias se colorean
-     por país dueño usando `map/provinces.bmp`, `map/definition.csv` y los
-     colores de país de tu instalación de Victoria II y de los mods activos (los
-     mods tienen prioridad y el mapa se cachea hasta que cambien esos archivos).
-   - Pasa el cursor por una provincia para ver su bandera, nombre, dueño,
-     controlador y población; haz clic en una provincia para abrir la ficha de
-     su país.
+   - Abre la pestaña **Mapa** tras cargar un save. El mapa se dibuja a la
+     resolución nativa de `map/provinces.bmp` usando `map/definition.csv`,
+     `map/default.map` (agua y zonas marítimas), `map/region.txt` (estados y su
+     localización) y los colores de país de tu instalación de Victoria II y de
+     los mods activos (los mods tienen prioridad y el mapa se cachea hasta que
+     cambien esos archivos).
+   - Cambia entre las vistas **Político** (país dueño), **Provincias** (color
+     propio por provincia) y **Estados** (color propio por estado), con
+     fronteras de provincia, estado y país.
+   - Pasa el cursor por una provincia para ver su bandera, nombre, estado,
+     dueño, controlador y población; haz clic en una provincia para abrir la
+     ficha de su país.
    - Usa la rueda del ratón o los botones **+ / −** para hacer zoom; con el mapa
      ampliado, arrastra para moverlo. Pulsa el porcentaje para volver al 100 %.
-   - Usa la lista o el buscador lateral para seleccionar y resaltar un país y
-     pulsa **Abrir ficha** (o haz doble clic en la fila) para ver su ficha.
-   - **Restablecer vista** limpia la búsqueda y la selección; **Exportar PNG**
-     guarda el mapa completo con título y fecha.
+   - Usa la lista o el buscador lateral para seleccionar un país (se resalta con
+     un contorno dorado y su recuento solo incluye provincias visibles) y pulsa
+     **Abrir ficha** (o haz doble clic en la fila) para ver su ficha. La leyenda
+     muestra el país seleccionado y permite quitarlo.
+   - **Restablecer vista** limpia la búsqueda, la selección y el zoom;
+     **Exportar PNG** guarda la vista activa completa con título y fecha.
    - Si faltan `map/provinces.bmp`, `map/definition.csv` o la carpeta del juego,
      la pestaña muestra un error claro en el idioma activo.
 5. **Historial**
