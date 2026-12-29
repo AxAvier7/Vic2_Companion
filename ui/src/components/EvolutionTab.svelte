@@ -32,6 +32,7 @@
     FolderSaveOutcome,
     FolderScanReport,
     GameConfig,
+    GdpSectorSeries,
     LineageCountryOption,
     LineageSetResult,
     LineageSnapshotView,
@@ -194,6 +195,7 @@
   let exportError = $state("");
 
   let gdpChart = $state<ChartHandle | null>(null);
+  let gdpRealChart = $state<ChartHandle | null>(null);
   let populationChart = $state<ChartHandle | null>(null);
   let armyChart = $state<ChartHandle | null>(null);
   let navyChart = $state<ChartHandle | null>(null);
@@ -303,7 +305,11 @@
   interface ScopeSeries {
     isWorld: boolean;
     gdp: NumSeries;
+    gdpReal: NumSeries;
     gdpPerCapita: NumSeries;
+    gdpRealPerCapita: NumSeries;
+    gdpDeflator: NumSeries;
+    gdpSectors: GdpSectorSeries;
     gdpShare: NumSeries | null;
     exports: NumSeries;
     imports: NumSeries;
@@ -326,7 +332,11 @@
       return {
         isWorld: true,
         gdp: w.gdp,
+        gdpReal: w.gdpReal,
         gdpPerCapita: w.gdpPerCapita,
+        gdpRealPerCapita: w.gdpRealPerCapita,
+        gdpDeflator: w.gdpDeflator,
+        gdpSectors: w.gdpSectors,
         gdpShare: null,
         exports: w.exports,
         imports: w.imports,
@@ -346,7 +356,11 @@
     return {
       isWorld: false,
       gdp: country.gdp,
+      gdpReal: country.gdpReal,
       gdpPerCapita: country.gdpPerCapita,
+      gdpRealPerCapita: country.gdpRealPerCapita,
+      gdpDeflator: country.gdpDeflator,
+      gdpSectors: country.gdpSectors,
       gdpShare: country.gdpShare,
       exports: country.exports,
       imports: country.imports,
@@ -384,8 +398,27 @@
     };
     add(t("evolution.metric.gdpTotal"), s.gdp, formatMoney, formatCompact);
     add(
+      t("evolution.metric.gdpTotalReal"),
+      s.gdpReal,
+      formatMoney,
+      formatCompact,
+    );
+    add(
+      t("evolution.metric.gdpDeflator"),
+      s.gdpDeflator,
+      formatMetric,
+      formatMetric,
+      false,
+    );
+    add(
       t("evolution.metric.gdpPerCapita"),
       s.gdpPerCapita,
+      formatPerCapita,
+      formatCompact,
+    );
+    add(
+      t("evolution.metric.gdpRealPerCapita"),
+      s.gdpRealPerCapita,
       formatPerCapita,
       formatCompact,
     );
@@ -466,6 +499,37 @@
   const gdpSeries = $derived(
     scope
       ? [{ label: scopeName, color: PALETTE[0], values: scope.gdp }]
+      : [],
+  );
+  const gdpRealSeries = $derived(
+    scope
+      ? [{ label: scopeName, color: PALETTE[3], values: scope.gdpReal }]
+      : [],
+  );
+  const gdpDeflatorSeries = $derived(
+    scope
+      ? [{ label: t("evolution.metric.gdpDeflator"), color: PALETTE[4], values: scope.gdpDeflator }]
+      : [],
+  );
+  const gdpSectorSeries = $derived(
+    scope
+      ? [
+          {
+            label: t("economy.sector.rgo"),
+            color: PALETTE[0],
+            values: scope.gdpSectors.rgo.nominal,
+          },
+          {
+            label: t("economy.sector.factory"),
+            color: PALETTE[2],
+            values: scope.gdpSectors.factory.nominal,
+          },
+          {
+            label: t("economy.sector.artisan"),
+            color: PALETTE[1],
+            values: scope.gdpSectors.artisan.nominal,
+          },
+        ]
       : [],
   );
   const gdpPerCapitaSeries = $derived(
@@ -2199,6 +2263,69 @@
                   scope: scopeTitle,
                 })}
                 ariaLabel={t("evolution.chart.gdpTotalAria")}
+                emptyText={noEvolutionText}
+              />
+            </div>
+            <div class="chart-block">
+              <div class="chart-head">
+                <h4>{t("evolution.chart.gdpRealPounds")}</h4>
+                <button
+                  class="secondary"
+                  onclick={() =>
+                    void exportChartPng(
+                      "gdpReal",
+                      gdpRealChart,
+                      t("evolution.chart.pngTitle", {
+                        title: t("evolution.metric.gdpTotalReal"),
+                        scope: scopeTitle,
+                        date: latestDate,
+                      }),
+                      "vic2-evolucion-pib-real",
+                    )}
+                  disabled={pngBusy !== ""}
+                  title={t("evolution.png.exportTitle")}
+                >
+                  {pngBusy === "gdpReal" ? t("export.exporting") : "PNG"}
+                </button>
+              </div>
+              <EvolutionLineChart
+                bind:this={gdpRealChart}
+                dates={dates}
+                series={gdpRealSeries}
+                formatter={formatCompact}
+                title={t("evolution.chart.titled", {
+                  title: t("evolution.metric.gdpTotalReal"),
+                  scope: scopeTitle,
+                })}
+                ariaLabel={t("evolution.chart.gdpRealAria")}
+                emptyText={noEvolutionText}
+              />
+            </div>
+            <div class="chart-block">
+              <h4>{t("evolution.chart.gdpDeflator")}</h4>
+              <EvolutionLineChart
+                dates={dates}
+                series={gdpDeflatorSeries}
+                formatter={formatMetric}
+                title={t("evolution.chart.titled", {
+                  title: t("evolution.metric.gdpDeflator"),
+                  scope: scopeTitle,
+                })}
+                ariaLabel={t("evolution.chart.gdpDeflatorAria")}
+                emptyText={noEvolutionText}
+              />
+            </div>
+            <div class="chart-block">
+              <h4>{t("evolution.chart.gdpSectors")}</h4>
+              <EvolutionLineChart
+                dates={dates}
+                series={gdpSectorSeries}
+                formatter={formatCompact}
+                title={t("evolution.chart.titled", {
+                  title: t("evolution.chart.gdpSectorsTitle"),
+                  scope: scopeTitle,
+                })}
+                ariaLabel={t("evolution.chart.gdpSectorsAria")}
                 emptyText={noEvolutionText}
               />
             </div>

@@ -113,6 +113,12 @@ work in the Tauri app.
      trade, gold income and the puppets/substates marked within its countries
      (without a separate section). Products show the icon from the mod/game
      sprite sheet (with a colour swatch if missing).
+   - GDP is value added from recipes (output minus inputs at market price,
+     without truncating goods or activities), broken down by sector (RGO,
+     factories and artisans), with real GDP at base prices and the deflator
+     (nominal / real × 100). Country, product and sphere details show nominal
+     and real value added; if `common/production_types.txt` is missing the
+     legacy estimate is used.
    - Press **Esc** or **Backspace** (outside a text field) to return to the
      previous tab.
    - Use **Export** for JSON/CSV and **PNG** on the Top 10 countries chart.
@@ -127,9 +133,10 @@ work in the Tauri app.
      and a theme inside it. Political includes owning country, provinces and
      states. Diplomatic includes spheres of influence (leader colour, lighter
      members and hatching for puppets/substates) and dependency relations
-     (overlord colour; independents in grey). Economic includes total GDP, GDP
-     per capita, selected product (sold production or net export), main product
-     (with a category filter), gold income, exports, imports, trade balance,
+     (overlord colour; independents in grey). Economic includes total GDP, real
+     GDP, GDP per capita, real GDP per capita, deflator, RGO/factory/artisan
+     GDP, selected product (sold production or net export), main product (with
+     a category filter), gold income, exports, imports, trade balance,
      unemployment, industrialisation and RGO/factory wages. Social includes
      population per province, approximate density, literacy, militancy,
      consciousness, dominant culture, dominant religion and dominant POP.
@@ -163,11 +170,12 @@ work in the Tauri app.
    - Select sides A and B with their country search boxes or use the swap
      button; the result updates immediately. When you open the comparator from
      a country profile, that country is preselected as A.
-   - Review the A/B cards (GDP rank, GDP, population, GDP per capita, literacy,
-     militancy, brigades and ships), the comparison bars, the historical
-     trajectory (pick the metric) and the metrics table highlighting the better
-     side and the change. It also includes world market products, population and
-     society breakdowns, and wars between dates.
+   - Review the A/B cards (GDP rank, GDP, real GDP, deflator, population, GDP
+     per capita, real GDP per capita, sectors, literacy, militancy, brigades
+     and ships), the comparison bars, the historical trajectory (pick the
+     metric, including real GDP and deflator) and the metrics table highlighting
+     the better side and the change. It also includes world market products,
+     population and society breakdowns, and wars between dates.
    - Export to JSON or CSV (metrics, products, society) with labels in the
      active language. History lineages are applied to both sides.
 7. **Evolution**
@@ -186,10 +194,11 @@ work in the Tauri app.
      to Evolution.
    - Switch between **World**, the **player country** (always the second option)
      and any other country; use the search box to filter the list by name or tag.
-     View GDP, GDP per capita, world share, trade, gold, population, growth,
-     literacy, militancy/consciousness, POP types, cultures/ethnicities,
-     religions, army and navy in line charts by date, bar rankings, tables and
-     world comparison.
+     View GDP, real GDP, deflator, GDP by sector, GDP per capita (nominal and
+     real), world share, trade, gold, population, growth, literacy,
+     militancy/consciousness, POP types, cultures/ethnicities, religions, army
+     and navy in line charts by date, bar rankings, tables and world
+     comparison.
    - In the breakdown and world comparison rankings you can switch between
      **Bars** and **Pie**; the pie chart shows percentages, a legend with detail
      on hover (and lets you select a country in the world comparison legend) and

@@ -44,6 +44,52 @@ const GOODS_CATEGORIES: &[&str] = &[
 const POPS_RGO: &[&str] = &["farmers", "labourers", "slaves", "serfs"];
 const POPS_FACTORY: &[&str] = &["craftsmen", "clerks"];
 
+/// Value added of one sector, in pounds per day. `nominal` uses the current
+/// world-market prices and `real` uses the base prices from `goods.txt`.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GdpSectorValue {
+    pub nominal: f64,
+    pub real: f64,
+}
+
+/// Value added breakdown by economic sector.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GdpSectors {
+    pub rgo: GdpSectorValue,
+    pub factory: GdpSectorValue,
+    pub artisan: GdpSectorValue,
+}
+
+impl GdpSectors {
+    pub fn add_assign(&mut self, other: &Self) {
+        self.rgo.nominal += other.rgo.nominal;
+        self.rgo.real += other.rgo.real;
+        self.factory.nominal += other.factory.nominal;
+        self.factory.real += other.factory.real;
+        self.artisan.nominal += other.artisan.nominal;
+        self.artisan.real += other.artisan.real;
+    }
+
+    pub fn sub(&self, other: &Self) -> Self {
+        Self {
+            rgo: GdpSectorValue {
+                nominal: self.rgo.nominal - other.rgo.nominal,
+                real: self.rgo.real - other.rgo.real,
+            },
+            factory: GdpSectorValue {
+                nominal: self.factory.nominal - other.factory.nominal,
+                real: self.factory.real - other.factory.real,
+            },
+            artisan: GdpSectorValue {
+                nominal: self.artisan.nominal - other.artisan.nominal,
+                real: self.artisan.real - other.artisan.real,
+            },
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProductStorageInfo {
@@ -53,9 +99,18 @@ pub struct ProductStorageInfo {
     pub bought: f64,
     pub exported: f64,
     pub imported: f64,
+    /// Legacy market-based net units (kept for compatibility). New GDP
+    /// calculations use `value_added` instead.
     pub gdp: f64,
     pub sold_domestic: f64,
     pub max_demand: f64,
+    /// Value added attributed to this product, in pounds per day at current
+    /// market prices.
+    #[serde(default)]
+    pub value_added: f64,
+    /// Value added attributed to this product at base prices from `goods.txt`.
+    #[serde(default)]
+    pub value_added_real: f64,
 }
 
 /// Population structure and social indicators of a country (or of the world
@@ -134,6 +189,13 @@ pub struct InfluenceSphere {
     pub navy_ships: i64,
     /// Full-strength ship equivalents.
     pub navy_strength: f64,
+    /// Combined real GDP at base prices (same scale as `gdp`).
+    #[serde(default)]
+    pub gdp_real: f64,
+    #[serde(default)]
+    pub gdp_deflator: f64,
+    #[serde(default)]
+    pub gdp_sectors: GdpSectors,
     #[serde(default)]
     pub gold_income: i64,
     #[serde(default)]
@@ -157,7 +219,20 @@ pub struct EconomyCountry {
     pub has_flag: bool,
     /// 1-based GDP rank among real countries.
     pub rank: usize,
+    /// Nominal GDP (value added at current market prices), pounds per day.
     pub gdp: f64,
+    /// Real GDP (value added at base prices from `goods.txt`), pounds per day.
+    #[serde(default)]
+    pub gdp_real: f64,
+    /// Real GDP per capita using the same scale as `gdp_per_capita`.
+    #[serde(default)]
+    pub gdp_real_per_capita: f64,
+    /// GDP deflator as an index (nominal / real * 100).
+    #[serde(default)]
+    pub gdp_deflator: f64,
+    /// Value added breakdown by sector (RGO, factory, artisan).
+    #[serde(default)]
+    pub gdp_sectors: GdpSectors,
     pub gdp_per_capita: f64,
     pub gdp_part: f64,
     pub population: i64,
@@ -217,12 +292,33 @@ pub struct EconomyProduct {
     pub price_change: f64,
     pub worldmarket_pool: f64,
     pub actual_sold_world: f64,
+    /// World value added attributed to this product, in pounds per day at
+    /// current market prices.
+    #[serde(default)]
+    pub value_added: f64,
+    /// World value added attributed to this product at base prices.
+    #[serde(default)]
+    pub value_added_real: f64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EconomySummary {
     pub total_gdp: f64,
+    /// Sum of real GDP at base prices.
+    #[serde(default)]
+    pub total_gdp_real: f64,
+    /// World GDP deflator as an index (nominal / real * 100).
+    #[serde(default)]
+    pub gdp_deflator: f64,
+    /// World value added breakdown by sector.
+    #[serde(default)]
+    pub gdp_sectors: GdpSectors,
+    /// True when the recipe-based value-added model was available; false when
+    /// the legacy market-based fallback was used because `production_types.txt`
+    /// was missing.
+    #[serde(default)]
+    pub gdp_advanced: bool,
     pub total_population: i64,
     pub total_consumption: f64,
     pub total_export: f64,
@@ -275,10 +371,11 @@ pub fn analyze_economy_with(
     let user_mods = config.mod_path_bufs();
     let resolution = resolve_mods(game_dir.as_deref(), &user_mods, save_path);
     let catalog = load_goods_catalog(&resolution.mods, resolution.game_dir.as_deref());
+    let production = load_production_catalog(&resolution.mods, resolution.game_dir.as_deref());
     let raw = parse_economy_save(file.bytes(), &catalog);
     let keys: Vec<String> = raw.products.keys().cloned().collect();
     let loc = load_localisation_values(&resolution.mods, resolution.game_dir.as_deref(), &keys);
-    let context = build_context(file.bytes(), raw, &resolution, &loc);
+    let context = build_context(file.bytes(), raw, &resolution, &loc, &production);
     Ok((context, resolution))
 }
 
@@ -291,6 +388,7 @@ struct GoodsDef {
     base_price: f64,
     color: [u8; 3],
     category: String,
+    money: bool,
 }
 
 fn load_goods_catalog(
@@ -371,6 +469,7 @@ fn parse_goods_category(
                 }
                 let mut base_price = 0.0;
                 let mut color = [200u8, 200, 200];
+                let mut money = false;
                 loop {
                     match cur.next() {
                         Token::RBrace | Token::Eof => break,
@@ -406,6 +505,17 @@ fn parse_goods_category(
                                         color = rgb;
                                     }
                                 }
+                                "money" => {
+                                    if let Some(v) = cur.read_scalar() {
+                                        let v = v.trim();
+                                        money = v.eq_ignore_ascii_case("yes")
+                                            || v.eq_ignore_ascii_case("true")
+                                            || v == "1";
+                                    }
+                                }
+                                "tradeable" => {
+                                    let _ = cur.read_scalar();
+                                }
                                 _ => cur.skip_value(),
                             }
                         }
@@ -418,8 +528,232 @@ fn parse_goods_category(
                         base_price,
                         color,
                         category: category.to_string(),
+                        money,
                     },
                 );
+            }
+            _ => {}
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Production catalog (common/production_types.txt)
+// ---------------------------------------------------------------------------
+
+/// One fully resolved production recipe. Recipes inherit missing fields from
+/// their `template` chain; mods override the base game at entry level.
+#[derive(Debug, Clone, Default)]
+struct ProductionRecipe {
+    /// `factory`, `rgo` or `artisan`.
+    kind: String,
+    output_goods: String,
+    /// Output units produced by one unit of activity scale.
+    value: f64,
+    /// Input units consumed by one unit of activity scale.
+    inputs: BTreeMap<String, f64>,
+    /// Declared workforce from the recipe (kept for completeness).
+    #[allow(dead_code)]
+    workforce: f64,
+}
+
+#[derive(Debug, Clone, Default)]
+struct RawProductionDef {
+    template: Option<String>,
+    kind: Option<String>,
+    output_goods: Option<String>,
+    value: Option<f64>,
+    inputs: Option<BTreeMap<String, f64>>,
+    workforce: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct ProductionCatalog {
+    recipes: BTreeMap<String, ProductionRecipe>,
+    /// Output good -> recipe name for RGO definitions.
+    rgo_by_good: BTreeMap<String, String>,
+}
+
+impl ProductionCatalog {
+    fn is_empty(&self) -> bool {
+        self.recipes.is_empty()
+    }
+
+    fn recipe(&self, name: &str) -> Option<&ProductionRecipe> {
+        self.recipes.get(name)
+    }
+}
+
+fn load_production_catalog(
+    mods: &[std::path::PathBuf],
+    game_dir: Option<&Path>,
+) -> ProductionCatalog {
+    let mut defs: BTreeMap<String, RawProductionDef> = BTreeMap::new();
+    if let Some(game) = game_dir {
+        read_production_file(&game.join("common").join("production_types.txt"), &mut defs);
+    }
+    // Earlier (user supplied) mods win over later ones and over the base game.
+    for m in mods.iter().rev() {
+        read_production_file(&m.join("common").join("production_types.txt"), &mut defs);
+    }
+
+    let mut catalog = ProductionCatalog::default();
+    for name in defs.keys() {
+        let resolved = resolve_production_def(name, &defs);
+        let Some(kind) = resolved.kind else {
+            continue;
+        };
+        let Some(output_goods) = resolved.output_goods else {
+            continue;
+        };
+        if output_goods.trim().is_empty() {
+            continue;
+        }
+        let kind = kind.trim().to_ascii_lowercase();
+        let mut value = resolved.value.unwrap_or(1.0);
+        if !value.is_finite() || value <= 0.0 {
+            value = 1.0;
+        }
+        let recipe = ProductionRecipe {
+            kind: kind.clone(),
+            output_goods: output_goods.trim().to_ascii_lowercase(),
+            value,
+            inputs: resolved.inputs.unwrap_or_default(),
+            workforce: resolved.workforce.unwrap_or(0.0),
+        };
+        if kind == "rgo" {
+            catalog
+                .rgo_by_good
+                .entry(recipe.output_goods.clone())
+                .or_insert_with(|| name.clone());
+        }
+        catalog.recipes.insert(name.clone(), recipe);
+    }
+    catalog
+}
+
+fn resolve_production_def(
+    name: &str,
+    defs: &BTreeMap<String, RawProductionDef>,
+) -> RawProductionDef {
+    let mut chain: Vec<&RawProductionDef> = Vec::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut current = Some(name.to_string());
+    while let Some(cur) = current {
+        if !seen.insert(cur.clone()) {
+            break;
+        }
+        let Some(def) = defs.get(&cur) else {
+            break;
+        };
+        chain.push(def);
+        current = def.template.clone();
+    }
+    let mut merged = RawProductionDef::default();
+    for def in chain.into_iter().rev() {
+        if def.kind.is_some() {
+            merged.kind = def.kind.clone();
+        }
+        if def.output_goods.is_some() {
+            merged.output_goods = def.output_goods.clone();
+        }
+        if def.value.is_some() {
+            merged.value = def.value;
+        }
+        if def.inputs.is_some() {
+            merged.inputs = def.inputs.clone();
+        }
+        if def.workforce.is_some() {
+            merged.workforce = def.workforce;
+        }
+    }
+    merged
+}
+
+fn read_production_file(path: &Path, defs: &mut BTreeMap<String, RawProductionDef>) {
+    let Ok(bytes) = fs::read(path) else {
+        return;
+    };
+    let mut cur = TokenCursor::new(&bytes);
+    loop {
+        match cur.next() {
+            Token::Eof => break,
+            Token::Word(name_bytes) => {
+                let name = decode_scalar(name_bytes);
+                if cur.peek() != Token::Eq {
+                    continue;
+                }
+                cur.next(); // '='
+                if cur.peek() != Token::LBrace {
+                    cur.skip_value();
+                    continue;
+                }
+                cur.next(); // '{'
+                let mut def = RawProductionDef::default();
+                parse_production_fields(&mut cur, &mut def);
+                defs.insert(name, def);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn read_quoted_scalar(cur: &mut TokenCursor<'_>) -> Option<String> {
+    let raw = cur.read_scalar()?;
+    let value = raw.trim().trim_matches('"').trim().to_string();
+    if value.is_empty() {
+        None
+    } else {
+        Some(value)
+    }
+}
+
+fn parse_production_fields(cur: &mut TokenCursor<'_>, def: &mut RawProductionDef) {
+    loop {
+        match cur.next() {
+            Token::RBrace | Token::Eof => break,
+            Token::Word(field_bytes) => {
+                let field = decode_scalar(field_bytes);
+                if cur.peek() != Token::Eq {
+                    continue;
+                }
+                cur.next(); // '='
+                match field.to_ascii_lowercase().as_str() {
+                    "template" => def.template = read_quoted_scalar(cur),
+                    "type" => def.kind = read_quoted_scalar(cur),
+                    "output_goods" => def.output_goods = read_quoted_scalar(cur),
+                    "value" => def.value = cur.read_scalar().map(|v| parse_f64(&v)),
+                    "workforce" => def.workforce = cur.read_scalar().map(|v| parse_f64(&v)),
+                    "input_goods" => {
+                        if cur.peek() == Token::LBrace {
+                            cur.next();
+                            let mut inputs = BTreeMap::new();
+                            loop {
+                                match cur.next() {
+                                    Token::RBrace | Token::Eof => break,
+                                    Token::Word(good_bytes) => {
+                                        let good = decode_scalar(good_bytes);
+                                        if cur.peek() != Token::Eq {
+                                            continue;
+                                        }
+                                        cur.next();
+                                        if let Some(raw) = cur.read_scalar() {
+                                            let amount = parse_f64(&raw);
+                                            if amount != 0.0 {
+                                                inputs.insert(good.to_ascii_lowercase(), amount);
+                                            }
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            def.inputs = Some(inputs);
+                        } else {
+                            cur.skip_value();
+                        }
+                    }
+                    _ => cur.skip_value(),
+                }
             }
             _ => {}
         }
@@ -430,12 +764,17 @@ fn parse_goods_category(
 // Savegame parsing
 // ---------------------------------------------------------------------------
 
+fn is_money_good_name(name: &str) -> bool {
+    name.eq_ignore_ascii_case("precious_metal") || name.eq_ignore_ascii_case("precious_goods")
+}
+
 #[derive(Debug, Clone)]
 struct ProductState {
     name: String,
     base_price: f64,
     color: [u8; 3],
     category: String,
+    money: bool,
     price: f64,
     consumption: f64,
     supply: f64,
@@ -454,6 +793,7 @@ impl ProductState {
             base_price: def.base_price,
             color: def.color,
             category: def.category.clone(),
+            money: def.money || is_money_good_name(name),
             price: 0.0,
             consumption: 0.0,
             supply: 0.0,
@@ -472,6 +812,7 @@ impl ProductState {
             base_price: 0.0,
             color: [200, 200, 200],
             category: "other".to_string(),
+            money: is_money_good_name(name),
             price: 0.0,
             consumption: 0.0,
             supply: 0.0,
@@ -495,6 +836,8 @@ struct StorageState {
     gdp: f64,
     sold_domestic: f64,
     max_demand: f64,
+    value_added: f64,
+    value_added_real: f64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -528,6 +871,16 @@ struct CountryState {
     // Great-power tracking (`last_greatness_date` + `prestige` tie-break).
     last_greatness_date: String,
     prestige: f64,
+    // Production activities used by the value-added GDP model.
+    /// Factory building type -> aggregated daily output (`produces`) and
+    /// fallback income/spending figures (pounds per day).
+    factories: BTreeMap<String, FactoryActivity>,
+    /// Artisan production type -> sum of `current_producing` across POPs.
+    artisan_scale: BTreeMap<String, f64>,
+    /// RGO good -> sum of `last_income / 1000` (pounds per day).
+    rgo_income: BTreeMap<String, f64>,
+    /// Goods that have at least one RGO province in this country.
+    rgo_goods: BTreeSet<String>,
     // Computed after parsing.
     total_supply: f64,
     sold: f64,
@@ -535,8 +888,18 @@ struct CountryState {
     exported: f64,
     imported: f64,
     gdp: f64,
+    gdp_real: f64,
+    gdp_deflator: f64,
+    gdp_sectors: GdpSectors,
     rank: usize,
     gdp_part: f64,
+}
+
+#[derive(Debug, Clone, Default)]
+struct FactoryActivity {
+    produces: f64,
+    last_income: f64,
+    last_spending: f64,
 }
 
 #[derive(Debug, Default)]
@@ -660,6 +1023,7 @@ fn parse_economy_save(bytes: &[u8], catalog: &BTreeMap<String, GoodsDef>) -> Eco
                                 &mut raw.countries,
                                 &mut raw.pop_count,
                                 &mut raw.province_names,
+                                catalog,
                             );
                         } else {
                             cursor.skip_value();
@@ -903,6 +1267,26 @@ fn load_country(
             if building.get_block("employment").is_none() {
                 continue;
             }
+            if let Some(name) = building.get_scalar("building") {
+                let name = name.trim().trim_matches('"').to_ascii_lowercase();
+                if !name.is_empty() {
+                    let activity = country.factories.entry(name).or_default();
+                    activity.produces += building
+                        .get_scalar("produces")
+                        .map(parse_f64)
+                        .unwrap_or(0.0);
+                    activity.last_income += building
+                        .get_scalar("last_income")
+                        .map(parse_f64)
+                        .unwrap_or(0.0)
+                        / 1000.0;
+                    activity.last_spending += building
+                        .get_scalar("last_spending")
+                        .map(parse_f64)
+                        .unwrap_or(0.0)
+                        / 1000.0;
+                }
+            }
             if let Some(stockpile) = building.get_block("stockpile") {
                 let mut deltas = Vec::new();
                 for (good, val) in &stockpile.fields {
@@ -1011,6 +1395,7 @@ fn load_province(
     countries: &mut BTreeMap<String, CountryState>,
     pop_count: &mut u64,
     province_names: &mut BTreeMap<u32, String>,
+    goods_catalog: &BTreeMap<String, GoodsDef>,
 ) {
     if let Some(name) = block.get_scalar("name") {
         let name = name.trim().trim_matches('"').trim();
@@ -1063,16 +1448,31 @@ fn load_province(
                 owner.workforce_rgo += size;
             } else if POPS_FACTORY.contains(&lname.as_str()) {
                 owner.workforce_factory += size;
-            } else if lname == "artisans" && child.get_scalar("production_type").is_some() {
-                if let Some(stockpile) = child.get_block("stockpile") {
-                    let mut deltas = Vec::new();
-                    for (good, val) in &stockpile.fields {
-                        if let Value::Scalar(s) = val {
-                            deltas.push((good.clone(), parse_f64(s)));
+            } else if lname == "artisans" {
+                if let Some(production_type) = child.get_scalar("production_type") {
+                    let production_type = production_type
+                        .trim()
+                        .trim_matches('"')
+                        .to_ascii_lowercase();
+                    if !production_type.is_empty() {
+                        let current = child
+                            .get_scalar("current_producing")
+                            .map(parse_f64)
+                            .unwrap_or(0.0);
+                        if current > 0.0 {
+                            *owner.artisan_scale.entry(production_type).or_default() += current;
                         }
                     }
-                    for (good, value) in deltas {
-                        owner.storage.entry(good).or_default().gdp -= value;
+                    if let Some(stockpile) = child.get_block("stockpile") {
+                        let mut deltas = Vec::new();
+                        for (good, val) in &stockpile.fields {
+                            if let Value::Scalar(s) = val {
+                                deltas.push((good.clone(), parse_f64(s)));
+                            }
+                        }
+                        for (good, value) in deltas {
+                            owner.storage.entry(good).or_default().gdp -= value;
+                        }
                     }
                 }
             }
@@ -1085,8 +1485,17 @@ fn load_province(
                 / 1000.0;
             owner.wages_rgo += last_income;
             if let Some(goods_type) = child.get_scalar("goods_type") {
-                if goods_type.eq_ignore_ascii_case("precious_metal") {
-                    owner.gold_income += last_income;
+                let good = goods_type.trim().trim_matches('"').to_ascii_lowercase();
+                if !good.is_empty() {
+                    *owner.rgo_income.entry(good.clone()).or_default() += last_income;
+                    owner.rgo_goods.insert(good.clone());
+                    let money = goods_catalog
+                        .get(&good)
+                        .map(|def| def.money || is_money_good_name(&good))
+                        .unwrap_or_else(|| is_money_good_name(&good));
+                    if money {
+                        owner.gold_income += last_income;
+                    }
                 }
             }
             owner.employment_rgo += employee_count(child);
@@ -1188,11 +1597,174 @@ fn country_inner(country: &mut CountryState, products: &mut BTreeMap<String, Pro
     country.gdp = gdp;
 }
 
+fn product_prices(products: &BTreeMap<String, ProductState>, good: &str) -> (f64, f64) {
+    products
+        .get(good)
+        .map(|p| (p.price, p.base_price))
+        .unwrap_or((0.0, 0.0))
+}
+
+/// Computes recipe-based value added for one country and overwrites its GDP
+/// fields. Returns false only when the catalog is empty (caller keeps the
+/// legacy market-based fallback).
+fn apply_value_added_gdp(
+    country: &mut CountryState,
+    products: &BTreeMap<String, ProductState>,
+    production: &ProductionCatalog,
+) -> bool {
+    if production.is_empty() {
+        return false;
+    }
+    let mut sectors = GdpSectors::default();
+    let mut product_values: BTreeMap<String, (f64, f64)> = BTreeMap::new();
+    let mut output_by_good: BTreeMap<String, f64> = BTreeMap::new();
+    let mut all_recipes_known = true;
+
+    // Factories: gross output is the saved `produces`; input quantities come
+    // from the recipe scaled by `produces / recipe.value`.
+    for (building, fac) in &country.factories {
+        let Some(recipe) = production.recipe(building) else {
+            all_recipes_known = false;
+            // Unknown recipe: fall back to the factory's own saved income and
+            // input spending instead of dropping the activity.
+            let fallback = fac.last_income - fac.last_spending;
+            sectors.factory.nominal += fallback;
+            sectors.factory.real += fallback;
+            continue;
+        };
+        if !recipe.kind.eq_ignore_ascii_case("factory") {
+            all_recipes_known = false;
+            continue;
+        }
+        let out_good = recipe.output_goods.as_str();
+        let out_qty = if fac.produces.is_finite() {
+            fac.produces
+        } else {
+            0.0
+        };
+        let scale = if recipe.value > 0.0 {
+            out_qty / recipe.value
+        } else {
+            0.0
+        };
+        let (out_price, out_base) = product_prices(products, out_good);
+        let mut nominal = out_qty * out_price;
+        let mut real = out_qty * out_base;
+        for (input_good, amount) in &recipe.inputs {
+            let qty = scale * amount;
+            let (price, base) = product_prices(products, input_good);
+            nominal -= qty * price;
+            real -= qty * base;
+        }
+        sectors.factory.nominal += nominal;
+        sectors.factory.real += real;
+        let entry = product_values.entry(out_good.to_string()).or_default();
+        entry.0 += nominal;
+        entry.1 += real;
+        *output_by_good.entry(out_good.to_string()).or_default() += out_qty;
+    }
+
+    // Artisans: `current_producing` is the activity scale; output and inputs
+    // are both linear in that scale.
+    for (production_type, scale) in &country.artisan_scale {
+        let Some(recipe) = production.recipe(production_type) else {
+            all_recipes_known = false;
+            continue;
+        };
+        if !recipe.kind.eq_ignore_ascii_case("artisan") {
+            all_recipes_known = false;
+            continue;
+        }
+        let scale = if scale.is_finite() { *scale } else { 0.0 };
+        let out_good = recipe.output_goods.as_str();
+        let out_qty = scale * recipe.value;
+        let (out_price, out_base) = product_prices(products, out_good);
+        let mut nominal = out_qty * out_price;
+        let mut real = out_qty * out_base;
+        for (input_good, amount) in &recipe.inputs {
+            let qty = scale * amount;
+            let (price, base) = product_prices(products, input_good);
+            nominal -= qty * price;
+            real -= qty * base;
+        }
+        sectors.artisan.nominal += nominal;
+        sectors.artisan.real += real;
+        let entry = product_values.entry(out_good.to_string()).or_default();
+        entry.0 += nominal;
+        entry.1 += real;
+        *output_by_good.entry(out_good.to_string()).or_default() += out_qty;
+    }
+
+    // RGOs: no recipe inputs. For normal goods, use the saved country supply
+    // residual (total supply minus known factory/artisan output) so quantities
+    // are exact; fall back to RGO income / price. Money goods (gold) are never
+    // traded: their daily income is the value produced, and the game stores
+    // their saved supply divided by the recipe value.
+    for good in &country.rgo_goods {
+        let (price, base) = product_prices(products, good);
+        let income = country.rgo_income.get(good).copied().unwrap_or(0.0);
+        let income = if income.is_finite() { income } else { 0.0 };
+        let money = products
+            .get(good)
+            .map(|p| p.money || is_money_good_name(good))
+            .unwrap_or_else(|| is_money_good_name(good));
+        let (nominal, real) = if money {
+            let qty = if price > 0.0 { income / price } else { 0.0 };
+            let real = if price > 0.0 { qty * base } else { income };
+            (income, real)
+        } else {
+            let mut residual_qty: Option<f64> = None;
+            if all_recipes_known {
+                if let Some(storage) = country.storage.get(good) {
+                    let known = output_by_good.get(good).copied().unwrap_or(0.0);
+                    let residual = storage.total_supply - known;
+                    if residual >= -0.001 {
+                        residual_qty = Some(residual.max(0.0));
+                    }
+                }
+            }
+            let qty = match residual_qty {
+                Some(qty) => qty,
+                None if price > 0.0 => income / price,
+                None => 0.0,
+            };
+            let nominal = if price > 0.0 { qty * price } else { income };
+            let real = if price > 0.0 || base > 0.0 {
+                qty * base
+            } else {
+                nominal
+            };
+            (nominal, real)
+        };
+        sectors.rgo.nominal += nominal;
+        sectors.rgo.real += real;
+        let entry = product_values.entry(good.clone()).or_default();
+        entry.0 += nominal;
+        entry.1 += real;
+    }
+
+    country.gdp = sectors.rgo.nominal + sectors.factory.nominal + sectors.artisan.nominal;
+    country.gdp_real = sectors.rgo.real + sectors.factory.real + sectors.artisan.real;
+    country.gdp_deflator = if country.gdp_real != 0.0 {
+        country.gdp / country.gdp_real * 100.0
+    } else {
+        0.0
+    };
+    country.gdp_sectors = sectors;
+    for (good, (nominal, real)) in product_values {
+        let storage = country.storage.entry(good).or_default();
+        storage.value_added = nominal;
+        storage.value_added_real = real;
+    }
+    true
+}
+
 fn build_context(
     save_bytes: &[u8],
     mut raw: EconomyRaw,
     resolution: &ModResolution,
     product_loc: &std::collections::HashMap<String, String>,
+    production: &ProductionCatalog,
 ) -> EconomyContext {
     // 1. Calculate every real country once. `TOT` only collects unowned
     //    provinces and is not part of the ranking.
@@ -1211,12 +1783,29 @@ fn build_context(
         for tag in &real_tags {
             if let Some(country) = countries.get_mut(tag) {
                 country_inner(country, products);
+                if !apply_value_added_gdp(country, products, production) {
+                    // No `production_types.txt`: keep the legacy market-based
+                    // GDP so the analysis still works without game files.
+                    country.gdp_real = country.gdp;
+                    country.gdp_deflator = if country.gdp != 0.0 { 100.0 } else { 0.0 };
+                    country.gdp_sectors = GdpSectors::default();
+                    for (good, storage) in country.storage.iter_mut() {
+                        let (price, base) = products
+                            .get(good)
+                            .map(|p| (p.price, p.base_price))
+                            .unwrap_or((0.0, 0.0));
+                        storage.value_added = storage.gdp * price;
+                        storage.value_added_real = storage.gdp * base;
+                    }
+                }
             }
         }
     }
 
     // 2. Summary and clean rankings.
     let mut total_gdp = 0.0;
+    let mut total_gdp_real = 0.0;
+    let mut total_sectors = GdpSectors::default();
     let mut total_population = 0i64;
     let mut total_consumption = 0.0;
     let mut total_export = 0.0;
@@ -1226,6 +1815,13 @@ fn build_context(
     for tag in &real_tags {
         let c = &raw.countries[tag];
         total_gdp += c.gdp;
+        total_gdp_real += c.gdp_real;
+        total_sectors.rgo.nominal += c.gdp_sectors.rgo.nominal;
+        total_sectors.rgo.real += c.gdp_sectors.rgo.real;
+        total_sectors.factory.nominal += c.gdp_sectors.factory.nominal;
+        total_sectors.factory.real += c.gdp_sectors.factory.real;
+        total_sectors.artisan.nominal += c.gdp_sectors.artisan.nominal;
+        total_sectors.artisan.real += c.gdp_sectors.artisan.real;
         total_population += c.population;
         total_consumption += c.bought;
         total_export += c.exported;
@@ -1233,6 +1829,11 @@ fn build_context(
         total_supply += c.total_supply;
         gold_income_total += c.gold_income;
     }
+    let total_gdp_deflator = if total_gdp_real != 0.0 {
+        total_gdp / total_gdp_real * 100.0
+    } else {
+        0.0
+    };
     let mut ranking = real_tags.clone();
     ranking.sort_by(|a, b| {
         let ca = &raw.countries[a];
@@ -1282,7 +1883,7 @@ fn build_context(
     };
 
     // 4. Product output.
-    let products: Vec<EconomyProduct> = raw
+    let mut products: Vec<EconomyProduct> = raw
         .products
         .values()
         .map(|p| {
@@ -1325,6 +1926,8 @@ fn build_context(
                 price_change: p.price_change,
                 worldmarket_pool: p.worldmarket_pool,
                 actual_sold_world: p.actual_sold_world,
+                value_added: 0.0,
+                value_added_real: 0.0,
             }
         })
         .collect();
@@ -1459,6 +2062,11 @@ fn build_context(
             } else {
                 0.0
             };
+            let gdp_real_per_capita = if c.population > 0 {
+                c.gdp_real / c.population as f64 * 100000.0
+            } else {
+                0.0
+            };
             let unemployment_rgo = if c.workforce_rgo > 0 {
                 (c.workforce_rgo - c.employment_rgo) as f64 / c.workforce_rgo as f64 * 100.0
             } else {
@@ -1485,6 +2093,8 @@ fn build_context(
                             gdp: s.gdp,
                             sold_domestic: s.sold_domestic,
                             max_demand: s.max_demand,
+                            value_added: s.value_added,
+                            value_added_real: s.value_added_real,
                         },
                     )
                 })
@@ -1517,6 +2127,10 @@ fn build_context(
                     .is_some(),
                 rank: c.rank,
                 gdp: c.gdp,
+                gdp_real: c.gdp_real,
+                gdp_real_per_capita,
+                gdp_deflator: c.gdp_deflator,
+                gdp_sectors: c.gdp_sectors,
                 gdp_per_capita,
                 gdp_part: c.gdp_part,
                 population: c.population,
@@ -1571,13 +2185,25 @@ fn build_context(
         .collect();
     countries.sort_by_key(|c| c.rank);
 
+    // Product-level world value added, summed over every country's storage.
+    let mut product_value_added: BTreeMap<String, (f64, f64)> = BTreeMap::new();
+    for country in &countries {
+        for (good, storage) in &country.storage {
+            let entry = product_value_added.entry(good.clone()).or_default();
+            entry.0 += storage.value_added;
+            entry.1 += storage.value_added_real;
+        }
+    }
+    for product in &mut products {
+        if let Some((nominal, real)) = product_value_added.get(&product.name) {
+            product.value_added = *nominal;
+            product.value_added_real = *real;
+        }
+    }
+
     // Aggregate each great power's sphere, including spheres with no members.
     let country_by_tag: BTreeMap<&str, &EconomyCountry> =
         countries.iter().map(|c| (c.tag.as_str(), c)).collect();
-    let price_by_product: BTreeMap<&str, f64> = products
-        .iter()
-        .map(|p| (p.name.as_str(), p.price))
-        .collect();
     let mut spheres: Vec<InfluenceSphere> = Vec::new();
     for leader in &great_power_tags {
         let Some(leader_country) = country_by_tag.get(leader.as_str()).copied() else {
@@ -1601,6 +2227,8 @@ fn build_context(
         members.sort_by_key(|c| c.rank);
 
         let mut gdp = leader_country.gdp;
+        let mut gdp_real = leader_country.gdp_real;
+        let mut gdp_sectors = leader_country.gdp_sectors;
         let mut population = leader_country.population;
         let mut army_brigades = leader_country.military.army_brigades;
         let mut army_strength = leader_country.military.army_strength;
@@ -1611,6 +2239,13 @@ fn build_context(
         let mut imports = leader_country.imported;
         for member in &members {
             gdp += member.gdp;
+            gdp_real += member.gdp_real;
+            gdp_sectors.rgo.nominal += member.gdp_sectors.rgo.nominal;
+            gdp_sectors.rgo.real += member.gdp_sectors.rgo.real;
+            gdp_sectors.factory.nominal += member.gdp_sectors.factory.nominal;
+            gdp_sectors.factory.real += member.gdp_sectors.factory.real;
+            gdp_sectors.artisan.nominal += member.gdp_sectors.artisan.nominal;
+            gdp_sectors.artisan.real += member.gdp_sectors.artisan.real;
             population += member.population;
             army_brigades += member.military.army_brigades;
             army_strength += member.military.army_strength;
@@ -1624,10 +2259,9 @@ fn build_context(
         let mut production_totals: BTreeMap<String, (f64, f64)> = BTreeMap::new();
         for country in std::iter::once(leader_country).chain(members.iter().copied()) {
             for (good, storage) in &country.storage {
-                let price = price_by_product.get(good.as_str()).copied().unwrap_or(0.0);
                 let output = storage.sold.max(0.0);
-                let value = storage.gdp * price;
-                if output > 0.0 || value > 0.0 {
+                let value = storage.value_added;
+                if output > 0.0 || value != 0.0 {
                     let entry = production_totals.entry(good.clone()).or_default();
                     entry.0 += output;
                     entry.1 += value;
@@ -1659,6 +2293,13 @@ fn build_context(
             leader: leader.clone(),
             members: members.iter().map(|c| c.tag.clone()).collect(),
             gdp,
+            gdp_real,
+            gdp_deflator: if gdp_real != 0.0 {
+                gdp / gdp_real * 100.0
+            } else {
+                0.0
+            },
+            gdp_sectors,
             gdp_part: if total_gdp != 0.0 {
                 gdp / total_gdp * 100.0
             } else {
@@ -1694,6 +2335,10 @@ fn build_context(
 
     let summary = EconomySummary {
         total_gdp,
+        total_gdp_real,
+        gdp_deflator: total_gdp_deflator,
+        gdp_sectors: total_sectors,
+        gdp_advanced: !production.is_empty(),
         total_population,
         total_consumption,
         total_export,
@@ -1734,6 +2379,7 @@ mod tests {
             base_price: 10.0,
             color: [10, 20, 30],
             category: "raw_material_goods".to_string(),
+            money: false,
         }
     }
 
@@ -2075,7 +2721,7 @@ AAA = {
 
         let resolution = ModResolution::default();
         let loc = std::collections::HashMap::new();
-        let ctx = build_context(save, raw, &resolution, &loc);
+        let ctx = build_context(save, raw, &resolution, &loc, &ProductionCatalog::default());
         let country = &ctx.countries[0];
         assert_eq!(country.tag, "AAA");
         assert_eq!(country.capital.as_deref(), Some("One"));
@@ -2109,6 +2755,16 @@ AAA = {
         assert_eq!(country.military.navy_types.get("frigate"), Some(&1));
         assert_eq!(country.military.navy_types.get("manowar"), Some(&3));
         assert_eq!(country.gdp, 420.0); // 140 pieces * 3 pounds
+                                        // Without a production catalog the legacy market-based model is kept
+                                        // and mirrored into the real/sector fields.
+        assert!(!ctx.summary.gdp_advanced);
+        assert_eq!(ctx.summary.total_gdp_real, 420.0);
+        assert_eq!(ctx.summary.gdp_deflator, 100.0);
+        assert_eq!(ctx.summary.gdp_sectors.rgo.nominal, 0.0);
+        assert_eq!(country.gdp_real, 420.0);
+        assert_eq!(country.gdp_deflator, 100.0);
+        assert_eq!(grain_storage.value_added, 420.0);
+        assert_eq!(grain_storage.value_added_real, 1400.0);
         assert_eq!(country.total_supply, 300.0);
         assert_eq!(country.sold, 420.0);
         assert_eq!(country.bought, 180.0);
@@ -2243,7 +2899,7 @@ diplomacy = {
 
         let resolution = ModResolution::default();
         let loc = std::collections::HashMap::new();
-        let ctx = build_context(save, raw, &resolution, &loc);
+        let ctx = build_context(save, raw, &resolution, &loc, &ProductionCatalog::default());
 
         // Only great powers contribute spheres; empty spheres are kept too.
         assert_eq!(ctx.spheres.len(), 1);
@@ -2316,7 +2972,13 @@ diplomacy = {
         let raw = parse_economy_save(save.as_bytes(), &catalog);
         let resolution = ModResolution::default();
         let loc = std::collections::HashMap::new();
-        let ctx = build_context(save.as_bytes(), raw, &resolution, &loc);
+        let ctx = build_context(
+            save.as_bytes(),
+            raw,
+            &resolution,
+            &loc,
+            &ProductionCatalog::default(),
+        );
 
         assert_eq!(ctx.spheres.len(), 8);
         let leaders: BTreeSet<&str> = ctx
@@ -2338,5 +3000,309 @@ diplomacy = {
         let country = |tag: &str| ctx.countries.iter().find(|c| c.tag == tag).unwrap();
         assert_eq!(country("M01").sphere_leader.as_deref(), Some("G01"));
         assert_eq!(country("G09").sphere_leader, None);
+    }
+
+    fn price_good(base_price: f64, money: bool) -> GoodsDef {
+        GoodsDef {
+            base_price,
+            color: [100, 120, 140],
+            category: "raw_material_goods".to_string(),
+            money,
+        }
+    }
+
+    #[test]
+    fn goods_txt_parses_money_flag() {
+        let tmp = std::env::temp_dir().join(format!("vic2_goods_money_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("common")).unwrap();
+        fs::write(
+            tmp.join("common").join("goods.txt"),
+            r#"
+            raw_material_goods = {
+                precious_metal = { cost = 8.0 money = yes color = { 200 180 0 } }
+                grain = { cost = 2.0 }
+            }
+            industrial_goods = {
+                bank_notes = { cost = 1.0 money = true }
+            }
+            "#,
+        )
+        .unwrap();
+        let catalog = load_goods_catalog(&[], Some(&tmp));
+        assert!(catalog.get("precious_metal").unwrap().money);
+        assert!(!catalog.get("grain").unwrap().money);
+        assert!(catalog.get("bank_notes").unwrap().money);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn production_catalog_resolves_templates_and_mods() {
+        let tmp = std::env::temp_dir().join(format!("vic2_prod_catalog_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let game = tmp.join("game");
+        let mod_a = tmp.join("ModA");
+        let mod_b = tmp.join("ModB");
+        for dir in [
+            game.join("common"),
+            mod_a.join("common"),
+            mod_b.join("common"),
+        ] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(
+            game.join("common").join("production_types.txt"),
+            r#"
+            factory_template = {
+                type = "factory"
+                input_goods = { coal = 2 }
+                value = 2
+            }
+            steel_mill = {
+                template = "factory_template"
+                output_goods = "steel"
+            }
+            artisan_bread = {
+                type = "artisan"
+                output_goods = "bread"
+                value = 2.0
+                workforce = 5
+                input_goods = { grain = 3 }
+            }
+            rgo_grain = {
+                type = "rgo"
+                output_goods = "grain"
+                value = 1
+            }
+            broken = { type = "factory" }
+            "#,
+        )
+        .unwrap();
+        fs::write(
+            mod_a.join("common").join("production_types.txt"),
+            r#"
+            steel_mill = {
+                template = "factory_template"
+                output_goods = "steel"
+                value = 4
+                input_goods = { coal = 1 }
+            }
+            artisan_bread = {
+                type = "artisan"
+                output_goods = "bread"
+                value = 3
+                input_goods = { grain = 2 }
+            }
+            "#,
+        )
+        .unwrap();
+        fs::write(
+            mod_b.join("common").join("production_types.txt"),
+            r#"
+            steel_mill = {
+                template = "factory_template"
+                output_goods = "steel"
+                value = 9
+            }
+            "#,
+        )
+        .unwrap();
+
+        let catalog = load_production_catalog(&[mod_a, mod_b], Some(&game));
+        assert!(!catalog.is_empty());
+        assert_eq!(
+            catalog.rgo_by_good.get("grain").map(String::as_str),
+            Some("rgo_grain")
+        );
+        let steel = catalog.recipe("steel_mill").unwrap();
+        assert_eq!(steel.kind, "factory");
+        assert_eq!(steel.output_goods, "steel");
+        // ModA has priority over ModB and supplies its own inputs.
+        assert_eq!(steel.value, 4.0);
+        assert_eq!(steel.inputs.get("coal"), Some(&1.0));
+
+        // ModA overrides the artisan recipe completely (base value 2 -> 3).
+        let bread = catalog.recipe("artisan_bread").unwrap();
+        assert_eq!(bread.kind, "artisan");
+        assert_eq!(bread.value, 3.0);
+        assert_eq!(bread.inputs.get("grain"), Some(&2.0));
+        // A mod definition replaces the base entry instead of merging it.
+        assert_eq!(bread.workforce, 0.0);
+
+        // Entries without type/output are skipped.
+        assert!(catalog.recipe("broken").is_none());
+        assert!(catalog.recipe("factory_template").is_none());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn advanced_gdp_uses_recipes_inputs_sectors_and_money_goods() {
+        let tmp = std::env::temp_dir().join(format!("vic2_adv_gdp_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let game = tmp.join("game");
+        fs::create_dir_all(game.join("common")).unwrap();
+        fs::write(
+            game.join("common").join("production_types.txt"),
+            r#"
+            rgo_grain = { type = "rgo" output_goods = "grain" value = 1 }
+            rgo_tools = { type = "rgo" output_goods = "tools" value = 1 }
+            rgo_precious = {
+                type = "rgo"
+                output_goods = "precious_metal"
+                value = 1
+            }
+            artisan_bread = {
+                type = "artisan"
+                output_goods = "bread"
+                value = 2
+                input_goods = { grain = 3 }
+            }
+            steel_mill = {
+                type = "factory"
+                output_goods = "steel"
+                value = 2
+                input_goods = { coal = 2 }
+            }
+            tools_factory = {
+                type = "factory"
+                output_goods = "tools"
+                value = 1
+                input_goods = { coal = 4 }
+            }
+            "#,
+        )
+        .unwrap();
+        let production = load_production_catalog(&[], Some(&game));
+
+        let save = br#"
+date="1841.1.1"
+start_date="1836.1.1"
+player="AAA"
+worldmarket = {
+    price_pool = { grain = 4 coal = 10 steel = 20 bread = 15 tools = 5 precious_metal = 8 }
+}
+1 = {
+    owner="AAA"
+    farmers = { size = 10 }
+    artisans = {
+        size = 20
+        production_type="artisan_bread"
+        current_producing=2.0
+    }
+    rgo = {
+        last_income = 5000.0
+        goods_type="grain"
+    }
+}
+2 = {
+    owner="AAA"
+    rgo = {
+        last_income = 16000.0
+        goods_type="precious_metal"
+    }
+}
+3 = {
+    owner="AAA"
+    rgo = {
+        last_income = 5000.0
+        goods_type="tools"
+    }
+}
+AAA = {
+    capital=1
+    saved_country_supply = {
+        grain = 100
+        tools = 0.5
+        precious_metal = 1
+        bread = 0
+        steel = 0
+    }
+    actual_sold_domestic = {
+        grain = 100
+        tools = 0.5
+        precious_metal = 1
+        bread = 0
+        steel = 0
+    }
+    state = {
+        state_buildings = {
+            building="steel_mill"
+            produces = 10
+            last_income = 50000.0
+            last_spending = 10000.0
+            employment = { employees = { { count = 5 } } }
+        }
+        state_buildings = {
+            building="tools_factory"
+            produces = 1
+            last_income = 1000.0
+            last_spending = 9000.0
+            employment = { employees = { { count = 5 } } }
+        }
+    }
+}
+"#;
+        let mut goods = BTreeMap::new();
+        goods.insert("grain".to_string(), price_good(2.0, false));
+        goods.insert("coal".to_string(), price_good(5.0, false));
+        goods.insert("steel".to_string(), price_good(10.0, false));
+        goods.insert("bread".to_string(), price_good(12.0, false));
+        goods.insert("tools".to_string(), price_good(10.0, false));
+        goods.insert("precious_metal".to_string(), price_good(10.0, true));
+
+        let raw = parse_economy_save(save, &goods);
+        let resolution = ModResolution::default();
+        let loc = std::collections::HashMap::new();
+        let ctx = build_context(save, raw, &resolution, &loc, &production);
+        assert!(ctx.summary.gdp_advanced);
+
+        let country = &ctx.countries[0];
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        // Artisan: 2 * value(2) = 4 bread (£60), consumes 6 grain (£24) ->
+        // nominal 36. Real: 4*12 - 6*2 = 36.
+        // Factory steel: 10 steel (£200), consumes 10 coal (£100) -> 100/50.
+        // Factory tools: 1 tool (£5), consumes 4 coal (£40) -> -35/-10
+        // (negative value added is kept, never clamped).
+        // RGO grain: residual supply 100 -> 400 nominal / 200 real.
+        // RGO precious_metal (money): income 16/day, price 8, base 10 ->
+        // nominal 16 / real 20; also counted as gold income.
+        // RGO tools: factory already outputs 1 > saved supply 0.5, so the
+        // residual is negative and it falls back to income/price = 1 unit
+        // -> 5 nominal / 10 real. World product VA ends at -30 / 0.
+        assert!(close(country.gdp, 522.0));
+        assert!(close(country.gdp_real, 306.0));
+        assert!(close(country.gdp_deflator, 522.0 / 306.0 * 100.0));
+        assert!(close(country.gdp_sectors.rgo.nominal, 421.0));
+        assert!(close(country.gdp_sectors.rgo.real, 230.0));
+        assert!(close(country.gdp_sectors.factory.nominal, 65.0));
+        assert!(close(country.gdp_sectors.factory.real, 40.0));
+        assert!(close(country.gdp_sectors.artisan.nominal, 36.0));
+        assert!(close(country.gdp_sectors.artisan.real, 36.0));
+        assert_eq!(country.gold_income, 16);
+
+        let va = |good: &str| {
+            let s = &country.storage[good];
+            (s.value_added, s.value_added_real)
+        };
+        assert_eq!(va("grain"), (400.0, 200.0));
+        assert_eq!(va("bread"), (36.0, 36.0));
+        assert_eq!(va("steel"), (100.0, 50.0));
+        assert_eq!(va("tools"), (-30.0, 0.0));
+        assert_eq!(va("precious_metal"), (16.0, 20.0));
+
+        let product = |name: &str| ctx.products.iter().find(|p| p.name == name).unwrap();
+        assert_eq!(product("tools").value_added, -30.0);
+        assert_eq!(product("tools").value_added_real, 0.0);
+        assert_eq!(product("grain").value_added, 400.0);
+        assert_eq!(product("precious_metal").value_added, 16.0);
+        assert_eq!(product("precious_metal").value_added_real, 20.0);
+
+        assert!(close(ctx.summary.total_gdp, 522.0));
+        assert!(close(ctx.summary.total_gdp_real, 306.0));
+        assert!(close(ctx.summary.gdp_deflator, 522.0 / 306.0 * 100.0));
+        assert!(close(ctx.summary.gdp_sectors.rgo.nominal, 421.0));
+        assert!(close(ctx.summary.gdp_sectors.factory.nominal, 65.0));
+        assert!(close(ctx.summary.gdp_sectors.artisan.nominal, 36.0));
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

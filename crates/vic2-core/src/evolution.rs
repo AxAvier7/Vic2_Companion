@@ -10,9 +10,11 @@ use std::io;
 
 use serde::{Deserialize, Serialize};
 
-use crate::economy::EconomySummary;
+use crate::economy::{EconomySummary, GdpSectors};
 use crate::export::csv_row;
-use crate::history::{game_date_to_days, HistoryStore, Snapshot};
+use crate::history::{
+    effective_deflator, effective_real, game_date_to_days, HistoryStore, Snapshot,
+};
 use crate::lineage::{resolve_snapshot, LineageData};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -34,11 +36,84 @@ pub struct EvolutionPoint {
     pub countries: usize,
 }
 
+/// Nominal and real series for one GDP sector.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SectorSeries {
+    #[serde(default)]
+    pub nominal: Vec<Option<f64>>,
+    #[serde(default)]
+    pub real: Vec<Option<f64>>,
+}
+
+impl SectorSeries {
+    fn push_sector(&mut self, nominal: f64, real: f64) {
+        push_metric(&mut self.nominal, Some(nominal));
+        push_metric(&mut self.real, Some(real));
+    }
+
+    fn extend_none(&mut self, padding: usize) {
+        self.nominal.extend(std::iter::repeat_n(None, padding));
+        self.real.extend(std::iter::repeat_n(None, padding));
+    }
+}
+
+/// GDP sector breakdown series aligned with `EvolutionContext::points`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GdpSectorSeries {
+    #[serde(default)]
+    pub rgo: SectorSeries,
+    #[serde(default)]
+    pub factory: SectorSeries,
+    #[serde(default)]
+    pub artisan: SectorSeries,
+}
+
+impl GdpSectorSeries {
+    fn push_sectors(&mut self, sectors: &GdpSectors) {
+        self.rgo.push_sector(sectors.rgo.nominal, sectors.rgo.real);
+        self.factory
+            .push_sector(sectors.factory.nominal, sectors.factory.real);
+        self.artisan
+            .push_sector(sectors.artisan.nominal, sectors.artisan.real);
+    }
+
+    fn extend_none(&mut self, padding: usize) {
+        self.rgo.extend_none(padding);
+        self.factory.extend_none(padding);
+        self.artisan.extend_none(padding);
+    }
+
+    fn set_at(&mut self, index: usize, sectors: &GdpSectors) {
+        for (series, value) in [
+            (&mut self.rgo, sectors.rgo),
+            (&mut self.factory, sectors.factory),
+            (&mut self.artisan, sectors.artisan),
+        ] {
+            if series.nominal.len() <= index {
+                series.nominal.resize(index + 1, None);
+                series.real.resize(index + 1, None);
+            }
+            series.nominal[index] = Some(value.nominal);
+            series.real[index] = Some(value.real);
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EvolutionWorldSeries {
     pub gdp: Vec<Option<f64>>,
     pub gdp_per_capita: Vec<Option<f64>>,
+    #[serde(default)]
+    pub gdp_real: Vec<Option<f64>>,
+    #[serde(default)]
+    pub gdp_real_per_capita: Vec<Option<f64>>,
+    #[serde(default)]
+    pub gdp_deflator: Vec<Option<f64>>,
+    #[serde(default)]
+    pub gdp_sectors: GdpSectorSeries,
     pub exports: Vec<Option<f64>>,
     pub imports: Vec<Option<f64>>,
     pub gold_income: Vec<Option<f64>>,
@@ -72,6 +147,14 @@ pub struct EvolutionCountrySeries {
     pub gdp: Vec<Option<f64>>,
     pub gdp_per_capita: Vec<Option<f64>>,
     pub gdp_share: Vec<Option<f64>>,
+    #[serde(default)]
+    pub gdp_real: Vec<Option<f64>>,
+    #[serde(default)]
+    pub gdp_real_per_capita: Vec<Option<f64>>,
+    #[serde(default)]
+    pub gdp_deflator: Vec<Option<f64>>,
+    #[serde(default)]
+    pub gdp_sectors: GdpSectorSeries,
     pub exports: Vec<Option<f64>>,
     pub imports: Vec<Option<f64>>,
     pub gold_income: Vec<Option<f64>>,
@@ -101,6 +184,10 @@ impl EvolutionCountrySeries {
             gdp: empty(),
             gdp_per_capita: empty(),
             gdp_share: empty(),
+            gdp_real: empty(),
+            gdp_real_per_capita: empty(),
+            gdp_deflator: empty(),
+            gdp_sectors: GdpSectorSeries::default(),
             exports: empty(),
             imports: empty(),
             gold_income: empty(),
@@ -113,6 +200,34 @@ impl EvolutionCountrySeries {
             navy_ships: empty(),
             navy_strength: empty(),
         }
+    }
+
+    /// Pads every aligned series (and original tags) up to `padding` more points.
+    fn extend_none(&mut self, padding: usize) {
+        for series in [
+            &mut self.gdp,
+            &mut self.gdp_per_capita,
+            &mut self.gdp_share,
+            &mut self.gdp_real,
+            &mut self.gdp_real_per_capita,
+            &mut self.gdp_deflator,
+            &mut self.exports,
+            &mut self.imports,
+            &mut self.gold_income,
+            &mut self.population,
+            &mut self.literacy,
+            &mut self.militancy,
+            &mut self.consciousness,
+            &mut self.army_brigades,
+            &mut self.army_strength,
+            &mut self.navy_ships,
+            &mut self.navy_strength,
+        ] {
+            series.extend(std::iter::repeat_n(None, padding));
+        }
+        self.gdp_sectors.extend_none(padding);
+        self.original_tags
+            .extend(std::iter::repeat_n(None, padding));
     }
 }
 
@@ -340,27 +455,43 @@ pub fn build_evolution_with_lineages(
         let summary: &EconomySummary = &eco.summary;
         let has_evo = snapshot.has_evolution;
         let affects = lineage_affects_point(snapshot, lineages);
-        let (total_gdp, total_population, total_export, total_import, total_gold) = if affects {
+        let (
+            total_gdp,
+            total_gdp_real,
+            total_sectors,
+            total_population,
+            total_export,
+            total_import,
+            total_gold,
+        ) = if affects {
             let mut gdp = 0.0f64;
+            let mut gdp_real = 0.0f64;
+            let mut sectors = GdpSectors::default();
             let mut population = 0i64;
             let mut export = 0.0f64;
             let mut import = 0.0f64;
             let mut gold = 0i64;
             for entry in resolved {
                 let country = &entry.country;
-                gdp += finite_or_zero(country.gdp);
+                let nominal = finite_or_zero(country.gdp);
+                gdp += nominal;
+                gdp_real += effective_real(country.gdp_real, nominal);
+                sectors.add_assign(&country.gdp_sectors);
                 population += country.population;
                 export += finite_or_zero(country.exported);
                 import += finite_or_zero(country.imported);
                 gold += country.gold_income;
             }
-            (gdp, population, export, import, gold)
+            (gdp, gdp_real, sectors, population, export, import, gold)
         } else {
+            let gdp = finite_or_zero(summary.total_gdp);
             (
-                summary.total_gdp,
+                gdp,
+                effective_real(summary.total_gdp_real, gdp),
+                summary.gdp_sectors,
                 summary.total_population,
-                summary.total_export,
-                summary.total_import,
+                finite_or_zero(summary.total_export),
+                finite_or_zero(summary.total_import),
                 summary.gold_income,
             )
         };
@@ -382,8 +513,18 @@ pub fn build_evolution_with_lineages(
         } else {
             0.0
         };
+        let gdp_real_per_capita = if total_population > 0 {
+            total_gdp_real / total_population as f64 * 100000.0
+        } else {
+            0.0
+        };
+        let deflator = effective_deflator(summary.gdp_deflator, total_gdp, total_gdp_real);
         push_metric(&mut world.gdp, Some(total_gdp));
         push_metric(&mut world.gdp_per_capita, Some(gdp_per_capita));
+        push_metric(&mut world.gdp_real, Some(total_gdp_real));
+        push_metric(&mut world.gdp_real_per_capita, Some(gdp_real_per_capita));
+        push_metric(&mut world.gdp_deflator, Some(deflator));
+        world.gdp_sectors.push_sectors(&total_sectors);
         push_metric(&mut world.exports, Some(total_export));
         push_metric(&mut world.imports, Some(total_import));
         push_metric(&mut world.gold_income, Some(total_gold as f64));
@@ -515,27 +656,7 @@ pub fn build_evolution_with_lineages(
             if entry.gdp.len() < index + 1 {
                 // A new country discovered mid-timeline: pad the earlier dates.
                 let padding = index + 1 - entry.gdp.len();
-                for series in [
-                    &mut entry.gdp,
-                    &mut entry.gdp_per_capita,
-                    &mut entry.gdp_share,
-                    &mut entry.exports,
-                    &mut entry.imports,
-                    &mut entry.gold_income,
-                    &mut entry.population,
-                    &mut entry.literacy,
-                    &mut entry.militancy,
-                    &mut entry.consciousness,
-                    &mut entry.army_brigades,
-                    &mut entry.army_strength,
-                    &mut entry.navy_ships,
-                    &mut entry.navy_strength,
-                ] {
-                    series.extend(std::iter::repeat_n(None, padding));
-                }
-                entry
-                    .original_tags
-                    .extend(std::iter::repeat_n(None, padding));
+                entry.extend_none(padding);
             }
             entry.original_tags[index] = Some(resolved_country.original_tag.clone());
             let share = if total_gdp != 0.0 {
@@ -543,9 +664,24 @@ pub fn build_evolution_with_lineages(
             } else {
                 0.0
             };
+            let country_real = effective_real(country.gdp_real, country.gdp);
+            let country_deflator =
+                effective_deflator(country.gdp_deflator, country.gdp, country_real);
             entry.gdp[index] = Some(country.gdp);
             entry.gdp_per_capita[index] = Some(country.gdp_per_capita);
             entry.gdp_share[index] = Some(share);
+            entry.gdp_real[index] = Some(country_real);
+            entry.gdp_real_per_capita[index] = Some(
+                if country.gdp_real_per_capita != 0.0 || country.gdp == 0.0 {
+                    country.gdp_real_per_capita
+                } else if country.population > 0 {
+                    country_real / country.population as f64 * 100000.0
+                } else {
+                    0.0
+                },
+            );
+            entry.gdp_deflator[index] = Some(country_deflator);
+            entry.gdp_sectors.set_at(index, &country.gdp_sectors);
             entry.exports[index] = Some(country.exported);
             entry.imports[index] = Some(country.imported);
             entry.gold_income[index] = Some(country.gold_income as f64);
@@ -565,27 +701,7 @@ pub fn build_evolution_with_lineages(
         for entry in countries.values_mut() {
             if entry.gdp.len() < index + 1 {
                 let padding = index + 1 - entry.gdp.len();
-                for series in [
-                    &mut entry.gdp,
-                    &mut entry.gdp_per_capita,
-                    &mut entry.gdp_share,
-                    &mut entry.exports,
-                    &mut entry.imports,
-                    &mut entry.gold_income,
-                    &mut entry.population,
-                    &mut entry.literacy,
-                    &mut entry.militancy,
-                    &mut entry.consciousness,
-                    &mut entry.army_brigades,
-                    &mut entry.army_strength,
-                    &mut entry.navy_ships,
-                    &mut entry.navy_strength,
-                ] {
-                    series.extend(std::iter::repeat_n(None, padding));
-                }
-                entry
-                    .original_tags
-                    .extend(std::iter::repeat_n(None, padding));
+                entry.extend_none(padding);
             }
         }
     }
@@ -594,27 +710,7 @@ pub fn build_evolution_with_lineages(
     for entry in &mut country_list {
         if entry.gdp.len() < n {
             let padding = n - entry.gdp.len();
-            for series in [
-                &mut entry.gdp,
-                &mut entry.gdp_per_capita,
-                &mut entry.gdp_share,
-                &mut entry.exports,
-                &mut entry.imports,
-                &mut entry.gold_income,
-                &mut entry.population,
-                &mut entry.literacy,
-                &mut entry.militancy,
-                &mut entry.consciousness,
-                &mut entry.army_brigades,
-                &mut entry.army_strength,
-                &mut entry.navy_ships,
-                &mut entry.navy_strength,
-            ] {
-                series.extend(std::iter::repeat_n(None, padding));
-            }
-            entry
-                .original_tags
-                .extend(std::iter::repeat_n(None, padding));
+            entry.extend_none(padding);
         }
     }
     country_list.sort_by(|a, b| {
@@ -771,10 +867,20 @@ pub fn evolution_world_csv(ctx: &EvolutionContext) -> String {
         "fuerza_militar",
         "barcos",
         "fuerza_naval",
+        "pib_real_total",
+        "pib_real_percapita",
+        "deflactor_pib",
+        "pib_rgo",
+        "pib_fabrica",
+        "pib_artesano",
+        "pib_real_rgo",
+        "pib_real_fabrica",
+        "pib_real_artesano",
     ]));
     let w = &ctx.world;
     for (i, point) in ctx.points.iter().enumerate() {
         let lit = w.literacy.get(i).copied().flatten().map(|v| v * 100.0);
+        let sector = |series: &[Option<f64>]| opt_num(series.get(i).copied().flatten());
         out.push_str(&csv_row(&[
             point.game_date.clone(),
             opt_num(w.gdp.get(i).copied().flatten()),
@@ -791,6 +897,15 @@ pub fn evolution_world_csv(ctx: &EvolutionContext) -> String {
             opt_num(w.army_strength.get(i).copied().flatten()),
             opt_int(w.navy_ships.get(i).copied().flatten()),
             opt_num(w.navy_strength.get(i).copied().flatten()),
+            opt_num(w.gdp_real.get(i).copied().flatten()),
+            opt_num(w.gdp_real_per_capita.get(i).copied().flatten()),
+            opt_num(w.gdp_deflator.get(i).copied().flatten()),
+            sector(&w.gdp_sectors.rgo.nominal),
+            sector(&w.gdp_sectors.factory.nominal),
+            sector(&w.gdp_sectors.artisan.nominal),
+            sector(&w.gdp_sectors.rgo.real),
+            sector(&w.gdp_sectors.factory.real),
+            sector(&w.gdp_sectors.artisan.real),
         ]));
     }
     out
@@ -819,6 +934,15 @@ pub fn evolution_countries_csv(ctx: &EvolutionContext) -> String {
         "fuerza_militar",
         "barcos",
         "fuerza_naval",
+        "pib_real",
+        "pib_real_percapita",
+        "deflactor_pib",
+        "pib_rgo",
+        "pib_fabrica",
+        "pib_artesano",
+        "pib_real_rgo",
+        "pib_real_fabrica",
+        "pib_real_artesano",
     ]));
     for (index, point) in ctx.points.iter().enumerate() {
         for country in &ctx.countries {
@@ -839,6 +963,7 @@ pub fn evolution_countries_csv(ctx: &EvolutionContext) -> String {
                 .and_then(|v| v.as_deref())
                 .unwrap_or(country.tag.as_str())
                 .to_string();
+            let sector = |series: &[Option<f64>]| opt_num(series.get(index).copied().flatten());
             out.push_str(&csv_row(&[
                 point.game_date.clone(),
                 country.name.clone(),
@@ -859,6 +984,15 @@ pub fn evolution_countries_csv(ctx: &EvolutionContext) -> String {
                 opt_num(country.army_strength.get(index).copied().flatten()),
                 opt_int(country.navy_ships.get(index).copied().flatten()),
                 opt_num(country.navy_strength.get(index).copied().flatten()),
+                opt_num(country.gdp_real.get(index).copied().flatten()),
+                opt_num(country.gdp_real_per_capita.get(index).copied().flatten()),
+                opt_num(country.gdp_deflator.get(index).copied().flatten()),
+                sector(&country.gdp_sectors.rgo.nominal),
+                sector(&country.gdp_sectors.factory.nominal),
+                sector(&country.gdp_sectors.artisan.nominal),
+                sector(&country.gdp_sectors.rgo.real),
+                sector(&country.gdp_sectors.factory.real),
+                sector(&country.gdp_sectors.artisan.real),
             ]));
         }
     }

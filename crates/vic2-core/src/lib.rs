@@ -37,7 +37,7 @@ pub use context::{
 };
 pub use economy::{
     analyze_economy, analyze_economy_with, EconomyContext, EconomyCountry, EconomyProduct,
-    EconomySummary, MilitaryStats, ProductStorageInfo, SocietyStats,
+    EconomySummary, GdpSectorValue, GdpSectors, MilitaryStats, ProductStorageInfo, SocietyStats,
 };
 pub use evolution::{
     build_evolution, build_evolution_with_lineages, evolution_breakdown_csv,

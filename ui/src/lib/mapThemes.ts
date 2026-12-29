@@ -49,6 +49,12 @@ export const MAP_THEMES_BY_CATEGORY: Record<MapThemeCategory, readonly MapViewMo
   diplomatic: ["spheres", "dependencies"],
   economic: [
     "gdp",
+    "gdpReal",
+    "gdpRealPerCapita",
+    "gdpDeflator",
+    "gdpRgo",
+    "gdpFactory",
+    "gdpArtisan",
     "gdpPerCapita",
     "product",
     "productMain",
@@ -124,6 +130,18 @@ export function themeLabel(mode: MapViewMode): string {
       return t("map.theme.dependencies");
     case "gdp":
       return t("map.theme.gdp");
+    case "gdpReal":
+      return t("map.theme.gdpReal");
+    case "gdpRealPerCapita":
+      return t("map.theme.gdpRealPerCapita");
+    case "gdpDeflator":
+      return t("map.theme.gdpDeflator");
+    case "gdpRgo":
+      return t("map.theme.gdpRgo");
+    case "gdpFactory":
+      return t("map.theme.gdpFactory");
+    case "gdpArtisan":
+      return t("map.theme.gdpArtisan");
     case "gdpPerCapita":
       return t("map.theme.gdpPerCapita");
     case "product":
@@ -1156,7 +1174,6 @@ function buildProductTheme(args: {
     );
   }
   const productName = product.displayName || prettyId(product.name);
-  const price = product.price;
   const title = t("map.title.product", { product: productName });
   const metricValue = (country: EconomyCountry): number | null => {
     const storage = country.storage[product.name];
@@ -1184,8 +1201,12 @@ function buildProductTheme(args: {
       value: formatUnits(storage.imported),
     });
     rows.push({
-      label: t("map.rowGdpValue"),
-      value: formatMoney(storage.gdp * price),
+      label: t("economy.colValueAdded"),
+      value: formatMoney(storage.valueAdded),
+    });
+    rows.push({
+      label: t("economy.colValueAddedReal"),
+      value: formatMoney(storage.valueAddedReal),
     });
     return rows;
   };
@@ -1256,7 +1277,7 @@ function buildProductMainTheme(args: {
     for (const [key, storage] of Object.entries(country.storage)) {
       const product = productByName.get(key);
       if (!product) continue;
-      const value = storage.gdp * product.price;
+      const value = storage.valueAdded;
       if (!(value > 0)) continue;
       if (
         !best ||
@@ -1311,7 +1332,7 @@ function buildProductMainTheme(args: {
         label: t("map.theme.productMain"),
         value: best.product.displayName || prettyId(best.product.name),
       },
-      { label: t("map.rowGdpValue"), value: formatMoney(best.value) },
+      { label: t("economy.colValueAdded"), value: formatMoney(best.value) },
       { label: t("economy.stat.soldProduction"), value: formatUnits(best.sold) },
     ];
   };
@@ -1441,8 +1462,115 @@ export function buildMapTheme(input: MapThemeInput): MapThemeData {
         metric: (country) => country.gdp,
         formatValue: formatMoney,
         scale: "quantile",
-        extraRows: (country) => [{ label: t("map.rowRank"), value: `#${country.rank}` }],
+        extraRows: (country) => [
+          { label: t("map.rowRank"), value: `#${country.rank}` },
+          { label: t("economy.stat.gdpReal"), value: formatMoney(country.gdpReal) },
+          { label: t("economy.stat.gdpDeflator"), value: decimal(country.gdpDeflator, 1) },
+          {
+            label: t("economy.sector.rgo"),
+            value: formatMoney(country.gdpSectors.rgo.nominal),
+          },
+          {
+            label: t("economy.sector.factory"),
+            value: formatMoney(country.gdpSectors.factory.nominal),
+          },
+          {
+            label: t("economy.sector.artisan"),
+            value: formatMoney(country.gdpSectors.artisan.nominal),
+          },
+        ],
       });
+    case "gdpReal":
+      return buildQuantitativeTheme({
+        mode,
+        title: themeLabel(mode),
+        meta,
+        economyByTag,
+        visibleEco,
+        landProvinces,
+        legendNote: t("map.note.gdpReal"),
+        metricLabel: t("map.theme.gdpReal"),
+        metric: (country) => country.gdpReal,
+        formatValue: formatMoney,
+        scale: "quantile",
+        extraRows: (country) => [
+          { label: t("economy.stat.gdpDeflator"), value: decimal(country.gdpDeflator, 1) },
+          { label: t("economy.gdp"), value: formatMoney(country.gdp) },
+        ],
+      });
+    case "gdpRealPerCapita":
+      return buildQuantitativeTheme({
+        mode,
+        title: themeLabel(mode),
+        meta,
+        economyByTag,
+        visibleEco,
+        landProvinces,
+        legendNote: t("map.note.gdpRealPerCapita"),
+        metricLabel: t("map.theme.gdpRealPerCapita"),
+        metric: (country) => country.gdpRealPerCapita,
+        formatValue: formatPerCapita,
+        scale: "quantile",
+        extraRows: (country) => [
+          { label: t("economy.gdpPerCapita"), value: formatPerCapita(country.gdpPerCapita) },
+        ],
+      });
+    case "gdpDeflator":
+      return buildQuantitativeTheme({
+        mode,
+        title: themeLabel(mode),
+        meta,
+        economyByTag,
+        visibleEco,
+        landProvinces,
+        legendNote: t("map.note.gdpDeflator"),
+        metricLabel: t("map.theme.gdpDeflator"),
+        metric: (country) => (country.gdp > 0 ? country.gdpDeflator : null),
+        formatValue: (value) => decimal(value, 1),
+        scale: "quantile",
+        extraRows: (country) => [
+          { label: t("economy.gdp"), value: formatMoney(country.gdp) },
+          { label: t("economy.stat.gdpReal"), value: formatMoney(country.gdpReal) },
+        ],
+      });
+    case "gdpRgo":
+    case "gdpFactory":
+    case "gdpArtisan": {
+      const sectorKey =
+        mode === "gdpRgo" ? "rgo" : mode === "gdpFactory" ? "factory" : "artisan";
+      const sectorLabel =
+        sectorKey === "rgo"
+          ? t("economy.sector.rgo")
+          : sectorKey === "factory"
+            ? t("economy.sector.factory")
+            : t("economy.sector.artisan");
+      const noteKey =
+        mode === "gdpRgo"
+          ? "map.note.gdpRgo"
+          : mode === "gdpFactory"
+            ? "map.note.gdpFactory"
+            : "map.note.gdpArtisan";
+      return buildQuantitativeTheme({
+        mode,
+        title: themeLabel(mode),
+        meta,
+        economyByTag,
+        visibleEco,
+        landProvinces,
+        legendNote: t(noteKey),
+        metricLabel: sectorLabel,
+        metric: (country) => country.gdpSectors[sectorKey].nominal,
+        formatValue: formatMoney,
+        scale: "quantile",
+        extraRows: (country) => [
+          {
+            label: t("map.rowSectorReal"),
+            value: formatMoney(country.gdpSectors[sectorKey].real),
+          },
+          { label: t("economy.stat.gdpDeflator"), value: decimal(country.gdpDeflator, 1) },
+        ],
+      });
+    }
     case "gdpPerCapita":
       return buildQuantitativeTheme({
         mode,
@@ -1456,6 +1584,12 @@ export function buildMapTheme(input: MapThemeInput): MapThemeData {
         metric: (country) => country.gdpPerCapita,
         formatValue: formatPerCapita,
         scale: "quantile",
+        extraRows: (country) => [
+          {
+            label: t("economy.stat.gdpRealPerCapita"),
+            value: formatPerCapita(country.gdpRealPerCapita),
+          },
+        ],
       });
     case "goldIncome":
       return buildQuantitativeTheme({

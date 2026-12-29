@@ -82,8 +82,15 @@
     { key: "currentGdp", label: t("history.col.currentGdp") },
     { key: "gdpChange", label: t("history.col.gdpChange") },
     { key: "percentChange", label: t("history.col.percentChange") },
+    { key: "currentGdpReal", label: t("history.col.currentGdpReal") },
+    { key: "gdpRealChange", label: t("history.col.gdpRealChange") },
+    { key: "gdpDeflator", label: t("history.col.gdpDeflator") },
+    { key: "gdpRgo", label: t("history.col.gdpRgo") },
+    { key: "gdpFactory", label: t("history.col.gdpFactory") },
+    { key: "gdpArtisan", label: t("history.col.gdpArtisan") },
     { key: "population", label: t("history.col.population") },
     { key: "gdpPerCapita", label: t("history.col.gdpPerCapita") },
+    { key: "gdpRealPerCapita", label: t("history.col.gdpRealPerCapita") },
   ]);
 
   const productColumnOptions = $derived([
@@ -113,6 +120,8 @@
     { key: "player", label: t("history.list.player") },
     { key: "saved", label: t("history.list.saved") },
     { key: "gdp", label: t("history.list.gdp") },
+    { key: "gdpReal", label: t("history.list.gdpReal") },
+    { key: "gdpDeflator", label: t("history.list.gdpDeflator") },
     { key: "population", label: t("history.list.population") },
     { key: "wars", label: t("history.list.wars") },
     { key: "countriesGoods", label: t("history.list.countriesGoods") },
@@ -249,6 +258,44 @@
     if (p === null || !Number.isFinite(p)) return "—";
     return `${p > 0 ? "+" : p < 0 ? "−" : ""}${formatPercent(Math.abs(p), digits)}`;
   }
+
+  function formatDeflator(n: number): string {
+    if (!Number.isFinite(n)) return "-";
+    return n.toLocaleString(localeTag(), { maximumFractionDigits: 1 });
+  }
+
+  function signedDeflator(n: number): string {
+    if (!Number.isFinite(n) || n === 0) return formatDeflator(0);
+    return `${n > 0 ? "+" : "−"}${formatDeflator(Math.abs(n))}`;
+  }
+
+  function perCapitaFrom(gdp: number, population: number): number {
+    return population > 0 ? (gdp / population) * 100000 : 0;
+  }
+
+  const historySectors = $derived.by(() => {
+    if (!comparison) return [];
+    const from = comparison.totals.gdpSectorsFrom;
+    const to = comparison.totals.gdpSectorsTo;
+    const delta = comparison.totals.gdpSectorsDelta;
+    return [
+      { key: "rgo", label: t("economy.sector.rgo"), from: from.rgo, to: to.rgo, delta: delta.rgo },
+      {
+        key: "factory",
+        label: t("economy.sector.factory"),
+        from: from.factory,
+        to: to.factory,
+        delta: delta.factory,
+      },
+      {
+        key: "artisan",
+        label: t("economy.sector.artisan"),
+        from: from.artisan,
+        to: to.artisan,
+        delta: delta.artisan,
+      },
+    ];
+  });
 
   function percentOf(delta: number, from: number): number | null {
     if (!(Math.abs(from) > 0) || !Number.isFinite(from) || !Number.isFinite(delta)) return null;
@@ -593,6 +640,26 @@
           </small>
         </div>
         <div class="card">
+          <span class="muted">{t("history.kpi.totalGdpReal")}</span>
+          <strong>{formatMoney(comparison.totals.gdpRealTo)}</strong>
+          <small class={tone(comparison.totals.gdpRealDelta)}>
+            {signedMoney(comparison.totals.gdpRealDelta)}
+            ({signedPercent(
+              percentOf(comparison.totals.gdpRealDelta, comparison.totals.gdpRealFrom),
+            )})
+          </small>
+        </div>
+        <div class="card">
+          <span class="muted">{t("history.kpi.gdpDeflator")}</span>
+          <strong>{formatDeflator(comparison.totals.gdpDeflatorTo)}</strong>
+          <small class={tone(comparison.totals.gdpDeflatorDelta)}>
+            {signedDeflator(comparison.totals.gdpDeflatorDelta)}
+            <span class="muted">
+              · {t("history.kpi.before", { n: formatDeflator(comparison.totals.gdpDeflatorFrom) })}
+            </span>
+          </small>
+        </div>
+        <div class="card">
           <span class="muted">{t("history.kpi.totalPopulation")}</span>
           <strong>{formatCompact(comparison.totals.populationTo)}</strong>
           <small class={tone(comparison.totals.populationDelta)}>
@@ -609,6 +676,32 @@
             {signedPerCapita(comparison.totals.gdpPerCapitaDelta)}
           </small>
         </div>
+        <div class="card">
+          <span class="muted">{t("history.kpi.gdpRealPerCapita")}</span>
+          <strong>
+            {formatPerCapita(
+              perCapitaFrom(comparison.totals.gdpRealTo, comparison.totals.populationTo),
+            )}
+          </strong>
+          <small class={tone(perCapitaFrom(comparison.totals.gdpRealTo, comparison.totals.populationTo) - perCapitaFrom(comparison.totals.gdpRealFrom, comparison.totals.populationFrom))}>
+            {signedPerCapita(
+              perCapitaFrom(comparison.totals.gdpRealTo, comparison.totals.populationTo) -
+                perCapitaFrom(comparison.totals.gdpRealFrom, comparison.totals.populationFrom),
+            )}
+          </small>
+        </div>
+        {#each historySectors as sector (sector.key)}
+          <div class="card">
+            <span class="muted">{sector.label}</span>
+            <strong>{formatMoney(sector.to.nominal)}</strong>
+            <small class={tone(sector.delta.nominal)}>
+              {signedMoney(sector.delta.nominal)}
+              <span class="muted">
+                · {t("economy.sectors.realLabel", { value: formatMoney(sector.to.real) })}
+              </span>
+            </small>
+          </div>
+        {/each}
         <div class="card">
           <span class="muted">{t("history.kpi.worldAvgPrice")}</span>
           <strong>{formatPrice(comparison.totals.worldAvgPriceTo)}</strong>
@@ -677,8 +770,15 @@
                 <th class="num" class:col-hidden={countryHiddenColumns.includes("currentGdp")}>{t("history.col.currentGdp")}</th>
                 <th class="num" class:col-hidden={countryHiddenColumns.includes("gdpChange")}>{t("history.col.gdpChange")}</th>
                 <th class="num" class:col-hidden={countryHiddenColumns.includes("percentChange")}>{t("history.col.percentChange")}</th>
+                <th class="num" class:col-hidden={countryHiddenColumns.includes("currentGdpReal")}>{t("history.col.currentGdpReal")}</th>
+                <th class="num" class:col-hidden={countryHiddenColumns.includes("gdpRealChange")}>{t("history.col.gdpRealChange")}</th>
+                <th class="num" class:col-hidden={countryHiddenColumns.includes("gdpDeflator")}>{t("history.col.gdpDeflator")}</th>
+                <th class="num" class:col-hidden={countryHiddenColumns.includes("gdpRgo")}>{t("history.col.gdpRgo")}</th>
+                <th class="num" class:col-hidden={countryHiddenColumns.includes("gdpFactory")}>{t("history.col.gdpFactory")}</th>
+                <th class="num" class:col-hidden={countryHiddenColumns.includes("gdpArtisan")}>{t("history.col.gdpArtisan")}</th>
                 <th class="num" class:col-hidden={countryHiddenColumns.includes("population")}>{t("history.col.population")}</th>
                 <th class="num" class:col-hidden={countryHiddenColumns.includes("gdpPerCapita")}>{t("history.col.gdpPerCapita")}</th>
+                <th class="num" class:col-hidden={countryHiddenColumns.includes("gdpRealPerCapita")}>{t("history.col.gdpRealPerCapita")}</th>
               </tr>
             </thead>
             <tbody>
@@ -722,6 +822,25 @@
                   </td>
                   <td class={`num ${tone(c.gdpDelta)}`} class:col-hidden={countryHiddenColumns.includes("gdpChange")}>{signedMoney(c.gdpDelta)}</td>
                   <td class={`num ${tone(c.gdpDelta)}`} class:col-hidden={countryHiddenColumns.includes("percentChange")}>{signedPercent(c.gdpPct)}</td>
+                  <td class="num" class:col-hidden={countryHiddenColumns.includes("currentGdpReal")} title={`${formatMoney(c.gdpRealFrom)} → ${formatMoney(c.gdpRealTo)}`}>
+                    {formatMoney(c.gdpRealTo)}
+                  </td>
+                  <td class={`num ${tone(c.gdpRealDelta)}`} class:col-hidden={countryHiddenColumns.includes("gdpRealChange")}>{signedMoney(c.gdpRealDelta)}</td>
+                  <td class="num" class:col-hidden={countryHiddenColumns.includes("gdpDeflator")} title={`${formatDeflator(c.gdpDeflatorFrom)} → ${formatDeflator(c.gdpDeflatorTo)}`}>
+                    {formatDeflator(c.gdpDeflatorTo)}
+                    <small class="muted">
+                      ({signedDeflator(c.gdpDeflatorTo - c.gdpDeflatorFrom)})
+                    </small>
+                  </td>
+                  <td class="num" class:col-hidden={countryHiddenColumns.includes("gdpRgo")} title={t("economy.sectors.realLabel", { value: formatMoney(c.gdpSectorsTo.rgo.real) })}>
+                    {formatMoney(c.gdpSectorsTo.rgo.nominal)}
+                  </td>
+                  <td class="num" class:col-hidden={countryHiddenColumns.includes("gdpFactory")} title={t("economy.sectors.realLabel", { value: formatMoney(c.gdpSectorsTo.factory.real) })}>
+                    {formatMoney(c.gdpSectorsTo.factory.nominal)}
+                  </td>
+                  <td class="num" class:col-hidden={countryHiddenColumns.includes("gdpArtisan")} title={t("economy.sectors.realLabel", { value: formatMoney(c.gdpSectorsTo.artisan.real) })}>
+                    {formatMoney(c.gdpSectorsTo.artisan.nominal)}
+                  </td>
                   <td class={`num ${tone(c.populationDelta)}`} class:col-hidden={countryHiddenColumns.includes("population")}>
                     {signedNumber(c.populationDelta)}
                     <small class="muted"> / {formatCompact(c.populationTo)}</small>
@@ -730,10 +849,19 @@
                     {formatPerCapita(c.gdpPerCapitaTo)}
                     <small class="muted"> ({signedPerCapita(c.gdpPerCapitaDelta)})</small>
                   </td>
+                  <td class="num" class:col-hidden={countryHiddenColumns.includes("gdpRealPerCapita")}>
+                    {formatPerCapita(perCapitaFrom(c.gdpRealTo, c.populationTo))}
+                    <small class="muted">
+                      ({signedPerCapita(
+                        perCapitaFrom(c.gdpRealTo, c.populationTo) -
+                          perCapitaFrom(c.gdpRealFrom, c.populationFrom),
+                      )})
+                    </small>
+                  </td>
                 </tr>
               {:else}
                 <tr>
-                  <td colspan="7" class="muted">{t("history.countries.noMatch")}</td>
+                  <td colspan="14" class="muted">{t("history.countries.noMatch")}</td>
                 </tr>
               {/each}
             </tbody>
@@ -916,6 +1044,8 @@
                 <th class:col-hidden={listHiddenColumns.includes("player")}>{t("history.list.player")}</th>
                 <th class:col-hidden={listHiddenColumns.includes("saved")}>{t("history.list.saved")}</th>
                 <th class="num" class:col-hidden={listHiddenColumns.includes("gdp")}>{t("history.list.gdp")}</th>
+                <th class="num" class:col-hidden={listHiddenColumns.includes("gdpReal")}>{t("history.list.gdpReal")}</th>
+                <th class="num" class:col-hidden={listHiddenColumns.includes("gdpDeflator")}>{t("history.list.gdpDeflator")}</th>
                 <th class="num" class:col-hidden={listHiddenColumns.includes("population")}>{t("history.list.population")}</th>
                 <th class:col-hidden={listHiddenColumns.includes("wars")}>{t("history.list.wars")}</th>
                 <th class="num" class:col-hidden={listHiddenColumns.includes("countriesGoods")}>{t("history.list.countriesGoods")}</th>
@@ -950,6 +1080,20 @@
                       {formatMoney(s.totalGdp)}
                     {:else}
                       <span class="muted">{t("history.list.noEconomy")}</span>
+                    {/if}
+                  </td>
+                  <td class="num" class:col-hidden={listHiddenColumns.includes("gdpReal")}>
+                    {#if s.hasEconomy}
+                      {formatMoney(s.totalGdpReal)}
+                    {:else}
+                      <span class="muted">—</span>
+                    {/if}
+                  </td>
+                  <td class="num" class:col-hidden={listHiddenColumns.includes("gdpDeflator")}>
+                    {#if s.hasEconomy}
+                      {formatDeflator(s.gdpDeflator)}
+                    {:else}
+                      <span class="muted">—</span>
                     {/if}
                   </td>
                   <td class="num" class:col-hidden={listHiddenColumns.includes("population")}>

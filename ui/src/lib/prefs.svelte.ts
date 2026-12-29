@@ -32,7 +32,10 @@ export type EconomyCountrySort =
   | "rank"
   | "name"
   | "gdp"
+  | "gdpReal"
   | "gdpPerCapita"
+  | "gdpRealPerCapita"
+  | "gdpDeflator"
   | "population"
   | "unemploymentRgo"
   | "unemploymentFactory"
@@ -48,7 +51,9 @@ export type EconomyProductSort =
   | "demand"
   | "consumption"
   | "actualSupply"
-  | "overproduced";
+  | "overproduced"
+  | "valueAdded"
+  | "valueAddedReal";
 
 export type CompareMode = "countries" | "dates";
 export type RankMode = "bars" | "pie";
@@ -69,7 +74,10 @@ export const ECONOMY_COUNTRY_COLUMN_KEYS = [
   "country",
   "sphere",
   "gdp",
+  "gdpReal",
   "gdpPerCapita",
+  "gdpRealPerCapita",
+  "gdpDeflator",
   "population",
   "unemploymentRgo",
   "unemploymentFactory",
@@ -91,6 +99,8 @@ export const ECONOMY_PRODUCT_COLUMN_KEYS = [
   "consumption",
   "actualSupply",
   "overproduced",
+  "valueAdded",
+  "valueAddedReal",
 ] as const;
 
 export const HISTORY_COUNTRY_COLUMN_KEYS = [
@@ -99,8 +109,15 @@ export const HISTORY_COUNTRY_COLUMN_KEYS = [
   "currentGdp",
   "gdpChange",
   "percentChange",
+  "currentGdpReal",
+  "gdpRealChange",
+  "gdpDeflator",
+  "gdpRgo",
+  "gdpFactory",
+  "gdpArtisan",
   "population",
   "gdpPerCapita",
+  "gdpRealPerCapita",
 ] as const;
 
 export const HISTORY_PRODUCT_COLUMN_KEYS = [
@@ -130,6 +147,8 @@ export const HISTORY_LIST_COLUMN_KEYS = [
   "player",
   "saved",
   "gdp",
+  "gdpReal",
+  "gdpDeflator",
   "population",
   "wars",
   "countriesGoods",
@@ -273,7 +292,10 @@ const ECONOMY_COUNTRY_SORTS: readonly EconomyCountrySort[] = [
   "rank",
   "name",
   "gdp",
+  "gdpReal",
   "gdpPerCapita",
+  "gdpRealPerCapita",
+  "gdpDeflator",
   "population",
   "unemploymentRgo",
   "unemploymentFactory",
@@ -291,6 +313,8 @@ const ECONOMY_PRODUCT_SORTS: readonly EconomyProductSort[] = [
   "consumption",
   "actualSupply",
   "overproduced",
+  "valueAdded",
+  "valueAddedReal",
 ];
 const MAP_VIEW_MODES: readonly MapViewMode[] = [
   "political",
@@ -299,6 +323,12 @@ const MAP_VIEW_MODES: readonly MapViewMode[] = [
   "spheres",
   "dependencies",
   "gdp",
+  "gdpReal",
+  "gdpRealPerCapita",
+  "gdpDeflator",
+  "gdpRgo",
+  "gdpFactory",
+  "gdpArtisan",
   "gdpPerCapita",
   "product",
   "productMain",
@@ -332,7 +362,10 @@ const RANK_MODES: readonly RankMode[] = ["bars", "pie"];
 const RANK_KEYS = ["gdp", "population", "army", "navy"] as const;
 const TRAJECTORY_KEYS = [
   "gdp",
+  "gdpReal",
   "gdpPerCapita",
+  "gdpRealPerCapita",
+  "gdpDeflator",
   "gdpShare",
   "population",
   "exports",

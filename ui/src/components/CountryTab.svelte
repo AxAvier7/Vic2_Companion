@@ -76,7 +76,8 @@
     key: string;
     display: string;
     color: string;
-    gdp: number;
+    valueAdded: number;
+    valueAddedReal: number;
     sold: number;
   }
 
@@ -321,10 +322,9 @@
     const rows: SectorRow[] = [];
     for (const [key, storage] of Object.entries(eco.storage)) {
       const product = productsByName.get(key);
-      const price = product?.price ?? 0;
-      const gdp = storage.gdp * price;
+      const valueAdded = storage.valueAdded;
       if (
-        gdp <= 0 &&
+        valueAdded === 0 &&
         storage.sold <= 0 &&
         storage.totalSupply <= 0 &&
         storage.bought <= 0
@@ -335,14 +335,27 @@
         key,
         display: product?.displayName ?? prettyId(key),
         color: product ? productColor(product) : "#8a93a3",
-        gdp,
+        valueAdded,
+        valueAddedReal: storage.valueAddedReal,
         sold: storage.sold,
       });
     }
-    rows.sort((a, b) => b.gdp - a.gdp || b.sold - a.sold);
+    rows.sort((a, b) => b.valueAdded - a.valueAdded || b.sold - a.sold);
     return rows.slice(0, 8);
   });
-  const topSectorMax = $derived(Math.max(1, ...topSectors.map((row) => row.gdp)));
+  const topSectorMax = $derived(Math.max(1, ...topSectors.map((row) => row.valueAdded)));
+  const activitySectors = $derived.by(() => {
+    if (!eco) return [];
+    const sectors = eco.gdpSectors;
+    return [
+      { key: "rgo", label: t("economy.sector.rgo"), ...sectors.rgo },
+      { key: "factory", label: t("economy.sector.factory"), ...sectors.factory },
+      { key: "artisan", label: t("economy.sector.artisan"), ...sectors.artisan },
+    ];
+  });
+  function sectorShare(value: number, total: number): number {
+    return total > 0 ? (value / total) * 100 : 0;
+  }
 
   const sphere = $derived(
     economy && selected
@@ -644,8 +657,20 @@
             </small>
           </div>
           <div class="stat">
+            <span class="muted">{t("economy.stat.gdpReal")}</span>
+            <strong>{formatMoney(eco.gdpReal)}</strong>
+          </div>
+          <div class="stat">
+            <span class="muted">{t("economy.stat.gdpDeflator")}</span>
+            <strong>{eco.gdpDeflator.toLocaleString(localeTag(), { maximumFractionDigits: 1 })}</strong>
+          </div>
+          <div class="stat">
             <span class="muted">{t("economy.gdpPerCapita")}</span>
             <strong>{formatPerCapita(eco.gdpPerCapita)}</strong>
+          </div>
+          <div class="stat">
+            <span class="muted">{t("economy.stat.gdpRealPerCapita")}</span>
+            <strong>{formatPerCapita(eco.gdpRealPerCapita)}</strong>
           </div>
           <div class="stat">
             <span class="muted">{t("economy.population")}</span>
@@ -990,10 +1015,12 @@
                       <ProductIcon name={row.key} color={row.color} />
                       <span class="sector-name">{row.display}</span>
                     </span>
-                    <span class="muted">{formatMoney(row.gdp)}</span>
+                    <span class="muted" title={`${t("economy.colValueAddedReal")}: ${formatMoney(row.valueAddedReal)}`}>
+                      {formatMoney(row.valueAdded)}
+                    </span>
                   </div>
                   <div class="bar">
-                    <span style={`width:${barWidth(row.gdp, topSectorMax)}`}></span>
+                    <span style={`width:${barWidth(row.valueAdded, topSectorMax)}`}></span>
                   </div>
                 </div>
               {:else}
@@ -1002,6 +1029,21 @@
             </div>
           </div>
           <div>
+            <h4>{t("economy.sectors.title")}</h4>
+            <div class="mini-stats">
+              {#each activitySectors as sector (sector.key)}
+                <div>
+                  <span class="muted">{sector.label}</span>
+                  <strong>{formatMoney(sector.nominal)}</strong>
+                  <small class="muted">
+                    {t("economy.sectors.realShare", {
+                      real: formatMoney(sector.real),
+                      share: formatPercent(sectorShare(sector.nominal, eco.gdp)),
+                    })}
+                  </small>
+                </div>
+              {/each}
+            </div>
             <h4>{t("economy.countryDetail.breakdown")}</h4>
             <div class="mini-stats">
               <div>

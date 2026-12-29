@@ -4,6 +4,7 @@
     EconomyCountry,
     EconomyProduct,
     ExportOption,
+    GdpSectors,
     InfluenceSphere,
   } from "../lib/types";
   import { prettyId } from "../lib/format";
@@ -91,7 +92,10 @@
     | "rank"
     | "name"
     | "gdp"
+    | "gdpReal"
     | "gdpPerCapita"
+    | "gdpRealPerCapita"
+    | "gdpDeflator"
     | "population"
     | "unemploymentRgo"
     | "unemploymentFactory"
@@ -107,7 +111,9 @@
     | "demand"
     | "consumption"
     | "actualSupply"
-    | "overproduced";
+    | "overproduced"
+    | "valueAdded"
+    | "valueAddedReal";
 
   interface StorageRow {
     key: string;
@@ -121,7 +127,8 @@
     imported: number;
     exported: number;
     gdpUnits: number;
-    gdpPounds: number;
+    valueAdded: number;
+    valueAddedReal: number;
     maxDemand: number;
   }
 
@@ -134,7 +141,8 @@
     imported: number;
     exported: number;
     gdp: number;
-    gdpPounds: number;
+    valueAdded: number;
+    valueAddedReal: number;
   }
 
   let view = $state<View>(prefs.economy.view);
@@ -161,7 +169,10 @@
     { key: "country", label: t("economy.colCountry") },
     { key: "sphere", label: t("economy.colSphere") },
     { key: "gdp", label: t("economy.colGdpPounds") },
+    { key: "gdpReal", label: t("economy.colGdpReal") },
     { key: "gdpPerCapita", label: t("economy.colGdpPerCapita") },
+    { key: "gdpRealPerCapita", label: t("economy.colGdpRealPerCapita") },
+    { key: "gdpDeflator", label: t("economy.colDeflator") },
     { key: "population", label: t("economy.colPopulation") },
     { key: "unemploymentRgo", label: t("economy.colUnemploymentRgo") },
     {
@@ -186,6 +197,8 @@
     { key: "consumption", label: t("economy.colConsumption") },
     { key: "actualSupply", label: t("economy.colActualSupply") },
     { key: "overproduced", label: t("economy.colOverproduced") },
+    { key: "valueAdded", label: t("economy.colValueAdded") },
+    { key: "valueAddedReal", label: t("economy.colValueAddedReal") },
   ]);
 
   // Reconcile persisted selections when another save is analysed, keeping any
@@ -299,6 +312,23 @@
 
   function membersLabel(n: number): string {
     return n === 1 ? t("economy.members.one") : t("economy.members.many", { n });
+  }
+
+  function sectorRows(sectors: GdpSectors) {
+    return [
+      { key: "rgo", label: t("economy.sector.rgo"), ...sectors.rgo },
+      { key: "factory", label: t("economy.sector.factory"), ...sectors.factory },
+      { key: "artisan", label: t("economy.sector.artisan"), ...sectors.artisan },
+    ];
+  }
+
+  const summarySectorRows = $derived(sectorRows(economy.summary.gdpSectors));
+  const selectedSectorRows = $derived(
+    selectedCountry ? sectorRows(selectedCountry.gdpSectors) : [],
+  );
+
+  function sectorShare(value: number, total: number): number {
+    return total > 0 ? (value / total) * 100 : 0;
   }
 
   function isSphereLeader(tag: string): boolean {
@@ -540,14 +570,16 @@
         imported: s.imported,
         exported: s.exported,
         gdpUnits: s.gdp,
-        gdpPounds: s.gdp * price,
+        valueAdded: s.valueAdded,
+        valueAddedReal: s.valueAddedReal,
         maxDemand: s.maxDemand,
       });
     }
-    rows.sort((a, b) => b.gdpPounds - a.gdpPounds || b.sold - a.sold);
+    rows.sort((a, b) => b.valueAdded - a.valueAdded || b.sold - a.sold);
     return rows.filter(
       (r) =>
         r.gdpUnits > 0 ||
+        r.valueAdded !== 0 ||
         r.sold > 0 ||
         r.bought > 0 ||
         r.exported > 0 ||
@@ -557,14 +589,14 @@
     );
   });
 
-  const countryTopRows = $derived(countryRows.filter((r) => r.gdpPounds > 0).slice(0, 8));
-  const countryTopMax = $derived(Math.max(1, ...countryTopRows.map((r) => r.gdpPounds)));
+  const countryTopRows = $derived(countryRows.filter((r) => r.valueAdded > 0).slice(0, 8));
+  const countryTopMax = $derived(Math.max(1, ...countryTopRows.map((r) => r.valueAdded)));
   const countryChart = $derived.by(() => {
-    const top = countryRows.filter((r) => r.gdpPounds > 0).slice(0, 10);
+    const top = countryRows.filter((r) => r.valueAdded > 0).slice(0, 10);
     return {
       labels: top.map((r) => shortLabel(r.display, 13)),
       fullLabels: top.map((r) => r.display),
-      values: top.map((r) => r.gdpPounds),
+      values: top.map((r) => r.valueAdded),
     };
   });
 
@@ -621,6 +653,7 @@
           s.exported > 0 ||
           s.imported > 0 ||
           s.gdp > 0 ||
+          s.valueAdded !== 0 ||
           s.soldDomestic > 0
         )
       ) {
@@ -635,10 +668,11 @@
         imported: s.imported,
         exported: s.exported,
         gdp: s.gdp,
-        gdpPounds: s.gdp * p.price,
+        valueAdded: s.valueAdded,
+        valueAddedReal: s.valueAddedReal,
       });
     }
-    rows.sort((a, b) => b.sold - a.sold || b.gdpPounds - a.gdpPounds);
+    rows.sort((a, b) => b.sold - a.sold || b.valueAdded - a.valueAdded);
     return rows;
   });
 
@@ -763,6 +797,17 @@
         </small>
       </div>
       <div class="card">
+        <span class="muted">{t("economy.summary.totalGdpReal")}</span>
+        <strong>{formatMoney(economy.summary.totalGdpReal)}</strong>
+        <small class="muted">
+          {t("economy.summary.gdpDeflator", {
+            value: economy.summary.gdpDeflator.toLocaleString(localeTag(), {
+              maximumFractionDigits: 1,
+            }),
+          })}
+        </small>
+      </div>
+      <div class="card">
         <span class="muted">{t("economy.summary.totalPopulation")}</span>
         <strong>{formatCompact(economy.summary.totalPopulation)}</strong>
         <small class="muted">
@@ -831,6 +876,33 @@
         </div>
       </div>
       <p class="note muted">{t("economy.world.note")}</p>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>{t("economy.sectors.title")}</h2>
+        <span class="muted small">
+          {economy.summary.gdpAdvanced
+            ? t("economy.sectors.advanced")
+            : t("economy.sectors.legacy")}
+        </span>
+      </div>
+      <div class="stat-row">
+        {#each summarySectorRows as sector (sector.key)}
+          <div class="stat">
+            <span class="muted">{sector.label}</span>
+            <strong>{formatMoney(sector.nominal)}</strong>
+            <small class="muted">
+              {t("economy.sectors.realShare", {
+                real: formatMoney(sector.real),
+                share: formatPercent(
+                  sectorShare(sector.nominal, economy.summary.totalGdp),
+                ),
+              })}
+            </small>
+          </div>
+        {/each}
+      </div>
     </section>
 
     <div class="two-col">
@@ -1023,6 +1095,17 @@
               </small>
             </div>
             <div class="stat">
+              <span class="muted">{t("economy.summary.totalGdpReal")}</span>
+              <strong>{formatMoney(sphere.gdpReal)}</strong>
+              <small class="muted">
+                {t("economy.summary.gdpDeflator", {
+                  value: sphere.gdpDeflator.toLocaleString(localeTag(), {
+                    maximumFractionDigits: 1,
+                  }),
+                })}
+              </small>
+            </div>
+            <div class="stat">
               <span class="muted">{t("economy.gdpPerCapita")}</span>
               <strong>{formatPerCapita(sphere.gdpPerCapita)}</strong>
             </div>
@@ -1066,6 +1149,21 @@
                 {t("economy.importsValue", { value: formatMoney(sphere.imports) })}
               </small>
             </div>
+          </div>
+
+          <div class="mini-stats">
+            {#each sectorRows(sphere.gdpSectors) as sector (sector.key)}
+              <div>
+                <span class="muted">{sector.label}</span>
+                <strong>{formatMoney(sector.nominal)}</strong>
+                <small class="muted">
+                  {t("economy.sectors.realShare", {
+                    real: formatMoney(sector.real),
+                    share: formatPercent(sectorShare(sector.nominal, sphere.gdp)),
+                  })}
+                </small>
+              </div>
+            {/each}
           </div>
 
           <div class="sphere-charts">
@@ -1244,9 +1342,27 @@
                 {t("economy.colGdpPounds")}{sortMark(countrySort === "gdp", countryAsc)}
               </button>
             </th>
+            <th class="num" class:col-hidden={countryHiddenColumns.includes("gdpReal")}>
+              <button class="sort" onclick={() => sortCountries("gdpReal")}>
+                {t("economy.colGdpReal")}{sortMark(countrySort === "gdpReal", countryAsc)}
+              </button>
+            </th>
             <th class="num" class:col-hidden={countryHiddenColumns.includes("gdpPerCapita")}>
               <button class="sort" onclick={() => sortCountries("gdpPerCapita")}>
                 {t("economy.colGdpPerCapita")}{sortMark(countrySort === "gdpPerCapita", countryAsc)}
+              </button>
+            </th>
+            <th class="num" class:col-hidden={countryHiddenColumns.includes("gdpRealPerCapita")}>
+              <button class="sort" onclick={() => sortCountries("gdpRealPerCapita")}>
+                {t("economy.colGdpRealPerCapita")}{sortMark(
+                  countrySort === "gdpRealPerCapita",
+                  countryAsc,
+                )}
+              </button>
+            </th>
+            <th class="num" class:col-hidden={countryHiddenColumns.includes("gdpDeflator")}>
+              <button class="sort" onclick={() => sortCountries("gdpDeflator")}>
+                {t("economy.colDeflator")}{sortMark(countrySort === "gdpDeflator", countryAsc)}
               </button>
             </th>
             <th class="num" class:col-hidden={countryHiddenColumns.includes("population")}>
@@ -1334,7 +1450,10 @@
                 {/if}
               </td>
               <td class="num" class:col-hidden={countryHiddenColumns.includes("gdp")} title={formatMoney(c.gdp)}>{formatMoney(c.gdp)}</td>
+              <td class="num" class:col-hidden={countryHiddenColumns.includes("gdpReal")} title={formatMoney(c.gdpReal)}>{formatMoney(c.gdpReal)}</td>
               <td class="num" class:col-hidden={countryHiddenColumns.includes("gdpPerCapita")}>{formatPerCapita(c.gdpPerCapita)}</td>
+              <td class="num" class:col-hidden={countryHiddenColumns.includes("gdpRealPerCapita")}>{formatPerCapita(c.gdpRealPerCapita)}</td>
+              <td class="num" class:col-hidden={countryHiddenColumns.includes("gdpDeflator")}>{c.gdpDeflator.toLocaleString(localeTag(), { maximumFractionDigits: 1 })}</td>
               <td class="num" class:col-hidden={countryHiddenColumns.includes("population")} title={c.population.toLocaleString(localeTag())}>
                 {formatCompact(c.population)}
               </td>
@@ -1346,7 +1465,7 @@
             </tr>
           {:else}
             <tr>
-              <td colspan="11" class="muted pad">{t("economy.countries.noMatch")}</td>
+              <td colspan="15" class="muted pad">{t("economy.countries.noMatch")}</td>
             </tr>
           {/each}
         </tbody>
@@ -1411,8 +1530,20 @@
             <strong>{formatMoney(c.gdp)}</strong>
           </div>
           <div class="stat">
+            <span class="muted">{t("economy.stat.gdpReal")}</span>
+            <strong>{formatMoney(c.gdpReal)}</strong>
+          </div>
+          <div class="stat">
+            <span class="muted">{t("economy.stat.gdpDeflator")}</span>
+            <strong>{c.gdpDeflator.toLocaleString(localeTag(), { maximumFractionDigits: 1 })}</strong>
+          </div>
+          <div class="stat">
             <span class="muted">{t("economy.gdpPerCapita")}</span>
             <strong>{formatPerCapita(c.gdpPerCapita)}</strong>
+          </div>
+          <div class="stat">
+            <span class="muted">{t("economy.stat.gdpRealPerCapita")}</span>
+            <strong>{formatPerCapita(c.gdpRealPerCapita)}</strong>
           </div>
           <div class="stat">
             <span class="muted">{t("economy.population")}</span>
@@ -1422,6 +1553,18 @@
             <span class="muted">{t("economy.summary.goldIncome")}</span>
             <strong>{formatMoney(c.goldIncome)}</strong>
           </div>
+          {#each selectedSectorRows as sector (sector.key)}
+            <div class="stat">
+              <span class="muted">{sector.label}</span>
+              <strong>{formatMoney(sector.nominal)}</strong>
+              <small class="muted">
+                {t("economy.sectors.realShare", {
+                  real: formatMoney(sector.real),
+                  share: formatPercent(sectorShare(sector.nominal, c.gdp)),
+                })}
+              </small>
+            </div>
+          {/each}
           <div class="stat">
             <span class="muted">{t("economy.stat.employmentRgo")}</span>
             <strong>{formatCompact(c.employmentRgo)} / {formatCompact(c.workforceRgo)}</strong>
@@ -1509,10 +1652,10 @@
                       <ProductIcon name={r.key} color={r.color} />
                       <span>{r.display}</span>
                     </span>
-                    <span class="muted">{formatMoney(r.gdpPounds)}</span>
+                    <span class="muted">{formatMoney(r.valueAdded)}</span>
                   </div>
                   <div class="bar">
-                    <span style={`width:${barWidth(r.gdpPounds, countryTopMax)}`}></span>
+                    <span style={`width:${barWidth(r.valueAdded, countryTopMax)}`}></span>
                   </div>
                 </div>
               {:else}
@@ -1536,7 +1679,8 @@
                 <th class="num">{t("economy.colImported")}</th>
                 <th class="num">{t("economy.colExported")}</th>
                 <th class="num">{t("economy.colGdpUnits")}</th>
-                <th class="num">{t("economy.colGdpPounds")}</th>
+                <th class="num">{t("economy.colValueAdded")}</th>
+                <th class="num">{t("economy.colValueAddedReal")}</th>
               </tr>
             </thead>
             <tbody>
@@ -1564,11 +1708,12 @@
                   <td class="num">{formatCompact(r.imported)}</td>
                   <td class="num">{formatCompact(r.exported)}</td>
                   <td class="num">{formatCompact(r.gdpUnits)}</td>
-                  <td class="num" title={formatMoney(r.gdpPounds)}>{formatMoney(r.gdpPounds)}</td>
+                  <td class="num" title={formatMoney(r.valueAdded)}>{formatMoney(r.valueAdded)}</td>
+                  <td class="num" title={formatMoney(r.valueAddedReal)}>{formatMoney(r.valueAddedReal)}</td>
                 </tr>
               {:else}
                 <tr>
-                  <td colspan="10" class="muted pad">
+                  <td colspan="11" class="muted pad">
                     {t("economy.countryDetail.noMovements")}
                   </td>
                 </tr>
@@ -1654,6 +1799,16 @@
                 {t("economy.colOverproduced")}{sortMark(productSort === "overproduced", productAsc)}
               </button>
             </th>
+            <th class="num" class:col-hidden={productHiddenColumns.includes("valueAdded")}>
+              <button class="sort" onclick={() => sortProducts("valueAdded")}>
+                {t("economy.colValueAdded")}{sortMark(productSort === "valueAdded", productAsc)}
+              </button>
+            </th>
+            <th class="num" class:col-hidden={productHiddenColumns.includes("valueAddedReal")}>
+              <button class="sort" onclick={() => sortProducts("valueAddedReal")}>
+                {t("economy.colValueAddedReal")}{sortMark(productSort === "valueAddedReal", productAsc)}
+              </button>
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -1688,10 +1843,12 @@
               <td class="num" class:col-hidden={productHiddenColumns.includes("consumption")}>{formatCompact(p.consumption)}</td>
               <td class="num" class:col-hidden={productHiddenColumns.includes("actualSupply")}>{formatCompact(p.actualSupply)}</td>
               <td class="num" class:col-hidden={productHiddenColumns.includes("overproduced")}>{formatPercent(p.overproduced)}</td>
+              <td class="num" class:col-hidden={productHiddenColumns.includes("valueAdded")} title={formatMoney(p.valueAdded)}>{formatMoney(p.valueAdded)}</td>
+              <td class="num" class:col-hidden={productHiddenColumns.includes("valueAddedReal")} title={formatMoney(p.valueAddedReal)}>{formatMoney(p.valueAddedReal)}</td>
             </tr>
           {:else}
             <tr>
-              <td colspan="12" class="muted pad">{t("economy.products.noMatch")}</td>
+              <td colspan="14" class="muted pad">{t("economy.products.noMatch")}</td>
             </tr>
           {/each}
         </tbody>
@@ -1774,6 +1931,14 @@
             <span class="muted">{t("economy.productDetail.soldWorldMarket")}</span>
             <strong>{formatCompact(p.actualSoldWorld)}</strong>
           </div>
+          <div class="stat accent">
+            <span class="muted">{t("economy.colValueAdded")}</span>
+            <strong>{formatMoney(p.valueAdded)}</strong>
+          </div>
+          <div class="stat">
+            <span class="muted">{t("economy.colValueAddedReal")}</span>
+            <strong>{formatMoney(p.valueAddedReal)}</strong>
+          </div>
         </div>
 
         <div class="detail-grid">
@@ -1829,7 +1994,8 @@
                 <th class="num">{t("economy.colImported")}</th>
                 <th class="num">{t("economy.colExported")}</th>
                 <th class="num">{t("economy.colGdpUnits")}</th>
-                <th class="num">{t("economy.colGdpPounds")}</th>
+                <th class="num">{t("economy.colValueAdded")}</th>
+                <th class="num">{t("economy.colValueAddedReal")}</th>
               </tr>
             </thead>
             <tbody>
@@ -1848,11 +2014,12 @@
                   <td class="num">{formatCompact(r.imported)}</td>
                   <td class="num">{formatCompact(r.exported)}</td>
                   <td class="num">{formatCompact(r.gdp)}</td>
-                  <td class="num" title={formatMoney(r.gdpPounds)}>{formatMoney(r.gdpPounds)}</td>
+                  <td class="num" title={formatMoney(r.valueAdded)}>{formatMoney(r.valueAdded)}</td>
+                  <td class="num" title={formatMoney(r.valueAddedReal)}>{formatMoney(r.valueAddedReal)}</td>
                 </tr>
               {:else}
                 <tr>
-                  <td colspan="9" class="muted pad">
+                  <td colspan="10" class="muted pad">
                     {t("economy.productDetail.noMovements")}
                   </td>
                 </tr>
@@ -2020,6 +2187,28 @@
   }
   .stat small {
     font-size: 0.7rem;
+  }
+  .mini-stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 0.45rem;
+    margin-top: 0.45rem;
+  }
+  .mini-stats > div {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0.42rem 0.55rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.12rem;
+    font-size: 0.76rem;
+  }
+  .mini-stats strong {
+    font-size: 0.86rem;
+  }
+  .mini-stats small {
+    font-size: 0.68rem;
   }
   .two-col {
     display: grid;

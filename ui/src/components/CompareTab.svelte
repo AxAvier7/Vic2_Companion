@@ -253,8 +253,17 @@
 
   const METRIC_LABEL_KEYS: Record<string, MessageKey> = {
     gdp: "compare.metric.gdp",
+    gdpReal: "compare.metric.gdpReal",
     gdpPerCapita: "compare.metric.gdpPerCapita",
+    gdpRealPerCapita: "compare.metric.gdpRealPerCapita",
     gdpShare: "compare.metric.gdpShare",
+    gdpDeflator: "compare.metric.gdpDeflator",
+    gdpRgo: "compare.metric.gdpRgo",
+    gdpFactory: "compare.metric.gdpFactory",
+    gdpArtisan: "compare.metric.gdpArtisan",
+    gdpRealRgo: "compare.metric.gdpRealRgo",
+    gdpRealFactory: "compare.metric.gdpRealFactory",
+    gdpRealArtisan: "compare.metric.gdpRealArtisan",
     population: "compare.metric.population",
     goldIncome: "compare.metric.goldIncome",
     exports: "compare.metric.exports",
@@ -276,7 +285,10 @@
 
   const TRAJECTORY_OPTIONS: { key: string; labelKey: MessageKey }[] = [
     { key: "gdp", labelKey: "compare.metric.gdp" },
+    { key: "gdpReal", labelKey: "compare.metric.gdpReal" },
     { key: "gdpPerCapita", labelKey: "compare.metric.gdpPerCapita" },
+    { key: "gdpRealPerCapita", labelKey: "compare.metric.gdpRealPerCapita" },
+    { key: "gdpDeflator", labelKey: "compare.metric.gdpDeflator" },
     { key: "gdpShare", labelKey: "compare.metric.gdpShare" },
     { key: "population", labelKey: "compare.metric.population" },
     { key: "exports", labelKey: "compare.metric.exports" },
@@ -733,12 +745,22 @@
     if (!Number.isFinite(value)) return "-";
     switch (metric.key) {
       case "gdp":
+      case "gdpReal":
+      case "gdpRgo":
+      case "gdpFactory":
+      case "gdpArtisan":
+      case "gdpRealRgo":
+      case "gdpRealFactory":
+      case "gdpRealArtisan":
       case "goldIncome":
       case "exports":
       case "imports":
         return formatMoney(value);
       case "gdpPerCapita":
+      case "gdpRealPerCapita":
         return formatPerCapita(value);
+      case "gdpDeflator":
+        return value.toLocaleString(localeTag(), { maximumFractionDigits: 1 });
       case "gdpShare":
         return formatPercent(value, 2);
       case "population":
@@ -776,12 +798,22 @@
     const abs = Math.abs(delta);
     switch (metric.key) {
       case "gdp":
+      case "gdpReal":
+      case "gdpRgo":
+      case "gdpFactory":
+      case "gdpArtisan":
+      case "gdpRealRgo":
+      case "gdpRealFactory":
+      case "gdpRealArtisan":
       case "goldIncome":
       case "exports":
       case "imports":
         return `${sign}${formatMoney(abs)}`;
       case "gdpPerCapita":
+      case "gdpRealPerCapita":
         return `${sign}${formatPerCapita(abs)}`;
+      case "gdpDeflator":
+        return signedText(delta, 1);
       case "gdpShare":
         return `${sign}${formatPercent(abs, 2)}`;
       case "population":
@@ -831,7 +863,10 @@
 
   interface TrajectoryFields {
     gdp: NumSeries;
+    gdpReal: NumSeries;
     gdpPerCapita: NumSeries;
+    gdpRealPerCapita: NumSeries;
+    gdpDeflator: NumSeries;
     gdpShare?: NumSeries;
     exports: NumSeries;
     imports: NumSeries;
@@ -896,12 +931,16 @@
   function formatTrajectoryValue(value: number): string {
     switch (trajectoryKey) {
       case "gdp":
+      case "gdpReal":
       case "exports":
       case "imports":
       case "goldIncome":
         return formatMoney(value);
       case "gdpPerCapita":
+      case "gdpRealPerCapita":
         return formatPerCapita(value);
+      case "gdpDeflator":
+        return value.toLocaleString(localeTag(), { maximumFractionDigits: 1 });
       case "gdpShare":
         return formatPercent(value, 1);
       case "population":
@@ -1303,12 +1342,36 @@
                   <strong>{formatMoney(side.gdp)}</strong>
                 </div>
                 <div>
+                  <span class="muted">{t("compare.side.figure.gdpReal")}</span>
+                  <strong>{formatMoney(side.gdpReal)}</strong>
+                </div>
+                <div>
+                  <span class="muted">{t("compare.side.figure.gdpDeflator")}</span>
+                  <strong>{side.gdpDeflator.toLocaleString(localeTag(), { maximumFractionDigits: 1 })}</strong>
+                </div>
+                <div>
                   <span class="muted">{t("compare.side.figure.population")}</span>
                   <strong>{formatCompact(side.population)}</strong>
                 </div>
                 <div>
                   <span class="muted">{t("compare.side.figure.gdpPerCapita")}</span>
                   <strong>{formatPerCapita(side.gdpPerCapita)}</strong>
+                </div>
+                <div>
+                  <span class="muted">{t("compare.side.figure.gdpRealPerCapita")}</span>
+                  <strong>{formatPerCapita(side.gdpRealPerCapita)}</strong>
+                </div>
+                <div title={t("economy.sectors.realLabel", { value: formatMoney(side.gdpSectors.rgo.real) })}>
+                  <span class="muted">{t("economy.sector.rgo")}</span>
+                  <strong>{formatMoney(side.gdpSectors.rgo.nominal)}</strong>
+                </div>
+                <div title={t("economy.sectors.realLabel", { value: formatMoney(side.gdpSectors.factory.real) })}>
+                  <span class="muted">{t("economy.sector.factory")}</span>
+                  <strong>{formatMoney(side.gdpSectors.factory.nominal)}</strong>
+                </div>
+                <div title={t("economy.sectors.realLabel", { value: formatMoney(side.gdpSectors.artisan.real) })}>
+                  <span class="muted">{t("economy.sector.artisan")}</span>
+                  <strong>{formatMoney(side.gdpSectors.artisan.nominal)}</strong>
                 </div>
                 <div>
                   <span class="muted">{t("compare.side.figure.literacy")}</span>

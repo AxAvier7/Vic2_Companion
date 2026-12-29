@@ -359,6 +359,15 @@ pub fn economy_summary_csv(context: &EconomyContext) -> String {
         ("paises", s.countries_count.to_string()),
         ("bienes", s.goods_count.to_string()),
         ("pib_total", csv_float(s.total_gdp)),
+        ("pib_avanzado", bool_label(s.gdp_advanced).to_string()),
+        ("pib_total_real", csv_float(s.total_gdp_real)),
+        ("deflactor_pib", csv_float(s.gdp_deflator)),
+        ("pib_rgo", csv_float(s.gdp_sectors.rgo.nominal)),
+        ("pib_fabrica", csv_float(s.gdp_sectors.factory.nominal)),
+        ("pib_artesano", csv_float(s.gdp_sectors.artisan.nominal)),
+        ("pib_real_rgo", csv_float(s.gdp_sectors.rgo.real)),
+        ("pib_real_fabrica", csv_float(s.gdp_sectors.factory.real)),
+        ("pib_real_artesano", csv_float(s.gdp_sectors.artisan.real)),
         ("consumo_total", csv_float(s.total_consumption)),
         ("exportacion_total", csv_float(s.total_export)),
         ("importacion_total", csv_float(s.total_import)),
@@ -415,6 +424,15 @@ pub fn economy_countries_csv(context: &EconomyContext) -> String {
         "comprado",
         "exportado",
         "importado",
+        "pib_real",
+        "pib_real_per_capita",
+        "deflactor_pib",
+        "pib_rgo",
+        "pib_fabrica",
+        "pib_artesano",
+        "pib_real_rgo",
+        "pib_real_fabrica",
+        "pib_real_artesano",
     ]));
     for c in &context.countries {
         out.push_str(&csv_row(&[
@@ -439,6 +457,15 @@ pub fn economy_countries_csv(context: &EconomyContext) -> String {
             csv_float(c.bought).as_str(),
             csv_float(c.exported).as_str(),
             csv_float(c.imported).as_str(),
+            csv_float(c.gdp_real).as_str(),
+            csv_float(c.gdp_real_per_capita).as_str(),
+            csv_float(c.gdp_deflator).as_str(),
+            csv_float(c.gdp_sectors.rgo.nominal).as_str(),
+            csv_float(c.gdp_sectors.factory.nominal).as_str(),
+            csv_float(c.gdp_sectors.artisan.nominal).as_str(),
+            csv_float(c.gdp_sectors.rgo.real).as_str(),
+            csv_float(c.gdp_sectors.factory.real).as_str(),
+            csv_float(c.gdp_sectors.artisan.real).as_str(),
         ]));
     }
     out
@@ -465,6 +492,8 @@ pub fn economy_products_csv(context: &EconomyContext) -> String {
         "cambio_precio",
         "fondo_mercado_mundial",
         "vendido_mundial",
+        "valor_anadido",
+        "valor_anadido_real",
     ]));
     for p in &context.products {
         out.push_str(&csv_row(&[
@@ -486,6 +515,8 @@ pub fn economy_products_csv(context: &EconomyContext) -> String {
             csv_float(p.price_change).as_str(),
             csv_float(p.worldmarket_pool).as_str(),
             csv_float(p.actual_sold_world).as_str(),
+            csv_float(p.value_added).as_str(),
+            csv_float(p.value_added_real).as_str(),
         ]));
     }
     out
@@ -597,6 +628,64 @@ pub fn comparison_summary_csv(cmp: &SnapshotComparison) -> String {
     );
     push(
         "economia",
+        "pib_real_total",
+        csv_float(t.gdp_real_from),
+        csv_float(t.gdp_real_to),
+        csv_float(t.gdp_real_delta),
+    );
+    push(
+        "economia",
+        "deflactor_pib",
+        csv_float(t.gdp_deflator_from),
+        csv_float(t.gdp_deflator_to),
+        csv_float(t.gdp_deflator_delta),
+    );
+    let sector_rows = [
+        ("pib_rgo", t.gdp_sectors_from.rgo, t.gdp_sectors_to.rgo),
+        (
+            "pib_fabrica",
+            t.gdp_sectors_from.factory,
+            t.gdp_sectors_to.factory,
+        ),
+        (
+            "pib_artesano",
+            t.gdp_sectors_from.artisan,
+            t.gdp_sectors_to.artisan,
+        ),
+    ];
+    for (name, from, to) in sector_rows {
+        push(
+            "economia",
+            name,
+            csv_float(from.nominal),
+            csv_float(to.nominal),
+            csv_float(to.nominal - from.nominal),
+        );
+    }
+    let real_sector_rows = [
+        ("pib_real_rgo", t.gdp_sectors_from.rgo, t.gdp_sectors_to.rgo),
+        (
+            "pib_real_fabrica",
+            t.gdp_sectors_from.factory,
+            t.gdp_sectors_to.factory,
+        ),
+        (
+            "pib_real_artesano",
+            t.gdp_sectors_from.artisan,
+            t.gdp_sectors_to.artisan,
+        ),
+    ];
+    for (name, from, to) in real_sector_rows {
+        push(
+            "economia",
+            name,
+            csv_float(from.real),
+            csv_float(to.real),
+            csv_float(to.real - from.real),
+        );
+    }
+    push(
+        "economia",
         "poblacion_total",
         t.population_from.to_string(),
         t.population_to.to_string(),
@@ -699,6 +788,23 @@ pub fn comparison_countries_csv(cmp: &SnapshotComparison) -> String {
         "pib_per_capita_desde",
         "pib_per_capita_hasta",
         "variacion_pib_per_capita",
+        "pib_real_desde",
+        "pib_real_hasta",
+        "variacion_pib_real",
+        "deflactor_pib_desde",
+        "deflactor_pib_hasta",
+        "pib_rgo_desde",
+        "pib_rgo_hasta",
+        "pib_fabrica_desde",
+        "pib_fabrica_hasta",
+        "pib_artesano_desde",
+        "pib_artesano_hasta",
+        "pib_real_rgo_desde",
+        "pib_real_rgo_hasta",
+        "pib_real_fabrica_desde",
+        "pib_real_fabrica_hasta",
+        "pib_real_artesano_desde",
+        "pib_real_artesano_hasta",
     ]));
     for c in &cmp.countries {
         out.push_str(&csv_row(&[
@@ -723,6 +829,23 @@ pub fn comparison_countries_csv(cmp: &SnapshotComparison) -> String {
             csv_float(c.gdp_per_capita_from).as_str(),
             csv_float(c.gdp_per_capita_to).as_str(),
             csv_float(c.gdp_per_capita_delta).as_str(),
+            csv_float(c.gdp_real_from).as_str(),
+            csv_float(c.gdp_real_to).as_str(),
+            csv_float(c.gdp_real_delta).as_str(),
+            csv_float(c.gdp_deflator_from).as_str(),
+            csv_float(c.gdp_deflator_to).as_str(),
+            csv_float(c.gdp_sectors_from.rgo.nominal).as_str(),
+            csv_float(c.gdp_sectors_to.rgo.nominal).as_str(),
+            csv_float(c.gdp_sectors_from.factory.nominal).as_str(),
+            csv_float(c.gdp_sectors_to.factory.nominal).as_str(),
+            csv_float(c.gdp_sectors_from.artisan.nominal).as_str(),
+            csv_float(c.gdp_sectors_to.artisan.nominal).as_str(),
+            csv_float(c.gdp_sectors_from.rgo.real).as_str(),
+            csv_float(c.gdp_sectors_to.rgo.real).as_str(),
+            csv_float(c.gdp_sectors_from.factory.real).as_str(),
+            csv_float(c.gdp_sectors_to.factory.real).as_str(),
+            csv_float(c.gdp_sectors_from.artisan.real).as_str(),
+            csv_float(c.gdp_sectors_to.artisan.real).as_str(),
         ]));
     }
     out
@@ -821,6 +944,8 @@ pub fn comparison_wars_csv(cmp: &SnapshotComparison) -> String {
 pub fn totals_delta_rows(t: &TotalsComparison) -> Vec<(&'static str, f64)> {
     vec![
         ("pib", t.gdp_delta),
+        ("pib_real", t.gdp_real_delta),
+        ("deflactor_pib", t.gdp_deflator_delta),
         ("poblacion", t.population_delta as f64),
         ("pib_per_capita", t.gdp_per_capita_delta),
         ("consumo", t.consumption_delta),

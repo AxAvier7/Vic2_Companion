@@ -10,12 +10,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::economy::{MilitaryStats, SocietyStats};
+use crate::economy::{GdpSectors, MilitaryStats, SocietyStats};
 use crate::evolution::pop_type_label;
 use crate::export::csv_row;
 use crate::history::{
-    compare_snapshots_with_lineages, game_days_between, Snapshot, SnapshotComparison,
-    SnapshotProduct,
+    compare_snapshots_with_lineages, effective_deflator, effective_real, game_days_between,
+    Snapshot, SnapshotComparison, SnapshotProduct,
 };
 use crate::lineage::{resolve_snapshot, LineageData};
 
@@ -65,6 +65,14 @@ pub struct CompareSide {
     pub gdp: f64,
     pub gdp_per_capita: f64,
     pub gdp_share: f64,
+    #[serde(default)]
+    pub gdp_real: f64,
+    #[serde(default)]
+    pub gdp_real_per_capita: f64,
+    #[serde(default)]
+    pub gdp_deflator: f64,
+    #[serde(default)]
+    pub gdp_sectors: GdpSectors,
     pub population: i64,
     pub gold_income: i64,
     pub exports: f64,
@@ -334,32 +342,45 @@ fn world_side(snapshot: &Snapshot, lineages: &LineageData) -> SideData {
         };
     };
     side.present = true;
-    let (gdp, population, exports, imports, gold) = if lineage_affects(snapshot, lineages) {
-        let mut gdp = 0.0f64;
-        let mut population = 0i64;
-        let mut exports = 0.0f64;
-        let mut imports = 0.0f64;
-        let mut gold = 0i64;
-        for resolved in &resolved {
-            let country = &resolved.country;
-            gdp += finite(country.gdp);
-            population += country.population;
-            exports += finite(country.exported);
-            imports += finite(country.imported);
-            gold += country.gold_income;
-        }
-        (gdp, population, exports, imports, gold)
-    } else {
-        let summary = &eco.summary;
-        (
-            finite(summary.total_gdp),
-            summary.total_population,
-            finite(summary.total_export),
-            finite(summary.total_import),
-            summary.gold_income,
-        )
-    };
+    let (gdp, gdp_real, sectors, population, exports, imports, gold, raw_deflator) =
+        if lineage_affects(snapshot, lineages) {
+            let mut gdp = 0.0f64;
+            let mut gdp_real = 0.0f64;
+            let mut sectors = GdpSectors::default();
+            let mut population = 0i64;
+            let mut exports = 0.0f64;
+            let mut imports = 0.0f64;
+            let mut gold = 0i64;
+            for resolved in &resolved {
+                let country = &resolved.country;
+                let nominal = finite(country.gdp);
+                gdp += nominal;
+                gdp_real += effective_real(country.gdp_real, nominal);
+                sectors.add_assign(&country.gdp_sectors);
+                population += country.population;
+                exports += finite(country.exported);
+                imports += finite(country.imported);
+                gold += country.gold_income;
+            }
+            (
+                gdp, gdp_real, sectors, population, exports, imports, gold, 0.0,
+            )
+        } else {
+            let summary = &eco.summary;
+            (
+                finite(summary.total_gdp),
+                effective_real(summary.total_gdp_real, finite(summary.total_gdp)),
+                summary.gdp_sectors,
+                summary.total_population,
+                finite(summary.total_export),
+                finite(summary.total_import),
+                summary.gold_income,
+                finite(summary.gdp_deflator),
+            )
+        };
     side.gdp = finite(gdp);
+    side.gdp_real = finite(gdp_real);
+    side.gdp_sectors = sectors;
     side.population = population;
     side.exports = finite(exports);
     side.imports = finite(imports);
@@ -369,6 +390,12 @@ fn world_side(snapshot: &Snapshot, lineages: &LineageData) -> SideData {
     } else {
         0.0
     };
+    side.gdp_real_per_capita = if population > 0 {
+        side.gdp_real / population as f64 * 100000.0
+    } else {
+        0.0
+    };
+    side.gdp_deflator = effective_deflator(raw_deflator, side.gdp, side.gdp_real);
     side.gdp_share = 100.0;
 
     let mut pop_types: BTreeMap<String, i64> = BTreeMap::new();
@@ -482,6 +509,16 @@ fn country_side(
     side.gdp = finite(country.gdp);
     side.gdp_per_capita = finite(country.gdp_per_capita);
     side.gdp_share = finite(country.gdp_part);
+    side.gdp_real = effective_real(country.gdp_real, side.gdp);
+    side.gdp_real_per_capita = if country.gdp_real_per_capita != 0.0 || country.gdp == 0.0 {
+        finite(country.gdp_real_per_capita)
+    } else if country.population > 0 {
+        side.gdp_real / country.population as f64 * 100000.0
+    } else {
+        0.0
+    };
+    side.gdp_deflator = effective_deflator(country.gdp_deflator, side.gdp, side.gdp_real);
+    side.gdp_sectors = country.gdp_sectors;
     side.population = country.population;
     side.gold_income = country.gold_income;
     side.exports = finite(country.exported);
@@ -515,7 +552,7 @@ fn side_data(snapshot: &Snapshot, tag: Option<&str>, lineages: &LineageData) -> 
 
 fn build_metrics(a: &CompareSide, b: &CompareSide) -> Vec<CompareMetric> {
     let both = a.present && b.present;
-    let rows: [(&str, &str, &str, &str, f64, f64); 14] = [
+    let rows: Vec<(&str, &str, &str, &str, f64, f64)> = vec![
         ("gdp", "economy", "money", "higher", a.gdp, b.gdp),
         (
             "gdpPerCapita",
@@ -532,6 +569,73 @@ fn build_metrics(a: &CompareSide, b: &CompareSide) -> Vec<CompareMetric> {
             "higher",
             a.gdp_share,
             b.gdp_share,
+        ),
+        (
+            "gdpReal", "economy", "money", "higher", a.gdp_real, b.gdp_real,
+        ),
+        (
+            "gdpRealPerCapita",
+            "economy",
+            "perCapita",
+            "higher",
+            a.gdp_real_per_capita,
+            b.gdp_real_per_capita,
+        ),
+        (
+            "gdpDeflator",
+            "economy",
+            "rate",
+            "neutral",
+            a.gdp_deflator,
+            b.gdp_deflator,
+        ),
+        (
+            "gdpRgo",
+            "economy",
+            "money",
+            "higher",
+            a.gdp_sectors.rgo.nominal,
+            b.gdp_sectors.rgo.nominal,
+        ),
+        (
+            "gdpFactory",
+            "economy",
+            "money",
+            "higher",
+            a.gdp_sectors.factory.nominal,
+            b.gdp_sectors.factory.nominal,
+        ),
+        (
+            "gdpArtisan",
+            "economy",
+            "money",
+            "higher",
+            a.gdp_sectors.artisan.nominal,
+            b.gdp_sectors.artisan.nominal,
+        ),
+        (
+            "gdpRealRgo",
+            "economy",
+            "money",
+            "higher",
+            a.gdp_sectors.rgo.real,
+            b.gdp_sectors.rgo.real,
+        ),
+        (
+            "gdpRealFactory",
+            "economy",
+            "money",
+            "higher",
+            a.gdp_sectors.factory.real,
+            b.gdp_sectors.factory.real,
+        ),
+        (
+            "gdpRealArtisan",
+            "economy",
+            "money",
+            "higher",
+            a.gdp_sectors.artisan.real,
+            b.gdp_sectors.artisan.real,
         ),
         (
             "population",
@@ -1167,6 +1271,14 @@ mod tests {
             name: name.to_string(),
             rank,
             gdp,
+            gdp_real: gdp,
+            gdp_real_per_capita: if population > 0 {
+                gdp / population as f64 * 100000.0
+            } else {
+                0.0
+            },
+            gdp_deflator: if gdp != 0.0 { 100.0 } else { 0.0 },
+            gdp_sectors: GdpSectors::default(),
             gdp_per_capita: if population > 0 {
                 gdp / population as f64 * 100000.0
             } else {
@@ -1337,7 +1449,7 @@ mod tests {
         assert!(json.contains("\"mode\": \"countries\""));
         assert!(json.contains("\"delta\": 600.0"));
         let parsed: FreeComparison = serde_json::from_str(&json).unwrap();
-        assert_eq!(parsed.metrics.len(), 14);
+        assert_eq!(parsed.metrics.len(), 23);
 
         let csv =
             export_free_comparison(FreeCompareExportKind::MetricsCsv, &cmp, Some("es")).unwrap();

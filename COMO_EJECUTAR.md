@@ -113,6 +113,12 @@ watcher solo funcionan en la app Tauri.
      ingresos de oro y los puppets/subestados marcados dentro de sus países
      (sin una sección aparte). Los productos muestran el icono de la hoja del
      mod/juego (con swatch de color si faltara).
+   - El PIB es el valor añadido con recetas (producción menos insumos a precio
+     de mercado, sin truncar bienes ni actividades), con desglose por sector
+     (RGO, fábricas y artesanos), PIB real a precios base y deflactor
+     (nominal / real × 100). El detalle de país, productos y esferas muestra
+     valor añadido nominal y real; si falta `common/production_types.txt` se
+     usa la estimación legacy.
    - Pulsa **Esc** o **Backspace** (fuera de un campo de texto) para volver a
      la pestaña anterior.
    - Usa **Exportar** para JSON/CSV y **PNG** en la gráfica Top 10 países.
@@ -128,7 +134,8 @@ watcher solo funcionan en la app Tauri.
      provincias y estados. Diplomático incluye esferas de influencia (color
      del líder, miembros más claros y rayado para títeres/subestados) y
      relaciones de dependencia (color del soberano; independientes en gris).
-     Económico incluye PIB total, PIB per cápita, producto seleccionado
+     Económico incluye PIB total, PIB real, PIB per cápita, PIB real per
+     cápita, deflactor, PIB RGO/fábricas/artesanos, producto seleccionado
      (producción vendida o exportación neta), producto principal (con filtro de
      categoría), ingresos de oro, exportaciones, importaciones, balanza
      comercial, desempleo, industrialización y salarios RGO/fábrica. Social
@@ -164,11 +171,13 @@ watcher solo funcionan en la app Tauri.
    - Selecciona los lados A y B con su buscador de país o usa el botón para
      intercambiarlos; el resultado se actualiza al instante. Si abres el
      comparador desde la ficha de un país, ese país se preselecciona como A.
-   - Revisa las tarjetas A/B (puesto por PIB, PIB, población, PIB per cápita,
-     alfabetización, militancia, brigadas y barcos), las barras comparativas,
-     la trayectoria histórica (elige la métrica) y la tabla de métricas con el
-     lado más favorable y el cambio resaltados. También incluye productos del
-     mercado mundial, desgloses de población y sociedad y guerras entre fechas.
+   - Revisa las tarjetas A/B (puesto por PIB, PIB, PIB real, deflactor,
+     población, PIB per cápita, PIB real per cápita, sectores, alfabetización,
+     militancia, brigadas y barcos), las barras comparativas, la trayectoria
+     histórica (elige la métrica, incluido PIB real y deflactor) y la tabla de
+     métricas con el lado más favorable y el cambio resaltados. También incluye
+     productos del mercado mundial, desgloses de población y sociedad y guerras
+     entre fechas.
    - Exporta a JSON o CSV (métricas, productos, sociedad) con etiquetas en el
      idioma activo. Los linajes del historial se aplican a ambos lados.
 7. **Evolución**
@@ -188,10 +197,11 @@ watcher solo funcionan en la app Tauri.
    - Alterna entre **Mundo**, el **país del jugador** (siempre como segunda
      opción) y cualquier otro país; usa el buscador para filtrar la lista por
      nombre o etiqueta. Para ver PIB,
-     PIB per cápita, cuota mundial, comercio, oro, población, crecimiento,
-     alfabetización, militancia/conciencia, tipos de POP, culturas/etnias,
-     religiones, ejército y marina en gráficas de línea por fecha, rankings de
-     barras, tablas y comparación mundial.
+     PIB real, deflactor, PIB por sector, PIB per cápita (nominal y real),
+     cuota mundial, comercio, oro, población, crecimiento, alfabetización,
+     militancia/conciencia, tipos de POP, culturas/etnias, religiones, ejército
+     y marina en gráficas de línea por fecha, rankings de barras, tablas y
+     comparación mundial.
    - En los rankings de desgloses y de comparación mundial puedes cambiar entre
      **Barras** y **Pastel**; el pastel muestra porcentajes, leyenda con
      detalle al pasar el cursor (y permite seleccionar un país en la leyenda de

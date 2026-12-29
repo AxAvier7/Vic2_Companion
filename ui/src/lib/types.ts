@@ -84,6 +84,19 @@ export interface WarContext {
   save_mod: string | null;
 }
 
+/** Nominal and real (base prices) value for one GDP sector. */
+export interface GdpSectorValue {
+  nominal: number;
+  real: number;
+}
+
+/** Value added breakdown by activity sector. */
+export interface GdpSectors {
+  rgo: GdpSectorValue;
+  factory: GdpSectorValue;
+  artisan: GdpSectorValue;
+}
+
 /** Per-country market figures for one product (pieces, not pounds). */
 export interface ProductStorageInfo {
   totalSupply: number;
@@ -94,6 +107,10 @@ export interface ProductStorageInfo {
   gdp: number;
   soldDomestic: number;
   maxDemand: number;
+  /** Value added attributed to this good, at market prices. */
+  valueAdded: number;
+  /** Value added attributed to this good, at base prices. */
+  valueAddedReal: number;
 }
 
 /** Population structure and social indicators of a country (or the world). */
@@ -134,6 +151,11 @@ export interface EconomyCountry {
   /** 1-based GDP rank among real countries (unowned provinces excluded). */
   rank: number;
   gdp: number;
+  gdpReal: number;
+  gdpRealPerCapita: number;
+  /** GDP deflator (nominal / real * 100). */
+  gdpDeflator: number;
+  gdpSectors: GdpSectors;
   gdpPerCapita: number;
   gdpPart: number;
   population: number;
@@ -181,6 +203,9 @@ export interface InfluenceSphere {
   /** Member tags, excluding the leader, sorted by GDP rank. */
   members: string[];
   gdp: number;
+  gdpReal: number;
+  gdpDeflator: number;
+  gdpSectors: GdpSectors;
   gdpPart: number;
   /** GDP per capita using the same scale as `EconomyCountry`. */
   gdpPerCapita: number;
@@ -220,10 +245,17 @@ export interface EconomyProduct {
   priceChange: number;
   worldmarketPool: number;
   actualSoldWorld: number;
+  valueAdded: number;
+  valueAddedReal: number;
 }
 
 export interface EconomySummary {
   totalGdp: number;
+  totalGdpReal: number;
+  gdpDeflator: number;
+  gdpSectors: GdpSectors;
+  /** True when the recipe-based value-added model was used. */
+  gdpAdvanced: boolean;
   totalPopulation: number;
   totalConsumption: number;
   totalExport: number;
@@ -271,6 +303,12 @@ export type MapViewMode =
   | "spheres"
   | "dependencies"
   | "gdp"
+  | "gdpReal"
+  | "gdpRealPerCapita"
+  | "gdpDeflator"
+  | "gdpRgo"
+  | "gdpFactory"
+  | "gdpArtisan"
   | "gdpPerCapita"
   | "product"
   | "productMain"
@@ -362,6 +400,10 @@ export interface SnapshotCountry {
   name: string;
   rank: number;
   gdp: number;
+  gdpReal: number;
+  gdpRealPerCapita: number;
+  gdpDeflator: number;
+  gdpSectors: GdpSectors;
   gdpPerCapita: number;
   population: number;
   goldIncome: number;
@@ -411,6 +453,10 @@ export interface SnapshotSummary {
   countries: number;
   products: number;
   totalGdp: number;
+  totalGdpReal: number;
+  gdpDeflator: number;
+  gdpSectors: GdpSectors;
+  gdpAdvanced: boolean;
   totalPopulation: number;
   hasEconomy: boolean;
   hasEvolution: boolean;
@@ -454,6 +500,15 @@ export interface TotalsComparison {
   gdpPerCapitaFrom: number;
   gdpPerCapitaTo: number;
   gdpPerCapitaDelta: number;
+  gdpRealFrom: number;
+  gdpRealTo: number;
+  gdpRealDelta: number;
+  gdpDeflatorFrom: number;
+  gdpDeflatorTo: number;
+  gdpDeflatorDelta: number;
+  gdpSectorsFrom: GdpSectors;
+  gdpSectorsTo: GdpSectors;
+  gdpSectorsDelta: GdpSectors;
   consumptionFrom: number;
   consumptionTo: number;
   consumptionDelta: number;
@@ -505,6 +560,13 @@ export interface CountryDelta {
   gdpPerCapitaFrom: number;
   gdpPerCapitaTo: number;
   gdpPerCapitaDelta: number;
+  gdpRealFrom: number;
+  gdpRealTo: number;
+  gdpRealDelta: number;
+  gdpDeflatorFrom: number;
+  gdpDeflatorTo: number;
+  gdpSectorsFrom: GdpSectors;
+  gdpSectorsTo: GdpSectors;
 }
 
 export interface ProductDelta {
@@ -566,9 +628,24 @@ export interface EvolutionPoint {
   countries: number;
 }
 
+export interface SectorSeries {
+  nominal: NumSeries;
+  real: NumSeries;
+}
+
+export interface GdpSectorSeries {
+  rgo: SectorSeries;
+  factory: SectorSeries;
+  artisan: SectorSeries;
+}
+
 export interface EvolutionWorldSeries {
   gdp: NumSeries;
   gdpPerCapita: NumSeries;
+  gdpReal: NumSeries;
+  gdpRealPerCapita: NumSeries;
+  gdpDeflator: NumSeries;
+  gdpSectors: GdpSectorSeries;
   exports: NumSeries;
   imports: NumSeries;
   goldIncome: NumSeries;
@@ -597,6 +674,10 @@ export interface EvolutionCountrySeries {
   gdp: NumSeries;
   gdpPerCapita: NumSeries;
   gdpShare: NumSeries;
+  gdpReal: NumSeries;
+  gdpRealPerCapita: NumSeries;
+  gdpDeflator: NumSeries;
+  gdpSectors: GdpSectorSeries;
   exports: NumSeries;
   imports: NumSeries;
   goldIncome: NumSeries;
@@ -791,6 +872,10 @@ export interface CompareSide {
   gdp: number;
   gdpPerCapita: number;
   gdpShare: number;
+  gdpReal: number;
+  gdpRealPerCapita: number;
+  gdpDeflator: number;
+  gdpSectors: GdpSectors;
   population: number;
   goldIncome: number;
   exports: number;

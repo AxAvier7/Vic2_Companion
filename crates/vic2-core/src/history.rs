@@ -15,7 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::context::WarContext;
-use crate::economy::{EconomyContext, EconomySummary, MilitaryStats, SocietyStats};
+use crate::economy::{EconomyContext, EconomySummary, GdpSectors, MilitaryStats, SocietyStats};
 use crate::lineage::{resolve_snapshot, LineageData, ResolvedCountry};
 
 /// Milliseconds since the UNIX epoch, saturating to 0 if the clock is before it.
@@ -74,6 +74,18 @@ pub struct SnapshotCountry {
     pub name: String,
     pub rank: usize,
     pub gdp: f64,
+    /// Real GDP at base prices from `goods.txt`.
+    #[serde(default)]
+    pub gdp_real: f64,
+    /// Real GDP per capita using the same scale as `gdp_per_capita`.
+    #[serde(default)]
+    pub gdp_real_per_capita: f64,
+    /// GDP deflator (nominal / real * 100).
+    #[serde(default)]
+    pub gdp_deflator: f64,
+    /// Value added breakdown by sector.
+    #[serde(default)]
+    pub gdp_sectors: GdpSectors,
     pub gdp_per_capita: f64,
     pub population: i64,
     pub gold_income: i64,
@@ -171,6 +183,18 @@ pub struct SnapshotSummary {
     pub countries: usize,
     pub products: usize,
     pub total_gdp: f64,
+    /// Sum of real GDP at base prices.
+    #[serde(default)]
+    pub total_gdp_real: f64,
+    /// World GDP deflator (nominal / real * 100).
+    #[serde(default)]
+    pub gdp_deflator: f64,
+    /// World value added breakdown by sector.
+    #[serde(default)]
+    pub gdp_sectors: GdpSectors,
+    /// True when the recipe-based value-added model was used.
+    #[serde(default)]
+    pub gdp_advanced: bool,
     pub total_population: i64,
     pub has_economy: bool,
     /// True when the snapshot carries evolution data (society, military).
@@ -183,14 +207,41 @@ impl From<&Snapshot> for SnapshotSummary {
         let active_wars = s.wars.iter().filter(|w| w.active).count();
         let battles = s.wars.iter().map(|w| w.battles).sum();
         let battle_losses = s.wars.iter().map(|w| w.losses).sum();
-        let (countries, products, total_gdp, total_population) = match &s.economy {
-            Some(eco) => (
-                eco.countries.len(),
-                eco.products.len(),
-                eco.summary.total_gdp,
-                eco.summary.total_population,
+        let (
+            countries,
+            products,
+            total_gdp,
+            total_gdp_real,
+            gdp_deflator,
+            gdp_sectors,
+            gdp_advanced,
+            total_population,
+        ) = match &s.economy {
+            Some(eco) => {
+                let sum = &eco.summary;
+                let real = effective_real(sum.total_gdp_real, sum.total_gdp);
+                let deflator = effective_deflator(sum.gdp_deflator, sum.total_gdp, real);
+                (
+                    eco.countries.len(),
+                    eco.products.len(),
+                    sum.total_gdp,
+                    real,
+                    deflator,
+                    sum.gdp_sectors,
+                    sum.gdp_advanced,
+                    sum.total_population,
+                )
+            }
+            None => (
+                s.country_names.len(),
+                0,
+                0.0,
+                0.0,
+                0.0,
+                GdpSectors::default(),
+                false,
+                0,
             ),
-            None => (s.country_names.len(), 0, 0.0, 0),
         };
         Self {
             id: s.id.clone(),
@@ -211,6 +262,10 @@ impl From<&Snapshot> for SnapshotSummary {
             countries,
             products,
             total_gdp,
+            total_gdp_real,
+            gdp_deflator,
+            gdp_sectors,
+            gdp_advanced,
             total_population,
             has_economy: s.economy.is_some(),
             has_evolution: s.has_evolution && s.economy.is_some(),
@@ -293,6 +348,10 @@ pub fn build_snapshot(
                 },
                 rank: c.rank,
                 gdp: c.gdp,
+                gdp_real: c.gdp_real,
+                gdp_real_per_capita: c.gdp_real_per_capita,
+                gdp_deflator: c.gdp_deflator,
+                gdp_sectors: c.gdp_sectors,
                 gdp_per_capita: c.gdp_per_capita,
                 population: c.population,
                 gold_income: c.gold_income,
@@ -663,6 +722,24 @@ pub struct TotalsComparison {
     pub gdp_per_capita_from: f64,
     pub gdp_per_capita_to: f64,
     pub gdp_per_capita_delta: f64,
+    #[serde(default)]
+    pub gdp_real_from: f64,
+    #[serde(default)]
+    pub gdp_real_to: f64,
+    #[serde(default)]
+    pub gdp_real_delta: f64,
+    #[serde(default)]
+    pub gdp_deflator_from: f64,
+    #[serde(default)]
+    pub gdp_deflator_to: f64,
+    #[serde(default)]
+    pub gdp_deflator_delta: f64,
+    #[serde(default)]
+    pub gdp_sectors_from: GdpSectors,
+    #[serde(default)]
+    pub gdp_sectors_to: GdpSectors,
+    #[serde(default)]
+    pub gdp_sectors_delta: GdpSectors,
     pub consumption_from: f64,
     pub consumption_to: f64,
     pub consumption_delta: f64,
@@ -722,6 +799,20 @@ pub struct CountryDelta {
     pub gdp_per_capita_from: f64,
     pub gdp_per_capita_to: f64,
     pub gdp_per_capita_delta: f64,
+    #[serde(default)]
+    pub gdp_real_from: f64,
+    #[serde(default)]
+    pub gdp_real_to: f64,
+    #[serde(default)]
+    pub gdp_real_delta: f64,
+    #[serde(default)]
+    pub gdp_deflator_from: f64,
+    #[serde(default)]
+    pub gdp_deflator_to: f64,
+    #[serde(default)]
+    pub gdp_sectors_from: GdpSectors,
+    #[serde(default)]
+    pub gdp_sectors_to: GdpSectors,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -775,6 +866,29 @@ pub struct SnapshotComparison {
 fn finite(n: f64) -> f64 {
     if n.is_finite() {
         n
+    } else {
+        0.0
+    }
+}
+
+/// Falls back to nominal GDP for legacy snapshots without real GDP data.
+pub(crate) fn effective_real(real: f64, nominal: f64) -> f64 {
+    let real = finite(real);
+    let nominal = finite(nominal);
+    if real != 0.0 || nominal == 0.0 {
+        real
+    } else {
+        nominal
+    }
+}
+
+/// Falls back to 100 for legacy snapshots that only stored nominal GDP.
+pub(crate) fn effective_deflator(deflator: f64, nominal: f64, real: f64) -> f64 {
+    let deflator = finite(deflator);
+    if deflator != 0.0 {
+        deflator
+    } else if nominal != 0.0 && real != 0.0 {
+        nominal / real * 100.0
     } else {
         0.0
     }
@@ -859,43 +973,73 @@ pub fn compare_snapshots_with_lineages(
 
     let resolved_totals = |map: &BTreeMap<String, ResolvedCountry>| {
         let mut gdp = 0.0f64;
+        let mut gdp_real = 0.0f64;
+        let mut sectors = GdpSectors::default();
         let mut pop = 0i64;
         let mut export = 0.0f64;
         let mut import = 0.0f64;
         let mut gold = 0i64;
         for resolved in map.values() {
             let c = &resolved.country;
-            gdp += finite(c.gdp);
+            let nominal = finite(c.gdp);
+            gdp += nominal;
+            gdp_real += effective_real(c.gdp_real, nominal);
+            sectors.add_assign(&c.gdp_sectors);
             pop += c.population;
             export += finite(c.exported);
             import += finite(c.imported);
             gold += c.gold_income;
         }
-        (finite(gdp), pop, finite(export), finite(import), gold)
-    };
-
-    let (gdp_from, pop_from, exp_from, imp_from, gold_from) = if from_lineage {
-        resolved_totals(&from_resolved)
-    } else {
         (
-            finite(from_sum.map(|s| s.total_gdp).unwrap_or(0.0)),
-            from_sum.map(|s| s.total_population).unwrap_or(0),
-            finite(from_sum.map(|s| s.total_export).unwrap_or(0.0)),
-            finite(from_sum.map(|s| s.total_import).unwrap_or(0.0)),
-            from_sum.map(|s| s.gold_income).unwrap_or(0),
+            finite(gdp),
+            finite(gdp_real),
+            sectors,
+            pop,
+            finite(export),
+            finite(import),
+            gold,
         )
     };
-    let (gdp_to, pop_to, exp_to, imp_to, gold_to) = if to_lineage {
+
+    let (gdp_from, gdp_real_from, sectors_from, pop_from, exp_from, imp_from, gold_from) =
+        if from_lineage {
+            resolved_totals(&from_resolved)
+        } else {
+            let gdp = finite(from_sum.map(|s| s.total_gdp).unwrap_or(0.0));
+            (
+                gdp,
+                effective_real(from_sum.map(|s| s.total_gdp_real).unwrap_or(0.0), gdp),
+                from_sum.map(|s| s.gdp_sectors).unwrap_or_default(),
+                from_sum.map(|s| s.total_population).unwrap_or(0),
+                finite(from_sum.map(|s| s.total_export).unwrap_or(0.0)),
+                finite(from_sum.map(|s| s.total_import).unwrap_or(0.0)),
+                from_sum.map(|s| s.gold_income).unwrap_or(0),
+            )
+        };
+    let (gdp_to, gdp_real_to, sectors_to, pop_to, exp_to, imp_to, gold_to) = if to_lineage {
         resolved_totals(&to_resolved)
     } else {
+        let gdp = finite(to_sum.map(|s| s.total_gdp).unwrap_or(0.0));
         (
-            finite(to_sum.map(|s| s.total_gdp).unwrap_or(0.0)),
+            gdp,
+            effective_real(to_sum.map(|s| s.total_gdp_real).unwrap_or(0.0), gdp),
+            to_sum.map(|s| s.gdp_sectors).unwrap_or_default(),
             to_sum.map(|s| s.total_population).unwrap_or(0),
             finite(to_sum.map(|s| s.total_export).unwrap_or(0.0)),
             finite(to_sum.map(|s| s.total_import).unwrap_or(0.0)),
             to_sum.map(|s| s.gold_income).unwrap_or(0),
         )
     };
+    let deflator_from = effective_deflator(
+        from_sum.map(|s| s.gdp_deflator).unwrap_or(0.0),
+        gdp_from,
+        gdp_real_from,
+    );
+    let deflator_to = effective_deflator(
+        to_sum.map(|s| s.gdp_deflator).unwrap_or(0.0),
+        gdp_to,
+        gdp_real_to,
+    );
     let per_capita_from = |gdp: f64, pop: i64| {
         if pop > 0 {
             gdp / pop as f64 * 100000.0
@@ -934,6 +1078,15 @@ pub fn compare_snapshots_with_lineages(
         gdp_per_capita_from: gpc_from,
         gdp_per_capita_to: gpc_to,
         gdp_per_capita_delta: gpc_to - gpc_from,
+        gdp_real_from,
+        gdp_real_to,
+        gdp_real_delta: gdp_real_to - gdp_real_from,
+        gdp_deflator_from: deflator_from,
+        gdp_deflator_to: deflator_to,
+        gdp_deflator_delta: deflator_to - deflator_from,
+        gdp_sectors_from: sectors_from,
+        gdp_sectors_to: sectors_to,
+        gdp_sectors_delta: sectors_to.sub(&sectors_from),
         consumption_from: cons_from,
         consumption_to: cons_to,
         consumption_delta: cons_to - cons_from,
@@ -976,6 +1129,21 @@ pub fn compare_snapshots_with_lineages(
             let gdp_to = finite(b.map(|r| r.country.gdp).unwrap_or(0.0));
             let gpc_from = finite(a.map(|r| r.country.gdp_per_capita).unwrap_or(0.0));
             let gpc_to = finite(b.map(|r| r.country.gdp_per_capita).unwrap_or(0.0));
+            let gdp_real_from =
+                effective_real(a.map(|r| r.country.gdp_real).unwrap_or(0.0), gdp_from);
+            let gdp_real_to = effective_real(b.map(|r| r.country.gdp_real).unwrap_or(0.0), gdp_to);
+            let deflator_from = effective_deflator(
+                a.map(|r| r.country.gdp_deflator).unwrap_or(0.0),
+                gdp_from,
+                gdp_real_from,
+            );
+            let deflator_to = effective_deflator(
+                b.map(|r| r.country.gdp_deflator).unwrap_or(0.0),
+                gdp_to,
+                gdp_real_to,
+            );
+            let sectors_from = a.map(|r| r.country.gdp_sectors).unwrap_or_default();
+            let sectors_to = b.map(|r| r.country.gdp_sectors).unwrap_or_default();
             let pop_from = a.map(|r| r.country.population).unwrap_or(0);
             let pop_to = b.map(|r| r.country.population).unwrap_or(0);
             CountryDelta {
@@ -999,6 +1167,13 @@ pub fn compare_snapshots_with_lineages(
                 gdp_per_capita_from: gpc_from,
                 gdp_per_capita_to: gpc_to,
                 gdp_per_capita_delta: gpc_to - gpc_from,
+                gdp_real_from,
+                gdp_real_to,
+                gdp_real_delta: gdp_real_to - gdp_real_from,
+                gdp_deflator_from: deflator_from,
+                gdp_deflator_to: deflator_to,
+                gdp_sectors_from: sectors_from,
+                gdp_sectors_to: sectors_to,
                 tag,
             }
         })
@@ -1273,6 +1448,14 @@ mod tests {
                     has_flag: true,
                     rank: *rank,
                     gdp: *gdp,
+                    gdp_real: *gdp,
+                    gdp_real_per_capita: if *population > 0 {
+                        gdp / *population as f64
+                    } else {
+                        0.0
+                    },
+                    gdp_deflator: if *gdp != 0.0 { 100.0 } else { 0.0 },
+                    gdp_sectors: crate::economy::GdpSectors::default(),
                     gdp_per_capita: if *population > 0 {
                         gdp / *population as f64
                     } else {
@@ -1326,6 +1509,8 @@ mod tests {
                 price_change: 0.0,
                 worldmarket_pool: 0.0,
                 actual_sold_world: 0.0,
+                value_added: 0.0,
+                value_added_real: 0.0,
             })
             .collect();
         EconomyContext {
