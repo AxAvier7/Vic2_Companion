@@ -523,6 +523,10 @@
           savePath={loadedPath}
           saveKey={saveVersion}
           config={currentConfig()}
+          {economy}
+          {economyLoading}
+          {economyError}
+          onRetryEconomy={() => void loadEconomy(loadedPath.trim(), currentConfig())}
           onOpenCountry={openCountry}
         />
       </div>

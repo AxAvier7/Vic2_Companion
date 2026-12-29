@@ -1,11 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import type {
-    MapCountry,
-    MapMetadata,
-    MapProvince,
-    MapViewMode,
-  } from "../lib/types";
+  import type { MapCountry, MapMetadata, MapProvince } from "../lib/types";
   import { formatNumber } from "../lib/format";
   import { t } from "../lib/i18n.svelte";
   import {
@@ -15,23 +10,22 @@
     WATER,
     blendColor,
     highlightCountryColor,
-    provinceColor,
-    stateColor,
   } from "../lib/mapColors";
   import type { Rgb } from "../lib/mapColors";
+  import type { MapThemeData, MapThemeTooltipRow } from "../lib/mapThemes";
   import Flag from "./Flag.svelte";
 
   let {
     metadata,
     raster,
+    theme,
     selectedTag = "",
-    viewMode = "political",
     onOpenCountry,
   }: {
     metadata: MapMetadata;
     raster: Uint16Array;
+    theme: MapThemeData;
     selectedTag?: string;
-    viewMode?: MapViewMode;
     onOpenCountry?: (tag: string) => void;
   } = $props();
 
@@ -74,6 +68,7 @@
     population: string;
     water: boolean;
     sea: boolean;
+    rows: MapThemeTooltipRow[];
   } | null>(null);
 
   // Offscreen canvas at the native raster resolution. The visible canvas only
@@ -101,9 +96,11 @@
 
   interface Palettes {
     metadata: MapMetadata;
-    mode: MapViewMode;
+    theme: MapThemeData;
     base: Uint32Array;
     highlight: Uint32Array;
+    hatch: Uint32Array;
+    hatchFlag: Uint8Array;
     provinceBorder: Uint32Array;
     stateBorder: Uint32Array;
     countryBorder: Uint32Array;
@@ -330,16 +327,16 @@
     };
   }
 
-  function buildPalettes(meta: MapMetadata, mode: MapViewMode): Palettes {
+  function buildPalettes(meta: MapMetadata, theme: MapThemeData): Palettes {
     const base = new Uint32Array(65536).fill(WATER32);
     const highlight = new Uint32Array(65536).fill(WATER32);
+    const hatch = new Uint32Array(65536).fill(WATER32);
+    const hatchFlag = new Uint8Array(65536);
     const provinceBorder = new Uint32Array(65536).fill(WATER32);
     const stateBorder = new Uint32Array(65536).fill(WATER32);
     const countryBorder = new Uint32Array(65536).fill(WATER32);
     const countries = new Map<string, MapCountry>();
     for (const country of meta.countries) countries.set(country.tag, country);
-    const states = new Map<string, { id: string; name: string }>();
-    for (const state of meta.states) states.set(state.id, state);
 
     for (const province of meta.provinces) {
       const id = province.id;
@@ -349,26 +346,27 @@
         const country = countries.get(province.owner);
         if (country) politicalColor = country.color;
       }
-      let color: Rgb;
-      if (mode === "political") {
-        color = politicalColor;
-      } else if (mode === "provinces") {
-        color = provinceColor(id, province.name);
-      } else {
-        const state = province.state ? states.get(province.state) : undefined;
-        color = state ? stateColor(state.id, state.name) : provinceColor(id, province.name);
-      }
+      const color: Rgb =
+        theme.provinceColors.get(id) ??
+        (theme.countryColors.get(province.owner) as Rgb | undefined) ??
+        politicalColor;
       base[id] = packColor(color);
       highlight[id] = packColor(highlightCountryColor(politicalColor));
+      hatch[id] = packColor(blendColor(color, [255, 252, 240], 0.55));
+      if (province.owner && theme.dependentTags.has(province.owner)) {
+        hatchFlag[id] = 1;
+      }
       provinceBorder[id] = packColor(blendColor(color, BORDER_DARK, 0.36));
       stateBorder[id] = packColor(blendColor(color, STATE_BORDER_DARK, 0.62));
       countryBorder[id] = packColor(blendColor(color, BORDER_DARK, 0.85));
     }
     return {
       metadata: meta,
-      mode,
+      theme,
       base,
       highlight,
+      hatch,
+      hatchFlag,
       provinceBorder,
       stateBorder,
       countryBorder,
@@ -379,7 +377,7 @@
     meta: MapMetadata,
     ids: Uint16Array,
     selected: string,
-    mode: MapViewMode,
+    theme: MapThemeData,
   ): void {
     const width = meta.width;
     const height = meta.height;
@@ -410,19 +408,28 @@
     const cachedGeo =
       geo && geo.metadata === meta && geo.ids === ids ? geo : ensureGeo(meta, ids);
     geo = cachedGeo;
-    if (!palettes || palettes.metadata !== meta || palettes.mode !== mode) {
-      palettes = buildPalettes(meta, mode);
+    if (
+      !palettes ||
+      palettes.metadata !== meta ||
+      palettes.theme !== theme
+    ) {
+      palettes = buildPalettes(meta, theme);
     }
     const palette = palettes;
     const selectedCode = selected ? (cachedGeo.tagCode.get(selected) ?? 0) : 0;
-    const isPolitical = mode === "political";
+    const isPolitical = theme.mode === "political";
+    const showCountryBorders = theme.showCountryBorders;
     const unit = Math.max(1, Math.round(width / 1400));
     const dashPeriod = Math.max(6, unit * 12);
     const dashLength = Math.max(3, unit * 5);
+    const hatchPeriod = Math.max(8, unit * 4);
+    const hatchWidth = Math.max(3, unit);
     const out32 = new Uint32Array(imageData.data.buffer);
     const { seaFlag, ownerCode, borderMask, tSelInner, tSelOuter } = cachedGeo;
     const baseColors = palette.base;
     const highlightColors = palette.highlight;
+    const hatchColors = palette.hatch;
+    const hatchFlags = palette.hatchFlag;
     const provinceBorders = palette.provinceBorder;
     const stateBorders = palette.stateBorder;
     const countryBorders = palette.countryBorder;
@@ -437,6 +444,9 @@
           continue;
         }
         let color = baseColors[id];
+        if (hatchFlags[id] !== 0 && (x + y) % hatchPeriod < hatchWidth) {
+          color = hatchColors[id];
+        }
         if (selectedCode !== 0 && ownerCode[id] === selectedCode) {
           if (isPolitical) color = highlightColors[id];
           if (
@@ -468,7 +478,7 @@
           }
         } else {
           const mask = borderMask[index];
-          if (isPolitical) {
+          if (showCountryBorders) {
             if ((mask & 4) !== 0) color = countryBorders[id];
             else if ((mask & 2) !== 0) color = stateBorders[id];
             else if ((mask & 1) !== 0 && (x + y) % dashPeriod < dashLength) {
@@ -577,8 +587,11 @@
     const wrapRect = wrap.getBoundingClientRect();
     const relX = event.clientX - wrapRect.left;
     const relY = event.clientY - wrapRect.top;
-    const tipWidth = 250;
-    const tipHeight = 156;
+    const hitProvince = hit.id ? provinceById.get(hit.id) : undefined;
+    const rows =
+      hitProvince && !hitProvince.sea ? theme.provinceRows(hitProvince) : [];
+    const tipWidth = 270;
+    const tipHeight = 156 + rows.length * 22;
     const left =
       relX + 14 + tipWidth > wrapRect.width
         ? Math.max(4, relX - 14 - tipWidth)
@@ -600,10 +613,11 @@
         population: "",
         water: true,
         sea: false,
+        rows: [],
       };
       return;
     }
-    const province = provinceById.get(hit.id);
+    const province = hitProvince;
     if (!province) {
       tip = {
         left,
@@ -616,6 +630,7 @@
         population: "0",
         water: false,
         sea: false,
+        rows: [],
       };
       return;
     }
@@ -631,6 +646,7 @@
         population: "",
         water: true,
         sea: true,
+        rows: [],
       };
       return;
     }
@@ -648,6 +664,7 @@
       population: formatNumber(province.population),
       water: false,
       sea: false,
+      rows,
     };
   }
 
@@ -739,8 +756,8 @@
     const meta = metadata;
     const ids = raster;
     const selected = selectedTag;
-    const mode = viewMode;
-    untrack(() => paintMap(meta, ids, selected, mode));
+    const activeTheme = theme;
+    untrack(() => paintMap(meta, ids, selected, activeTheme));
   });
 
   onMount(() => {
@@ -823,6 +840,16 @@
           </div>
           <div><span class="muted">{t("map.state")}:</span> {tip.state}</div>
           <div><span class="muted">{t("map.population")}:</span> {tip.population}</div>
+          {#if tip.rows.length > 0}
+            <div class="tip-rows">
+              {#each tip.rows as row, index (index)}
+                <div>
+                  <span class="muted">{row.label}:</span>
+                  {row.value}
+                </div>
+              {/each}
+            </div>
+          {/if}
         {/if}
       </div>
     {/if}
@@ -902,7 +929,7 @@
     padding: 0.45rem 0.6rem;
     font-size: 0.78rem;
     line-height: 1.4;
-    max-width: 250px;
+    max-width: 270px;
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
   }
   .tip-head {
@@ -910,6 +937,11 @@
     align-items: center;
     gap: 0.45rem;
     margin-bottom: 0.25rem;
+  }
+  .tip-rows {
+    margin-top: 0.25rem;
+    padding-top: 0.25rem;
+    border-top: 1px solid var(--border);
   }
   .tooltip strong {
     display: block;

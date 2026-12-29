@@ -1,16 +1,32 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import type {
+    EconomyContext,
+    EconomyProduct,
     GameConfig,
     MapCountry,
     MapMetadata,
+    MapProductMetric,
     MapViewMode,
   } from "../lib/types";
   import { invoke, isTauri } from "../lib/brief";
+  import { categoryLabel } from "../lib/economy";
   import { exportFileName, pickExportPath, savePngDataUrl } from "../lib/export";
   import { formatNumber } from "../lib/format";
   import { localeTag, t } from "../lib/i18n.svelte";
   import { cssRgb, highlightCountryColor } from "../lib/mapColors";
+  import {
+    MAP_CATEGORY_ORDER,
+    MAP_PRODUCT_CATEGORIES,
+    MAP_THEMES_BY_CATEGORY,
+    NO_DATA,
+    buildMapTheme,
+    categoryOfMode,
+    mapCategoryLabel,
+    modeNeedsEconomy,
+    themeLabel,
+    type MapThemeCategory,
+  } from "../lib/mapThemes";
   import { persistViewPrefs, prefs } from "../lib/prefs.svelte";
   import Flag from "./Flag.svelte";
   import ResetViewButton from "./ResetViewButton.svelte";
@@ -20,31 +36,54 @@
     savePath,
     saveKey = 0,
     config,
+    economy = null,
+    economyLoading = false,
+    economyError = "",
+    onRetryEconomy,
     onOpenCountry,
   }: {
     savePath: string;
     saveKey?: number;
     config: GameConfig;
+    economy?: EconomyContext | null;
+    economyLoading?: boolean;
+    economyError?: string;
+    onRetryEconomy?: () => void;
     onOpenCountry?: (tag: string) => void;
   } = $props();
 
   let metadata = $state<MapMetadata | null>(null);
   let raster = $state<Uint16Array | null>(null);
+  let pixelCounts = $state<Uint32Array | null>(null);
   let loading = $state(false);
   let error = $state("");
   let request = 0;
 
   let selectedTag = $state("");
-  let viewMode = $state<MapViewMode>(prefs.map.viewMode);
+  const initialViewMode = prefs.map.viewMode;
+  let viewMode = $state<MapViewMode>(initialViewMode);
+  let selectedProduct = $state(prefs.map.product);
+  let productCategory = $state(prefs.map.productCategory);
+  let productMetric = $state<MapProductMetric>(prefs.map.productMetric);
   let query = $state("");
 
-  const VIEW_MODES: readonly MapViewMode[] = ["political", "provinces", "states"];
+  const DEFAULT_MODES: Record<MapThemeCategory, MapViewMode> = {
+    base: "political",
+    diplomatic: "spheres",
+    economic: "gdp",
+    social: "population",
+  };
 
-  function modeLabel(mode: MapViewMode): string {
-    if (mode === "provinces") return t("map.viewProvinces");
-    if (mode === "states") return t("map.viewStates");
-    return t("map.viewPolitical");
-  }
+  const initialCategory = categoryOfMode(initialViewMode);
+  let lastModeByCategory = $state<Record<MapThemeCategory, MapViewMode>>({
+    base: initialCategory === "base" ? initialViewMode : DEFAULT_MODES.base,
+    diplomatic: initialCategory === "diplomatic" ? initialViewMode : DEFAULT_MODES.diplomatic,
+    economic: initialCategory === "economic" ? initialViewMode : DEFAULT_MODES.economic,
+    social: initialCategory === "social" ? initialViewMode : DEFAULT_MODES.social,
+  });
+
+  const activeCategory = $derived(categoryOfMode(viewMode));
+  const activeModes = $derived(MAP_THEMES_BY_CATEGORY[activeCategory]);
 
   let mapRef = $state<{
     pngDataUrl: (title?: string) => string | null;
@@ -76,14 +115,75 @@
     );
   });
 
+  const productOptions = $derived.by((): EconomyProduct[] => {
+    if (!economy) return [];
+    return [...economy.products].sort((a, b) =>
+      (a.displayName || a.name).localeCompare(b.displayName || b.name, localeTag()),
+    );
+  });
+
+  const effectiveProduct = $derived.by(() => {
+    if (!economy) return selectedProduct;
+    if (selectedProduct && productOptions.some((p) => p.name === selectedProduct)) {
+      return selectedProduct;
+    }
+    return productOptions[0]?.name ?? "";
+  });
+
+  const mapTheme = $derived.by(() => {
+    const meta = metadata;
+    if (!meta) return null;
+    return buildMapTheme({
+      metadata: meta,
+      economy,
+      mode: viewMode,
+      selectedProduct: effectiveProduct,
+      productCategory,
+      productMetric,
+      pixelCounts,
+    });
+  });
+
   const selectedCountry = $derived(
     selectedTag
       ? (metadata?.countries.find((c) => c.tag === selectedTag && c.provinces > 0) ?? null)
       : null,
   );
 
+  const selectedRows = $derived(
+    selectedCountry && mapTheme ? mapTheme.countryRows(selectedCountry.tag) : [],
+  );
+
+  function selectCategory(category: MapThemeCategory) {
+    if (category === activeCategory) return;
+    viewMode = lastModeByCategory[category] ?? DEFAULT_MODES[category];
+  }
+
+  function selectMode(mode: MapViewMode) {
+    viewMode = mode;
+  }
+
+  function categoryOptionLabel(category: string): string {
+    return category === "all" ? t("economy.products.allCategories") : categoryLabel(category);
+  }
+
+  $effect(() => {
+    lastModeByCategory[categoryOfMode(viewMode)] = viewMode;
+  });
+
+  $effect(() => {
+    if (!economy) return;
+    if (selectedProduct && economy.products.some((p) => p.name === selectedProduct)) {
+      return;
+    }
+    selectedProduct = productOptions[0]?.name ?? "";
+  });
+
   $effect(() => {
     prefs.map.viewMode = viewMode;
+    prefs.map.product = selectedProduct;
+    prefs.map.productCategory = productCategory;
+    prefs.map.productMetric = productMetric;
     persistViewPrefs();
   });
 
@@ -114,11 +214,22 @@
     return new Uint16Array(bytes, 0, expected);
   }
 
+  function countPixels(ids: Uint16Array, meta: MapMetadata): Uint32Array {
+    const counts = new Uint32Array(65536);
+    const total = Math.min(meta.width * meta.height, ids.length);
+    for (let index = 0; index < total; index++) {
+      const id = ids[index];
+      if (id > 0) counts[id]++;
+    }
+    return counts;
+  }
+
   async function loadMap() {
     const req = ++request;
     error = "";
     metadata = null;
     raster = null;
+    pixelCounts = null;
     selectedTag = "";
     loading = true;
     try {
@@ -137,11 +248,13 @@
       }
       metadata = meta;
       raster = ids;
+      pixelCounts = countPixels(ids, meta);
     } catch (e) {
       if (req === request) {
         error = String(e);
         metadata = null;
         raster = null;
+        pixelCounts = null;
       }
     } finally {
       if (req === request) loading = false;
@@ -159,21 +272,23 @@
   async function exportMapPng() {
     pngMsg = "";
     pngError = "";
-    if (!metadata) {
+    if (!metadata || !mapTheme) {
       pngError = t("map.pngNotReady");
       return;
     }
     const dataUrl = mapRef?.pngDataUrl(
-      t("map.pngTitle", { view: modeLabel(viewMode), date: metadata.metadata.date }),
+      t("map.pngTitle", { view: mapTheme.title, date: metadata.metadata.date }),
     );
     if (!dataUrl) {
       pngError = t("map.pngNotReady");
       return;
     }
+    const productSuffix =
+      viewMode === "product" && effectiveProduct ? `-${effectiveProduct}` : "";
     pngBusy = true;
     try {
       const path = await pickExportPath(
-        exportFileName(`vic2-mapa-${viewMode}`, metadata.metadata.date, "png"),
+        exportFileName(`vic2-mapa-${viewMode}${productSuffix}`, metadata.metadata.date, "png"),
         "png",
         t("map.pngFilter"),
       );
@@ -195,18 +310,6 @@
       <p class="muted intro">{t("map.intro")}</p>
     </div>
     <div class="panel-tools">
-      <div class="view-switch" role="group" aria-label={t("map.viewMode")}>
-        {#each VIEW_MODES as mode (mode)}
-          <button
-            type="button"
-            class:active={viewMode === mode}
-            aria-pressed={viewMode === mode}
-            onclick={() => (viewMode = mode)}
-          >
-            {modeLabel(mode)}
-          </button>
-        {/each}
-      </div>
       <ResetViewButton onreset={resetView} />
       <button
         type="button"
@@ -217,6 +320,64 @@
         {pngBusy ? t("map.exporting") : t("map.exportPng")}
       </button>
     </div>
+  </div>
+
+  <div class="theme-bar">
+    <div class="category-switch" role="group" aria-label={t("map.categoryAria")}>
+      {#each MAP_CATEGORY_ORDER as category (category)}
+        <button
+          type="button"
+          class:active={activeCategory === category}
+          aria-pressed={activeCategory === category}
+          onclick={() => selectCategory(category)}
+        >
+          {mapCategoryLabel(category)}
+        </button>
+      {/each}
+    </div>
+    <div class="view-switch" role="group" aria-label={t("map.viewMode")}>
+      {#each activeModes as mode (mode)}
+        <button
+          type="button"
+          class:active={viewMode === mode}
+          aria-pressed={viewMode === mode}
+          onclick={() => selectMode(mode)}
+        >
+          {themeLabel(mode)}
+        </button>
+      {/each}
+    </div>
+    {#if viewMode === "product"}
+      {#if economy}
+        <label class="inline-select">
+          <span class="muted">{t("map.productLabel")}</span>
+          <select
+            value={effectiveProduct}
+            onchange={(event) => (selectedProduct = event.currentTarget.value)}
+          >
+            {#each productOptions as product (product.name)}
+              <option value={product.name}>{product.displayName || product.name}</option>
+            {/each}
+          </select>
+        </label>
+      {/if}
+      <label class="inline-select">
+        <span class="muted">{t("map.productMetricLabel")}</span>
+        <select bind:value={productMetric}>
+          <option value="production">{t("map.productMetric.production")}</option>
+          <option value="netExport">{t("map.productMetric.netExport")}</option>
+        </select>
+      </label>
+    {:else if viewMode === "productMain"}
+      <label class="inline-select">
+        <span class="muted">{t("map.productCategoryLabel")}</span>
+        <select bind:value={productCategory}>
+          {#each MAP_PRODUCT_CATEGORIES as category (category)}
+            <option value={category}>{categoryOptionLabel(category)}</option>
+          {/each}
+        </select>
+      </label>
+    {/if}
   </div>
 
   {#if metadata}
@@ -255,7 +416,29 @@
         </button>
       </div>
     </div>
-  {:else if metadata && raster}
+  {:else if metadata && raster && mapTheme}
+    {#if modeNeedsEconomy(viewMode) && !economy}
+      <div class="econ-notice">
+        {#if economyLoading}
+          <span class="muted">{t("map.economyLoading")}</span>
+        {:else if economyError}
+          <span class="econ-error">{t("map.economyError", { error: economyError })}</span>
+          {#if onRetryEconomy}
+            <button type="button" class="secondary" onclick={() => onRetryEconomy?.()}>
+              {t("app.retry")}
+            </button>
+          {/if}
+        {:else}
+          <span class="muted">{t("map.economyNotAnalyzed")}</span>
+          {#if onRetryEconomy}
+            <button type="button" class="secondary" onclick={() => onRetryEconomy?.()}>
+              {t("app.analyzeEconomy")}
+            </button>
+          {/if}
+        {/if}
+      </div>
+    {/if}
+
     {#if metadata.warnings.length > 0}
       <ul class="warnings">
         {#each metadata.warnings as warning, index (index)}
@@ -270,30 +453,83 @@
           bind:this={mapRef}
           {metadata}
           {raster}
+          theme={mapTheme}
           {selectedTag}
-          {viewMode}
           onOpenCountry={(tag) => onOpenCountry?.(tag)}
         />
         <div class="legend muted">
           <span class="legend-item">
             <span class="swatch water"></span>{t("map.water")}
           </span>
-          {#if viewMode === "political"}
-            <span class="legend-item">
-              <span class="swatch unowned"></span>{t("map.unowned")}
-            </span>
+          {#if !mapTheme.isThematic}
+            {#if viewMode === "political"}
+              <span class="legend-item">
+                <span class="swatch unowned"></span>{t("map.unowned")}
+              </span>
+            {:else}
+              <span class="legend-item">
+                {viewMode === "provinces"
+                  ? t("map.legendProvinces")
+                  : t("map.legendStates")}
+              </span>
+            {/if}
           {:else}
-            <span class="legend-item">
-              {viewMode === "provinces"
-                ? t("map.legendProvinces")
-                : t("map.legendStates")}
-            </span>
+            {#if mapTheme.legend.kind === "swatches"}
+              {#each mapTheme.legend.swatches as swatch (swatch.key)}
+                <span class="legend-item" title={swatch.detail ?? swatch.label}>
+                  <span
+                    class="swatch"
+                    style={`background: ${cssRgb(swatch.color)};`}
+                  ></span>
+                  {swatch.label}
+                  {#if swatch.detail}
+                    <span class="legend-detail">({swatch.detail})</span>
+                  {/if}
+                </span>
+              {/each}
+            {:else if mapTheme.legend.steps.length > 0}
+              <span class="legend-scale">
+                {#each mapTheme.legend.steps as step, index (index)}
+                  <span class="legend-step" title={step.label}>
+                    <span
+                      class="swatch"
+                      style={`background: ${cssRgb(step.color)};`}
+                    ></span>
+                    <span>{step.label}</span>
+                  </span>
+                {/each}
+              </span>
+            {/if}
+            {#if mapTheme.legend.lowLabel || mapTheme.legend.highLabel}
+              <span class="legend-item muted">
+                {mapTheme.legend.lowLabel} → {mapTheme.legend.highLabel}
+              </span>
+            {/if}
+            {#if mapTheme.showNoDataLegend}
+              <span class="legend-item">
+                <span class="swatch" style={`background: ${cssRgb(NO_DATA)};`}></span>
+                {t("map.noData")}
+              </span>
+            {/if}
+            {#if mapTheme.dependentTags.size > 0}
+              <span class="legend-item">
+                <span class="swatch hatched"></span>
+                {t("map.legendHatched")}
+              </span>
+            {/if}
+            {#if mapTheme.legend.note}
+              <span class="legend-note">{mapTheme.legend.note}</span>
+            {/if}
           {/if}
           {#if selectedCountry}
             <span class="legend-item selected-legend">
               <span
                 class="swatch selected-swatch"
-                style={`background: ${cssRgb(highlightCountryColor(selectedCountry.color))};`}
+                style={`background: ${cssRgb(
+                  mapTheme.isThematic
+                    ? selectedCountry.color
+                    : highlightCountryColor(selectedCountry.color),
+                )};`}
               ></span>{t("map.selectedLegend")}:
               {selectedCountry.name || selectedCountry.tag}
               <button
@@ -333,7 +569,16 @@
               <Flag tag={country.tag} />
               <span class="country-name">{country.name || country.tag}</span>
               <span class="muted small">{country.tag}</span>
-              <span class="muted small num">{country.provinces}</span>
+              {#if mapTheme.isThematic}
+                <span
+                  class="muted small row-value"
+                  title={mapTheme.countryValueText.get(country.tag) ?? ""}
+                >
+                  {mapTheme.countryValueText.get(country.tag) ?? ""}
+                </span>
+              {:else}
+                <span class="muted small num">{country.provinces}</span>
+              {/if}
             </button>
           {:else}
             <p class="muted small pad">{t("economy.countries.noMatch")}</p>
@@ -353,6 +598,10 @@
               <strong>{formatNumber(selectedCountry.provinces)}</strong>
               <span class="muted">{t("map.population")}</span>
               <strong>{formatNumber(selectedCountry.population)}</strong>
+              {#each selectedRows as row, index (index)}
+                <span class="muted">{row.label}</span>
+                <strong>{row.value}</strong>
+              {/each}
             </div>
             <div class="selected-actions">
               <button
@@ -390,14 +639,23 @@
     margin: 0 0 0.25rem;
     font-size: 1.1rem;
   }
+  .theme-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  .category-switch,
   .view-switch {
     display: inline-flex;
+    flex-wrap: wrap;
     padding: 0.15rem;
     gap: 0.15rem;
     border: 1px solid var(--border);
     border-radius: 6px;
     background: var(--panel);
   }
+  .category-switch button,
   .view-switch button {
     border: none;
     border-radius: 4px;
@@ -407,13 +665,46 @@
     font-size: 0.82rem;
     cursor: pointer;
   }
+  .category-switch button:hover:not(.active),
   .view-switch button:hover:not(.active) {
     background: var(--panel-2);
+  }
+  .category-switch button.active {
+    background: var(--panel-2);
+    box-shadow: inset 0 -2px 0 var(--accent);
+    font-weight: 600;
   }
   .view-switch button.active {
     background: var(--accent);
     color: #1b1d22;
     font-weight: 600;
+  }
+  .view-switch button {
+    font-size: 0.78rem;
+    padding: 0.28rem 0.55rem;
+  }
+  .inline-select {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.8rem;
+  }
+  .inline-select select {
+    max-width: 220px;
+  }
+  .econ-notice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.45rem 0.7rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: rgba(201, 162, 39, 0.08);
+    font-size: 0.82rem;
+  }
+  .econ-error {
+    color: #ffb4a8;
   }
   .intro {
     margin: 0;
@@ -498,6 +789,34 @@
     border-color: rgb(255, 216, 74);
     box-shadow: 0 0 0 1px rgba(26, 24, 20, 0.9);
   }
+  .swatch.hatched {
+    background: repeating-linear-gradient(
+      45deg,
+      rgb(120, 124, 132) 0 3px,
+      rgb(232, 228, 214) 3px 6px
+    );
+  }
+  .legend-detail {
+    opacity: 0.8;
+    font-size: 0.72rem;
+  }
+  .legend-scale {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.55rem;
+  }
+  .legend-step {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .legend-note {
+    flex-basis: 100%;
+    font-size: 0.74rem;
+    opacity: 0.9;
+  }
   .selected-legend {
     color: var(--text);
   }
@@ -568,6 +887,13 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .row-value {
+    max-width: 44%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: right;
   }
   .selected-card {
     border: 1px solid var(--border);

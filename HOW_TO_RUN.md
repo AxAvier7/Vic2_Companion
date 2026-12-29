@@ -123,19 +123,32 @@ work in the Tauri app.
      localisation) and country colours from your Victoria II installation and
      active mods (mods take priority and the map is cached until those files
      change).
-   - Switch between the **Political** (owning country), **Provinces** (own
-     colour per province) and **States** (own colour per state) views, with
-     province, state and country borders.
-   - Hover over a province to see its flag, name, state, owner, controller and
-     population; click a province to open its country profile.
+   - Pick a category (**Political**, **Diplomatic**, **Economic** or **Social**)
+     and a theme inside it. Political includes owning country, provinces and
+     states. Diplomatic includes spheres of influence (leader colour, lighter
+     members and hatching for puppets/substates) and dependency relations
+     (overlord colour; independents in grey). Economic includes total GDP, GDP
+     per capita, selected product (sold production or net export), main product
+     (with a category filter), gold income, exports, imports, trade balance,
+     unemployment, industrialisation and RGO/factory wages. Social includes
+     population per province, approximate density, literacy, militancy,
+     consciousness, dominant culture, dominant religion and dominant POP.
+     Themes that depend on the economy show a notice and a retry button while
+     the economy finishes loading or if it failed.
+   - Hover over a province to see its flag, name, state, owner, controller,
+     population and the active theme rows; click a province to open its
+     country profile.
    - Use the mouse wheel or the **+ / −** buttons to zoom; while zoomed, drag to
      pan the map. Click the percentage to return to 100%.
-   - Use the side list or search box to select a country (it is outlined in gold
-     and its counts only include visible provinces) and press **Open profile**
-     (or double-click the row) to view its profile. The legend shows the
-     selected country and lets you clear it.
+   - Use the side list or search box to select a country (it is outlined in gold,
+     shows the active theme value and its counts only include visible
+     provinces) and press **Open profile** (or double-click the row) to view
+     its profile. The selected-country card adds the active theme rows and the
+     legend shows swatches or scale, "no data" and the selected country, with a
+     button to clear it.
    - **Reset view** clears the search, selection and zoom; **Export PNG** saves
-     the full active view with title and date.
+     the full active view with the theme title (including the product when
+     applicable) and date.
    - If `map/provinces.bmp`, `map/definition.csv` or the game folder are missing,
      the tab shows a clear error in the active language.
 5. **History**

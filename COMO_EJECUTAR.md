@@ -123,20 +123,33 @@ watcher solo funcionan en la app Tauri.
      localización) y los colores de país de tu instalación de Victoria II y de
      los mods activos (los mods tienen prioridad y el mapa se cachea hasta que
      cambien esos archivos).
-   - Cambia entre las vistas **Político** (país dueño), **Provincias** (color
-     propio por provincia) y **Estados** (color propio por estado), con
-     fronteras de provincia, estado y país.
+   - Elige una categoría (**Político**, **Diplomático**, **Económico** o
+     **Social**) y un tema dentro de ella. Político incluye país dueño,
+     provincias y estados. Diplomático incluye esferas de influencia (color
+     del líder, miembros más claros y rayado para títeres/subestados) y
+     relaciones de dependencia (color del soberano; independientes en gris).
+     Económico incluye PIB total, PIB per cápita, producto seleccionado
+     (producción vendida o exportación neta), producto principal (con filtro de
+     categoría), ingresos de oro, exportaciones, importaciones, balanza
+     comercial, desempleo, industrialización y salarios RGO/fábrica. Social
+     incluye población por provincia, densidad aproximada, alfabetización,
+     militancia, conciencia, cultura dominante, religión dominante y POP
+     dominante. Los temas que dependen de la economía muestran un aviso y un
+     botón de reintento mientras la economía termina de cargar o si falló.
    - Pasa el cursor por una provincia para ver su bandera, nombre, estado,
-     dueño, controlador y población; haz clic en una provincia para abrir la
-     ficha de su país.
+     dueño, controlador, población y las filas del tema activo; haz clic en una
+     provincia para abrir la ficha de su país.
    - Usa la rueda del ratón o los botones **+ / −** para hacer zoom; con el mapa
      ampliado, arrastra para moverlo. Pulsa el porcentaje para volver al 100 %.
    - Usa la lista o el buscador lateral para seleccionar un país (se resalta con
-     un contorno dorado y su recuento solo incluye provincias visibles) y pulsa
-     **Abrir ficha** (o haz doble clic en la fila) para ver su ficha. La leyenda
-     muestra el país seleccionado y permite quitarlo.
+     un contorno dorado, muestra el valor del tema activo y su recuento solo
+     incluye provincias visibles) y pulsa **Abrir ficha** (o haz doble clic en
+     la fila) para ver su ficha. La tarjeta del país seleccionado añade las
+     filas del tema activo y la leyenda muestra swatches o escala, «sin datos»
+     y el país seleccionado, con un botón para quitarlo.
    - **Restablecer vista** limpia la búsqueda, la selección y el zoom;
-     **Exportar PNG** guarda la vista activa completa con título y fecha.
+     **Exportar PNG** guarda la vista activa completa con el título del tema
+     (incluido el producto si procede) y la fecha.
    - Si faltan `map/provinces.bmp`, `map/definition.csv` o la carpeta del juego,
      la pestaña muestra un error claro en el idioma activo.
 5. **Historial**

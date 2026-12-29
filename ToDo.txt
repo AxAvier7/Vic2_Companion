@@ -74,8 +74,8 @@ P2 - EXPERIENCIA DE USUARIO (UI/UX)
 -------------------------------------------------
 P3 - FUNCIONALIDADES A EXPLORAR
 -------------------------------------------------
-- [P3] Ampliar el mapa politico (ya incluye vistas politica/provincias/estados,
-  zoom y desplazamiento): modos de coloreado por PIB/poblacion, seleccion de
+- [P3] Ampliar el mapa (ya incluye vistas politica/provincias/estados, temas
+  diplomaticos, economicos y sociales, zoom y desplazamiento): seleccion de
   fechas historicas y filtros por controlador/ocupacion.
 - [P3] Seguimiento en vivo de una campana con linea temporal automatica y
   notificaciones de cambios relevantes.

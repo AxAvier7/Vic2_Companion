@@ -264,7 +264,34 @@ export interface GameConfig {
 // Political world map
 // ---------------------------------------------------------------------------
 
-export type MapViewMode = "political" | "provinces" | "states";
+export type MapViewMode =
+  | "political"
+  | "provinces"
+  | "states"
+  | "spheres"
+  | "dependencies"
+  | "gdp"
+  | "gdpPerCapita"
+  | "product"
+  | "productMain"
+  | "goldIncome"
+  | "exports"
+  | "imports"
+  | "tradeBalance"
+  | "unemployment"
+  | "industryShare"
+  | "wagesRgo"
+  | "wagesFactory"
+  | "population"
+  | "density"
+  | "literacy"
+  | "militancy"
+  | "consciousness"
+  | "culture"
+  | "religion"
+  | "popType";
+
+export type MapProductMetric = "production" | "netExport";
 
 export interface MapProvince {
   id: number;

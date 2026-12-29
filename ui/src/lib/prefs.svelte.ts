@@ -1,5 +1,5 @@
 import { untrack } from "svelte";
-import type { MapViewMode } from "./types";
+import type { MapProductMetric, MapViewMode } from "./types";
 
 /**
  * Preferencias de vista por pestaña.
@@ -198,6 +198,9 @@ export interface EconomyViewPrefs {
 
 export interface MapViewPrefs {
   viewMode: MapViewMode;
+  product: string;
+  productCategory: string;
+  productMetric: MapProductMetric;
 }
 
 export interface HistoryViewPrefs {
@@ -289,7 +292,41 @@ const ECONOMY_PRODUCT_SORTS: readonly EconomyProductSort[] = [
   "actualSupply",
   "overproduced",
 ];
-const MAP_VIEW_MODES: readonly MapViewMode[] = ["political", "provinces", "states"];
+const MAP_VIEW_MODES: readonly MapViewMode[] = [
+  "political",
+  "provinces",
+  "states",
+  "spheres",
+  "dependencies",
+  "gdp",
+  "gdpPerCapita",
+  "product",
+  "productMain",
+  "goldIncome",
+  "exports",
+  "imports",
+  "tradeBalance",
+  "unemployment",
+  "industryShare",
+  "wagesRgo",
+  "wagesFactory",
+  "population",
+  "density",
+  "literacy",
+  "militancy",
+  "consciousness",
+  "culture",
+  "religion",
+  "popType",
+];
+const MAP_PRODUCT_METRICS: readonly MapProductMetric[] = ["production", "netExport"];
+const MAP_PRODUCT_CATEGORIES = [
+  "all",
+  "military_goods",
+  "raw_material_goods",
+  "industrial_goods",
+  "consumer_goods",
+] as const;
 const COMPARE_MODES: readonly CompareMode[] = ["countries", "dates"];
 const RANK_MODES: readonly RankMode[] = ["bars", "pie"];
 const RANK_KEYS = ["gdp", "population", "army", "navy"] as const;
@@ -347,7 +384,7 @@ function defaultEconomyPrefs(): EconomyViewPrefs {
 }
 
 function defaultMapPrefs(): MapViewPrefs {
-  return { viewMode: "political" };
+  return { viewMode: "political", product: "", productCategory: "all", productMetric: "production" };
 }
 
 function defaultHistoryPrefs(): HistoryViewPrefs {
@@ -529,6 +566,9 @@ function readMapPrefs(value: unknown): MapViewPrefs {
   if (!isRecord(value)) return fallback;
   return {
     viewMode: readEnum(value.viewMode, MAP_VIEW_MODES, fallback.viewMode),
+    product: readString(value.product),
+    productCategory: readEnum(value.productCategory, MAP_PRODUCT_CATEGORIES, "all"),
+    productMetric: readEnum(value.productMetric, MAP_PRODUCT_METRICS, fallback.productMetric),
   };
 }
 
@@ -663,6 +703,9 @@ export function viewPrefsSnapshot(): ViewPrefs {
     },
     map: {
       viewMode: p.map.viewMode,
+      product: p.map.product,
+      productCategory: p.map.productCategory,
+      productMetric: p.map.productMetric,
     },
     history: {
       fromId: p.history.fromId,
