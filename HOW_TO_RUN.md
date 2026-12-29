@@ -41,6 +41,9 @@ npm run tauri dev
 ```powershell
 $env:Path="$env:USERPROFILE\.cargo\bin;C:\Strawberry\c\bin;$env:Path"
 powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
+
+# After publishing the release: remove temporary builds
+powershell -ExecutionPolicy Bypass -File scripts\clean-release-temp.ps1
 ```
 
 The resulting executable is placed at `src-tauri\target\release\vic2-companion.exe`

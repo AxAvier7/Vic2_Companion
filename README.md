@@ -64,6 +64,9 @@ npm run tauri dev
 
 # Release portable (exe + WebView2Loader.dll en ZIP)
 powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
+
+# Tras publicar el release: limpia builds temporales y conserva solo los artefactos
+powershell -ExecutionPolicy Bypass -File scripts\clean-release-temp.ps1
 ```
 
 Guía más detallada en [`COMO_EJECUTAR.md`](COMO_EJECUTAR.md).
