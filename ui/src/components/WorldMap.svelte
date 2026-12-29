@@ -292,8 +292,8 @@
 
     const unit = Math.max(1, Math.round(width / 1400));
     const tProv = Math.max(1, unit);
-    const tState = Math.max(2, Math.round(unit * 1.75));
-    const tCountry = Math.max(2, Math.round(unit * 2.5));
+    const tState = Math.max(1, Math.round(unit * 0.75));
+    const tCountry = Math.max(1, unit);
     const tSelInner = Math.max(2, unit * 3);
     const tSelOuter = tSelInner + Math.max(1, unit);
     const borderMask = new Uint8Array(width * height);
@@ -416,6 +416,9 @@
     const palette = palettes;
     const selectedCode = selected ? (cachedGeo.tagCode.get(selected) ?? 0) : 0;
     const isPolitical = mode === "political";
+    const unit = Math.max(1, Math.round(width / 1400));
+    const dashPeriod = Math.max(6, unit * 12);
+    const dashLength = Math.max(3, unit * 5);
     const out32 = new Uint32Array(imageData.data.buffer);
     const { seaFlag, ownerCode, borderMask, tSelInner, tSelOuter } = cachedGeo;
     const baseColors = palette.base;
@@ -468,10 +471,12 @@
           if (isPolitical) {
             if ((mask & 4) !== 0) color = countryBorders[id];
             else if ((mask & 2) !== 0) color = stateBorders[id];
-            else if ((mask & 1) !== 0) color = provinceBorders[id];
+            else if ((mask & 1) !== 0 && (x + y) % dashPeriod < dashLength) {
+              color = provinceBorders[id];
+            }
           } else if ((mask & 2) !== 0) {
             color = stateBorders[id];
-          } else if ((mask & 1) !== 0) {
+          } else if ((mask & 1) !== 0 && (x + y) % dashPeriod < dashLength) {
             color = provinceBorders[id];
           }
         }
