@@ -11,10 +11,12 @@ $cargoHome = if ($env:CARGO_HOME) {
 # Never embed the local checkout, Cargo registry/cache or user profile paths
 # (which contain the Windows user name) in panic locations or other strings of
 # the distributed executable.
+# Remap the most general prefix first: rustc applies the last matching prefix,
+# so the checkout and Cargo paths must come after the user profile.
 $remaps = @(
-    "--remap-path-prefix=$repo=/src",
+    "--remap-path-prefix=$homeDir=/home/user",
     "--remap-path-prefix=$cargoHome=/cargo",
-    "--remap-path-prefix=$homeDir=/home/user"
+    "--remap-path-prefix=$repo=/src"
 )
 $env:CARGO_ENCODED_RUSTFLAGS = $remaps -join [char]31
 
